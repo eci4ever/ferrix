@@ -4,6 +4,7 @@ import { Bell, CheckCheck, RefreshCw, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { request } from '@/lib/api'
 import { Button } from '@/components/ui/button'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Badge } from '@/components/ui/badge'
 import { Sheet, SheetTrigger, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert'
@@ -16,6 +17,7 @@ type Notification = { id: string; project_id: string; service_id: string | null;
 type Inbox = { notifications: Notification[]; unread: number }
 export function Notifications() {
   const [open, setOpen] = useState(false)
+  const [filter, setFilter] = useState<'all' | 'unread'>('all')
   const [inbox, setInbox] = useState<Inbox | null>(null)
   const [error, setError] = useState('')
   const [version, setVersion] = useState(0)
@@ -30,7 +32,7 @@ export function Notifications() {
     async function poll() {
       const revision = generation.current
       if (!document.hidden && !acting.current) try {
-        const result = await request<Inbox>('/notifications', { signal: abort.signal })
+        const result = await request<Inbox>(filter === 'unread' ? '/notifications?unread=true' : '/notifications', { signal: abort.signal })
         if (!Array.isArray(result.notifications) || !Number.isFinite(result.unread)) throw new Error('Invalid notification response. Refresh to try again.')
         if (!abort.signal.aborted && revision === generation.current && !acting.current) { setInbox(result); setError('') }
       } catch (reason) { if (!abort.signal.aborted && revision === generation.current) setError(reason instanceof Error ? reason.message : 'Could not load notifications.') }
@@ -40,7 +42,7 @@ export function Notifications() {
     void poll()
     document.addEventListener('visibilitychange', visible)
     return () => { abort.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', visible) }
-  }, [version])
+  }, [version, filter])
   async function action(path: string, success?: string, dismissed?: Notification | 'all') {
     if (acting.current) return
     acting.current = true; generation.current++; setBusy(true); setError('')
@@ -54,6 +56,7 @@ export function Notifications() {
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not update your inbox.') }
     finally { acting.current = false; setBusy(false); setVersion(value => value + 1) }
   }
+  const visibleNotifications = inbox?.notifications.filter(item => filter === 'all' || !item.read) ?? []
   const mark = (id?: string) => action(id ? `/notifications/${id}/read` : '/notifications/read-all')
   return <>
     <Sheet open={open} onOpenChange={setOpen}>
@@ -61,20 +64,24 @@ export function Notifications() {
       <SheetContent className="flex w-full flex-col gap-4 overflow-y-auto sm:max-w-lg">
         <SheetHeader><SheetTitle>Notifications</SheetTitle><SheetDescription>Deployment, backup and resource alerts for this organization. Latest 100 events, retained for 30 days. Dismiss or clear affects only your inbox. Resource alerts require at least 90% of a configured CPU or RAM limit for one minute.</SheetDescription></SheetHeader>
         <div className="flex flex-col gap-4 px-4 pb-4">
+          <ToggleGroup type="single" variant="outline" size="sm" value={filter} onValueChange={value => { if (value === 'all' || value === 'unread') setFilter(value) }} aria-label="Notification filter">
+            <ToggleGroupItem value="all" aria-label="All notifications">All</ToggleGroupItem>
+            <ToggleGroupItem value="unread" aria-label="Unread notifications">Unread</ToggleGroupItem>
+          </ToggleGroup>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" disabled={busy || !inbox?.unread} onClick={() => void mark()}><CheckCheck aria-hidden="true" />Mark all as read</Button>
-            <Button variant="outline" size="sm" disabled={busy || !inbox?.notifications.length} onClick={() => setConfirmation('all')}><Trash2 aria-hidden="true" />Clear all</Button>
+            <Button variant="outline" size="sm" disabled={busy || !(inbox?.notifications.length || inbox?.unread)} onClick={() => setConfirmation('all')}><Trash2 aria-hidden="true" />Clear all</Button>
             <Button ref={refreshButton} variant="ghost" size="sm" disabled={busy} onClick={() => setVersion(value => value + 1)}><RefreshCw aria-hidden="true" />Refresh</Button>
           </div>
           {error ? <Alert variant="destructive"><AlertTitle>Could not update notifications</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
-          {!inbox && !error ? <Skeleton className="h-32" /> : inbox?.notifications.length ? <ul className="flex flex-col gap-3" aria-label="Notifications">{inbox.notifications.map(item => <li key={item.id}><Card>
+          {!inbox && !error ? <Skeleton className="h-32" /> : visibleNotifications.length ? <ul className="flex flex-col gap-3" aria-label="Notifications">{visibleNotifications.map(item => <li key={item.id}><Card>
             <CardHeader><CardTitle className="flex flex-wrap items-center gap-2">{item.title}{!item.read ? <Badge variant="outline">Unread</Badge> : null}{item.kind.endsWith('_failed') || item.kind === 'resource_high' ? <Badge variant="destructive">Attention</Badge> : null}</CardTitle><CardDescription className="break-words">{item.message}</CardDescription></CardHeader>
             <CardContent className="flex flex-col gap-3"><time className="text-xs text-muted-foreground" dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time><div className="flex flex-wrap gap-2">
               {item.service_id ? <Button variant="outline" size="sm" asChild><Link to="/projects/$projectId/services/$serviceId" params={{ projectId: item.project_id, serviceId: item.service_id }} onClick={() => { if (!item.read) void mark(item.id); setOpen(false) }}>View service</Link></Button> : null}
               {!item.read ? <Button variant="ghost" size="sm" disabled={busy} onClick={() => void mark(item.id)}>Mark as read</Button> : null}
               <Button variant="ghost" size="sm" disabled={busy} aria-label={`Dismiss ${item.title}`} onClick={() => setConfirmation(item)}><X aria-hidden="true" />Dismiss</Button>
             </div></CardContent>
-          </Card></li>)}</ul> : !error ? <Empty><EmptyHeader><EmptyTitle>You're all caught up</EmptyTitle><EmptyDescription>New deployment, backup and resource alerts will appear here.</EmptyDescription></EmptyHeader></Empty> : null}
+          </Card></li>)}</ul> : !error ? <Empty><EmptyHeader><EmptyTitle>{filter === 'unread' ? 'No unread notifications' : "You're all caught up"}</EmptyTitle><EmptyDescription>{filter === 'unread' ? 'Switch to All to see notifications you have already read.' : 'New deployment, backup and resource alerts will appear here.'}</EmptyDescription></EmptyHeader></Empty> : null}
         </div>
       </SheetContent>
     </Sheet>
