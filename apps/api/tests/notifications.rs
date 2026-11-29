@@ -190,6 +190,51 @@ async fn check(app: &Router, pool: &PgPool) {
             .len(),
         1
     );
+    for _ in 0..2 {
+        assert_eq!(
+            call(
+                app,
+                "POST",
+                &format!("/api/v1/notifications/{event}/unread"),
+                cookie,
+                json!({})
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    let unread = call(
+        app,
+        "GET",
+        "/api/v1/notifications?unread=true",
+        cookie,
+        Value::Null,
+    )
+    .await
+    .1;
+    assert_eq!(unread["unread"], 1);
+    assert_eq!(unread["notifications"][0]["read"], false);
+    assert_eq!(
+        call(
+            app,
+            "POST",
+            &format!("/api/v1/notifications/{event}/unread"),
+            "",
+            json!({})
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    call(
+        app,
+        "POST",
+        &format!("/api/v1/notifications/{event}/read"),
+        cookie,
+        json!({}),
+    )
+    .await;
     let foreign = Uuid::new_v4();
     let foreign_project = Uuid::new_v4();
     let foreign_event = Uuid::new_v4();
