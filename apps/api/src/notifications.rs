@@ -18,6 +18,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/v1/notifications/dismiss-all", post(dismiss_all))
         .route("/api/v1/notifications/{id}/dismiss", post(dismiss))
         .route("/api/v1/notifications/{id}/read", post(read))
+        .route("/api/v1/notifications/{id}/unread", post(unread))
 }
 #[derive(Serialize, FromRow)]
 struct Notification {
@@ -58,6 +59,25 @@ async fn read(
         ));
     }
     sqlx::query("INSERT INTO notification_reads(notification_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING").bind(notification).bind(id.user_id).execute(&state.pool).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+async fn unread(
+    State(state): State<AppState>,
+    id: Identity,
+    Path(notification): Path<Uuid>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM notifications n WHERE n.id=$1 AND n.organization_id=$2 AND n.expires_at>now() AND ((n.service_id IS NOT NULL AND ferrix_service_permission($3,$2,n.service_id) IS NOT NULL) OR (n.service_id IS NULL AND ferrix_project_permission($3,$2,n.project_id) IS NOT NULL)))").bind(notification).bind(id.organization_id).bind(id.user_id).fetch_one(&state.pool).await?;
+    if !exists {
+        return Err(ApiError(
+            axum::http::StatusCode::NOT_FOUND,
+            "Notification not found.",
+        ));
+    }
+    sqlx::query("DELETE FROM notification_reads WHERE notification_id=$1 AND user_id=$2")
+        .bind(notification)
+        .bind(id.user_id)
+        .execute(&state.pool)
+        .await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 async fn read_all(
