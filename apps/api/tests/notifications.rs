@@ -227,6 +227,15 @@ async fn check(app: &Router, pool: &PgPool) {
     );
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM notification_reads r JOIN notifications n ON n.id=r.notification_id WHERE n.organization_id=$1").bind(org).fetch_one(pool).await.unwrap();
     assert_eq!(count, 3);
+    check_dismissals(
+        app,
+        pool,
+        cookie,
+        org,
+        project["id"].as_str().unwrap().parse().unwrap(),
+        foreign_event,
+    )
+    .await;
     sqlx::query(
         "UPDATE notifications SET expires_at=now()-interval '1 second' WHERE organization_id=$1",
     )
@@ -242,5 +251,149 @@ async fn check(app: &Router, pool: &PgPool) {
             .unwrap()
             .len(),
         0
+    );
+}
+
+async fn check_dismissals(
+    app: &Router,
+    pool: &PgPool,
+    owner: &str,
+    org: Uuid,
+    project: Uuid,
+    foreign: Uuid,
+) {
+    let other = Uuid::new_v4();
+    sqlx::query("INSERT INTO auth_users(id,name,email,password_hash) SELECT $1,'Second inbox user','inbox-other@example.test',password_hash FROM auth_users WHERE email='notify@example.com'").bind(other).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO auth_members(organization_id,user_id,role) VALUES($1,$2,'admin')")
+        .bind(org)
+        .bind(other)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, _, headers) = call(app,"POST","/api/v1/auth/sign-in","",json!({"email":"inbox-other@example.test","password":"Long disposable notification password!"})).await;
+    assert_eq!(status, StatusCode::OK);
+    let other_cookie = headers["set-cookie"].to_str().unwrap();
+    let before = call(
+        app,
+        "GET",
+        "/api/v1/notifications",
+        other_cookie,
+        Value::Null,
+    )
+    .await
+    .1;
+    let own = call(app, "GET", "/api/v1/notifications", owner, Value::Null)
+        .await
+        .1;
+    let event = own["notifications"][0]["id"].as_str().unwrap();
+    assert_eq!(
+        call(
+            app,
+            "POST",
+            &format!("/api/v1/notifications/{event}/dismiss"),
+            "",
+            json!({})
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(
+            app,
+            "POST",
+            &format!("/api/v1/notifications/{foreign}/dismiss"),
+            owner,
+            json!({})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            call(
+                app,
+                "POST",
+                &format!("/api/v1/notifications/{event}/dismiss"),
+                owner,
+                json!({})
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    assert_eq!(
+        call(app, "GET", "/api/v1/notifications", owner, Value::Null)
+            .await
+            .1["notifications"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        call(
+            app,
+            "GET",
+            "/api/v1/notifications",
+            other_cookie,
+            Value::Null
+        )
+        .await
+        .1,
+        before
+    );
+    sqlx::query("INSERT INTO notifications(id,organization_id,project_id,kind,title,message) SELECT gen_random_uuid(),$1,$2,'test','Older event','Fixture' FROM generate_series(1,110)").bind(org).bind(project).execute(pool).await.unwrap();
+    assert_eq!(
+        call(app, "GET", "/api/v1/notifications", owner, Value::Null)
+            .await
+            .1["notifications"]
+            .as_array()
+            .unwrap()
+            .len(),
+        100
+    );
+    assert_eq!(
+        call(
+            app,
+            "POST",
+            "/api/v1/notifications/dismiss-all",
+            owner,
+            json!({"user_id":other})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let cleared = call(app, "GET", "/api/v1/notifications", owner, Value::Null)
+        .await
+        .1;
+    assert_eq!(cleared["unread"], 0);
+    assert!(cleared["notifications"].as_array().unwrap().is_empty());
+    let theirs = call(
+        app,
+        "GET",
+        "/api/v1/notifications",
+        other_cookie,
+        Value::Null,
+    )
+    .await
+    .1;
+    assert_eq!(theirs["unread"], 113);
+    let shared: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM notifications WHERE organization_id=$1")
+            .bind(org)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(shared, 113);
+    sqlx::query("INSERT INTO notifications(id,organization_id,project_id,kind,title,message) VALUES($1,$2,$3,'test','New after clear','Fixture')").bind(Uuid::new_v4()).bind(org).bind(project).execute(pool).await.unwrap();
+    assert_eq!(
+        call(app, "GET", "/api/v1/notifications", owner, Value::Null)
+            .await
+            .1["unread"],
+        1
     );
 }
