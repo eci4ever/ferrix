@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
+import { toast } from 'sonner'
+import { Spinner } from '@/components/ui/spinner'
 import { request } from '@/lib/api'
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -22,6 +24,8 @@ const secrets: Record<'email' | 'social', [string, string][]> = {
   email: [['password', 'SMTP password'], ['resend_api_key', 'Resend API key']], social: [['google_client_secret', 'Google client secret'], ['github_client_secret', 'GitHub client secret']],
 }
 export function PlatformSettings({ admin, refreshVersion, refresh }: { admin: boolean; refreshVersion: number; refresh: () => Promise<void> }) {
+  const testPending = useRef(false)
+  const [testing, setTesting] = useState(false)
   const [emailProvider, setEmailProvider] = useState('smtp')
   const [settings, setSettings] = useState<Snapshot | null>(null)
   const [error, setError] = useState(''), [message, setMessage] = useState(''), [busy, setBusy] = useState(false), [retry, setRetry] = useState(0)
@@ -50,6 +54,17 @@ export function PlatformSettings({ admin, refreshVersion, refresh }: { admin: bo
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save settings.') }
     finally { setBusy(false) }
   }
+  async function sendTest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (testPending.current) return
+    const recipient = String(new FormData(event.currentTarget).get('recipient') ?? '')
+    testPending.current = true; setTesting(true)
+    try {
+      await request('/auth/platform-settings/email/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ recipient }), signal: AbortSignal.timeout(25_000), notifyOnError: true })
+      toast.success('Test email sent', { description: 'The provider accepted the email. Check the recipient inbox or spam folder.' })
+    } catch { /* request displays the error toast */ }
+    finally { testPending.current = false; setTesting(false) }
+  }
   if (!admin) return <Alert><AlertTitle>Platform administrator access required</AlertTitle><AlertDescription>Only platform administrators can manage installation settings.</AlertDescription></Alert>
   return <div className="flex min-w-0 flex-col gap-6">
     <div className="space-y-1"><h1 className="text-2xl font-semibold">Platform Settings</h1><p className="text-sm text-muted-foreground">Configuration shared by every organization on this Ferrix installation.</p></div>
@@ -68,7 +83,7 @@ export function PlatformSettings({ admin, refreshVersion, refresh }: { admin: bo
           {section === 'email' && emailProvider === 'smtp' ? <Field><FieldLabel htmlFor="platform-security">SMTP security</FieldLabel><NativeSelect id="platform-security" name="security" defaultValue={String(settings.email.security)}><NativeSelectOption value="starttls">STARTTLS</NativeSelectOption><NativeSelectOption value="tls">TLS</NativeSelectOption></NativeSelect></Field> : null}
           {secrets[section].filter(([key]) => section !== 'email' || key === (emailProvider === 'resend' ? 'resend_api_key' : 'password')).map(([key, originalLabel]) => { const label = section === 'email' && emailProvider === 'google' ? 'Google app password' : originalLabel; return <Field key={key}><FieldLabel htmlFor={`platform-${key}`}>{label}</FieldLabel><Input id={`platform-${key}`} name={key} type="password" maxLength={4096} autoComplete="new-password" /><FieldDescription>{settings[section][`${key}_configured`] ? 'A secret is saved. Leave blank to keep it, or enter a replacement.' : 'No secret is saved. Enter a value to store it securely.'}</FieldDescription>{settings[section][`${key}_configured`] ? <label className="flex items-center gap-2 text-sm"><Checkbox name={`clear_${key}`} />Remove saved {label.toLowerCase()}</label> : null}</Field> })}
         </fieldset><Button disabled={busy} className="self-start">{busy ? 'Saving…' : section === 'email' ? 'Save email settings' : 'Save social login settings'}</Button></form>
-      </CardContent></Card></TabsContent>)}
+      </CardContent></Card>{section === 'email' ? <Card className="mt-6"><CardHeader><CardTitle><h2>Send test email</h2></CardTitle><CardDescription>Uses the saved sender and provider settings. Save any changes first. Requires recent identity verification.</CardDescription></CardHeader><CardContent><form className="flex max-w-xl flex-col gap-4" onSubmit={event => void sendTest(event)}><Field><FieldLabel htmlFor="test-email-recipient">Recipient email</FieldLabel><Input id="test-email-recipient" name="recipient" type="email" maxLength={254} required disabled={testing} autoComplete="email" /></Field><Button className="self-start" disabled={testing || busy} aria-busy={testing}>{testing ? <Spinner /> : null}{testing ? 'Sending…' : 'Send test email'}</Button></form></CardContent></Card> : null}</TabsContent>)}
     </Tabs>}
   </div>
 }

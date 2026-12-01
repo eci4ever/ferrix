@@ -303,6 +303,44 @@ pub(crate) async fn save(
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TestEmail {
+    recipient: String,
+}
+pub(crate) async fn test_email(
+    State(state): State<AppState>,
+    id: Identity,
+    Json(input): Json<TestEmail>,
+) -> Result<StatusCode, ApiError> {
+    id.admin()?;
+    id.fresh()?;
+    let recipient = accounts::email(&input.recipient)?;
+    if recipient.parse::<lettre::Address>().is_err() {
+        return Err(invalid());
+    }
+    accounts::throttle(&state.pool, &format!("test-email:{}", id.user_id), 10).await?;
+    let config = email(&state).await?;
+    if !config.ready() {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Save a sender and provider credentials before sending a test email.",
+        ));
+    }
+    let mut tx = state.pool.begin().await?;
+    management::authorize(&mut tx, &id, "platform").await?;
+    log(
+        &mut tx,
+        id.user_id,
+        id.organization_id,
+        "platform.email_test_requested",
+    )
+    .await?;
+    tx.commit().await?;
+    super::invitation_email::test(&config, &recipient).await.map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "Email provider did not confirm sending. Check the saved settings and provider dashboard before retrying."))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -25,6 +25,10 @@ pub fn routes(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/platform-settings", get(platform_settings::get))
         .route(
+            "/platform-settings/email/test",
+            post(platform_settings::test_email),
+        )
+        .route(
             "/platform-settings/{section}",
             post(platform_settings::save),
         )

@@ -87,13 +87,15 @@ async fn resend(
     token: &str,
     recipient: &str,
     text: &str,
+    subject: &str,
 ) -> Result<(), ()> {
     let client = reqwest::Client::builder()
         .timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| ())?;
-    let payload = json!({"from":config.sender()?.to_string(),"to":[recipient],"subject":"Your Ferrix organization invitation","text":text});
+    let payload =
+        json!({"from":config.sender()?.to_string(),"to":[recipient],"subject":subject,"text":text});
     let response = client
         .post(endpoint)
         .bearer_auth(config.resend_api_key.as_ref().ok_or(())?)
@@ -141,6 +143,7 @@ async fn send(
             token,
             recipient,
             &text,
+            "Your Ferrix organization invitation",
         )
         .await?;
     } else {
@@ -153,6 +156,36 @@ async fn send(
         config.smtp()?.send(message).await.map_err(|_| ())?;
     }
     Ok(Delivery::Sent)
+}
+
+pub(super) async fn test(config: &platform_settings::Email, recipient: &str) -> Result<(), ()> {
+    let subject = "Ferrix — Test email";
+    let text = "This is a test email from Ferrix using the saved platform email configuration. No action is required.";
+    tokio::time::timeout(TIMEOUT, async {
+        if config.provider == "resend" {
+            resend(
+                config,
+                "https://api.resend.com/emails",
+                Uuid::new_v4(),
+                "test-email",
+                recipient,
+                text,
+                subject,
+            )
+            .await
+        } else {
+            let message = Message::builder()
+                .from(config.sender()?)
+                .to(recipient.parse().map_err(|_| ())?)
+                .subject(subject)
+                .body(text.to_owned())
+                .map_err(|_| ())?;
+            config.smtp()?.send(message).await.map_err(|_| ())?;
+            Ok(())
+        }
+    })
+    .await
+    .map_err(|_| ())?
 }
 
 pub(super) async fn deliver(
@@ -304,7 +337,8 @@ mod tests {
                     Uuid::nil(),
                     "token",
                     "invitee@example.com",
-                    "invitation body token"
+                    "invitation body token",
+                    "Your Ferrix organization invitation"
                 )
                 .await
                 .is_ok(),
