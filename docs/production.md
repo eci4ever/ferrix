@@ -6,7 +6,7 @@ Ferrix runs as three Compose services: Ferrix (Rust API and compiled React front
 
 - Linux amd64 (Intel/AMD 64-bit) with a public IPv4 address. A custom DNS domain is optional.
 - Inbound TCP 80 and 443 available, including the host/provider firewall.
-- Root access, curl, openssl, util-linux and zoneinfo data.
+- Root access and curl to download the installer. On Debian/Ubuntu, the installer installs missing prerequisites automatically. Other Linux distributions require curl, openssl, util-linux, CA certificates and timezone data.
 - Docker Engine with Compose v2. Automatic Docker installation is limited to Debian/Ubuntu, via Docker's installation script. Existing Docker installations are retained.
 
 The Docker socket grants Ferrix control of the host Docker daemon. Use a dedicated VPS. No development user folders, ports or credentials are used.

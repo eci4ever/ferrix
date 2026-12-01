@@ -14,6 +14,24 @@ ref=${FERRIX_REF:-main}
 base="https://raw.githubusercontent.com/eci4ever/ferrix/${ref}"
 version=${FERRIX_VERSION:-latest}
 [[ $version =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || fail 'Invalid image version.'
+# Bootstrap missing prerequisites on supported distributions.
+source /etc/os-release
+packages=()
+command -v curl >/dev/null || packages+=(curl)
+command -v openssl >/dev/null || packages+=(openssl)
+command -v flock >/dev/null || packages+=(util-linux)
+[[ -f /usr/share/zoneinfo/UTC ]] || packages+=(tzdata)
+[[ -s /etc/ssl/certs/ca-certificates.crt ]] || packages+=(ca-certificates)
+if (( ${#packages[@]} )); then
+  case ${ID:-} in
+    ubuntu|debian)
+      apt-get update
+      DEBIAN_FRONTEND=noninteractive apt-get install -y "${packages[@]}"
+      ;;
+    *) fail "Install missing prerequisites first: ${packages[*]}." ;;
+  esac
+fi
+
 command -v curl >/dev/null || fail 'Install curl first.'
 public_ip=${FERRIX_PUBLIC_IP:-}
 if [[ -z $public_ip ]]; then
@@ -28,7 +46,7 @@ done
 [[ $public_ip != 192.168.* && $public_ip != 169.254.* ]] || fail 'Use a public IPv4 address.'
 ! ((ip_parts[0] == 172 && ip_parts[1] >= 16 && ip_parts[1] <= 31)) || fail 'Use a public IPv4 address.'
 domain=${FERRIX_DOMAIN:-}
-if [[ -z $domain && -r /dev/tty ]]; then
+if [[ -z $domain && -t 2 && -r /dev/tty ]]; then
   read -r -p 'Ferrix domain (leave blank for automatic sslip.io domain): ' domain </dev/tty || true
 fi
 domain=${domain:-ferrix.${public_ip//./-}.sslip.io}
@@ -38,15 +56,10 @@ for label in "${labels[@]}"; do
   [[ ${#label} -le 63 && $label =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$ ]] || fail 'Invalid DNS label.'
 done
 [[ ! $domain =~ ^[0-9.]+$ ]] || fail 'Use a DNS hostname, not an IP address.'
-command -v curl >/dev/null || fail 'Install curl first.'
-command -v openssl >/dev/null || fail 'Install openssl first.'
-command -v flock >/dev/null || fail 'Install util-linux (flock) first.'
 exec 9>/run/ferrix-install.lock
 flock -n 9 || fail 'Another Ferrix installation is running.'
 
 if ! command -v docker >/dev/null; then
-  # shellcheck source=/dev/null
-  source /etc/os-release
   case ${ID:-} in ubuntu|debian) ;; *) fail 'Automatic Docker setup supports Ubuntu/Debian; install Docker Engine and Compose first.' ;; esac
   docker_script=$(mktemp)
   curl -fsSL --proto '=https' --tlsv1.2 https://get.docker.com -o "$docker_script"

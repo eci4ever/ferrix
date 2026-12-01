@@ -19,6 +19,7 @@ set -eu
 source_file= destination=
 while (($#)); do
   case $1 in
+    https://api.ipify.org) echo 203.0.113.10; exit 0 ;;
     *compose.production.yaml) source_file=/src/compose.production.yaml ;;
     *deploy/Caddyfile) source_file=/src/deploy/Caddyfile ;;
     -o) shift; destination=$1 ;;
@@ -59,9 +60,10 @@ echo 'Installer tests passed: pull failure, fresh install, permissions, existing
 
 # Only this ephemeral container's installation fixture is removed.
 rm /opt/ferrix/.env /opt/ferrix/compose.yaml /opt/ferrix/Caddyfile
-FERRIX_DOMAIN= bash /src/scripts/install.sh </dev/null >/tmp/result 2>&1
+env -u FERRIX_DOMAIN -u FERRIX_PUBLIC_IP -u FERRIX_TIMEZONE bash /src/scripts/install.sh </dev/null >/tmp/result 2>&1
 grep -q '^FERRIX_DOMAIN=ferrix.203-0-113-10.sslip.io$' /opt/ferrix/.env
 grep -q '^FERRIX_AUTO_DOMAIN=sslip.io$' /opt/ferrix/.env
+grep -q '^TZ=UTC$' /opt/ferrix/.env
 for invalid in '127.0.0.1' '192.168.1.1' '172.16.0.1' '999.1.2.3' '1.2.3.04'; do
   if FERRIX_PUBLIC_IP="$invalid" bash /src/scripts/install.sh >/tmp/result 2>&1; then exit 1; fi
 done

@@ -19,12 +19,12 @@ Website: [ferrix.nimfi.dev](https://ferrix.nimfi.dev) · License: [AGPL-3.0-only
 
 ## Getting Started
 
-Use an Ubuntu/Debian **amd64** VPS with a public IPv4 address, sudo access and ports **80/443** available. Install `curl`, `openssl`, `util-linux` and `tzdata`, then run:
+Use an Ubuntu/Debian **amd64** VPS with a public IPv4 address, sudo access and ports **80/443** available. With `curl` available, run:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/eci4ever/ferrix/main/scripts/install.sh | sudo bash
 ```
 
-Follow the installer prompts, open the displayed URL and create the first administrator account. Press Enter at the domain prompt to use an automatic domain, or provide your own domain pointing to the server.
+The installer installs missing prerequisites and Docker when needed, and generates the production `.env` and secrets. Open the displayed URL and create the first administrator account. Press Enter at the domain prompt to use an automatic domain, or provide your own domain pointing to the server.
 
 See the [production guide](docs/production.md) for installation and updates, or the [development guide](docs/development.md) to run Ferrix locally.
