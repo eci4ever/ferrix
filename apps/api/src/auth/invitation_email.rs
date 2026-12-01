@@ -40,6 +40,16 @@ impl platform_settings::Email {
             self.from_address.parse().map_err(|_| ())?,
         ))
     }
+    fn reply_header(
+        &self,
+        builder: lettre::message::MessageBuilder,
+    ) -> Result<lettre::message::MessageBuilder, ()> {
+        if self.reply_to.is_empty() {
+            Ok(builder)
+        } else {
+            Ok(builder.reply_to(self.reply_to.parse().map_err(|_| ())?))
+        }
+    }
     fn smtp(&self) -> Result<AsyncSmtpTransport<Tokio1Executor>, ()> {
         // Google cannot be redirected by historical or stale SMTP values.
         let (host, port, security, username) = if self.provider == "google" {
@@ -94,8 +104,11 @@ async fn resend(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| ())?;
-    let payload =
+    let mut payload =
         json!({"from":config.sender()?.to_string(),"to":[recipient],"subject":subject,"text":text});
+    if !config.reply_to.is_empty() {
+        payload["reply_to"] = json!(config.reply_to);
+    }
     let response = client
         .post(endpoint)
         .bearer_auth(config.resend_api_key.as_ref().ok_or(())?)
@@ -147,7 +160,8 @@ async fn send(
         )
         .await?;
     } else {
-        let message = Message::builder()
+        let message = config
+            .reply_header(Message::builder())?
             .from(config.sender()?)
             .to(recipient.parse().map_err(|_| ())?)
             .subject("Your Ferrix organization invitation")
@@ -174,7 +188,8 @@ pub(super) async fn test(config: &platform_settings::Email, recipient: &str) -> 
             )
             .await
         } else {
-            let message = Message::builder()
+            let message = config
+                .reply_header(Message::builder())?
                 .from(config.sender()?)
                 .to(recipient.parse().map_err(|_| ())?)
                 .subject(subject)
@@ -219,7 +234,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
     fn config(provider: &str) -> platform_settings::Email {
-        serde_json::from_value(json!({"provider":provider,"host":"smtp.gmail.com","username":"sender@gmail.com","from_address":"sender@gmail.com","from_name":"Ferrix QA","password":"app-password","resend_api_key":"re_test_only"})).unwrap()
+        serde_json::from_value(json!({"provider":provider,"host":"smtp.gmail.com","username":"sender@gmail.com","from_address":"sender@gmail.com","from_name":"Ferrix QA","reply_to":"support@nimfi.dev","password":"app-password","resend_api_key":"re_test_only"})).unwrap()
     }
     #[test]
     fn readiness_and_google_secure_transport() {
@@ -282,12 +297,19 @@ mod tests {
         let mut config = config("smtp");
         config.host = "127.0.0.1".into();
         config.port = port;
-        let message = Message::builder()
+        let message = config
+            .reply_header(Message::builder())
+            .unwrap()
             .from(config.sender().unwrap())
             .to("invitee@example.com".parse().unwrap())
             .subject("Invitation")
             .body("test token".to_owned())
             .unwrap();
+        assert!(
+            String::from_utf8(message.formatted())
+                .unwrap()
+                .contains("Reply-To: support@nimfi.dev")
+        );
         assert!(
             tokio::time::timeout(Duration::from_secs(3), config.smtp().unwrap().send(message))
                 .await
@@ -314,6 +336,7 @@ mod tests {
                             Uuid::nil(),
                             super::super::digest("token")
                         )));
+                        assert_eq!(payload["reply_to"], "support@nimfi.dev");
                         assert_eq!(payload["to"], json!(["invitee@example.com"]));
                         assert_eq!(payload["from"], "Ferrix QA <sender@gmail.com>");
                         assert_eq!(payload["text"], "invitation body token");
