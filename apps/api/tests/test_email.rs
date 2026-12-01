@@ -129,6 +129,52 @@ async fn check(app: &Router, pool: &PgPool) {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(body.to_string().contains("Save a sender"));
+    let (_, settings, _) = call(
+        app,
+        "GET",
+        "/api/v1/auth/platform-settings",
+        cookie,
+        Value::Null,
+    )
+    .await;
+    let revision = settings["email"]["revision"].as_i64().unwrap();
+    let values = json!({"provider":"resend","from_address":"sender@example.com","from_name":"Ferrix","reply_to":" Support@Nimfi.Dev ","resend_api_key":"re_fixture_not_real"});
+    assert_eq!(
+        call(
+            app,
+            "POST",
+            "/api/v1/auth/platform-settings/email",
+            cookie,
+            json!({"revision":revision,"values":values})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, saved, _) = call(
+        app,
+        "GET",
+        "/api/v1/auth/platform-settings",
+        cookie,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(saved["email"]["reply_to"], "support@nimfi.dev");
+    assert_eq!(saved["email"]["resend_api_key_configured"], true);
+    assert!(saved["email"].get("resend_api_key").is_none());
+    assert_eq!(
+        call(
+            app,
+            "POST",
+            "/api/v1/auth/platform-settings/email",
+            cookie,
+            json!({"revision":revision+1,"values":{"provider":"resend","reply_to":"bad"}})
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
     pool.execute("UPDATE auth_sessions SET authenticated_at=now()-interval '16 minutes'")
         .await
         .unwrap();

@@ -86,6 +86,8 @@ pub(super) struct Email {
     #[serde(default)]
     pub(super) from_name: String,
     #[serde(default)]
+    pub(super) reply_to: String,
+    #[serde(default)]
     pub(super) password: Option<String>,
     #[serde(default)]
     pub(super) resend_api_key: Option<String>,
@@ -104,7 +106,7 @@ fn defaults(section: &str) -> Result<Value, ApiError> {
     match section {
         "timezone" => Ok(json!({"timezone":""})),
         "email" => Ok(
-            json!({"provider":"smtp","resend_api_key":null,"host":"","port":587,"security":"starttls","username":"","from_address":"","from_name":"","password":null}),
+            json!({"provider":"smtp","resend_api_key":null,"host":"","port":587,"security":"starttls","username":"","from_address":"","from_name":"","reply_to":"","password":null}),
         ),
         "social" => Ok(
             json!({"google_client_id":"","github_client_id":"","google_client_secret":null,"github_client_secret":null}),
@@ -227,6 +229,13 @@ fn prepare(section: &str, values: Value, previous: &Value) -> Result<Value, ApiE
             if !config.from_address.is_empty() {
                 config.from_address = accounts::email(&config.from_address)?;
             }
+            config.reply_to = config.reply_to.trim().to_owned();
+            if !config.reply_to.is_empty() {
+                config.reply_to = accounts::email(&config.reply_to)?;
+                if config.reply_to.parse::<lettre::Address>().is_err() {
+                    return Err(invalid());
+                }
+            }
             secret(&mut config.password, previous, "password")?;
             secret(&mut config.resend_api_key, previous, "resend_api_key")?;
             if config.provider == "google" {
@@ -344,6 +353,26 @@ pub(crate) async fn test_email(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reply_to_is_optional_validated_and_normalized() {
+        let mut input = defaults("email").unwrap();
+        input.as_object_mut().unwrap().remove("reply_to");
+        assert_eq!(
+            prepare("email", input.clone(), &json!({})).unwrap()["reply_to"],
+            ""
+        );
+        input["reply_to"] = json!(" Support@Nimfi.Dev ");
+        assert_eq!(
+            prepare("email", input.clone(), &json!({})).unwrap()["reply_to"],
+            "support@nimfi.dev"
+        );
+        for invalid in ["invalid", "a@local", "a@example.com\r\nBcc: x@example.com"] {
+            input["reply_to"] = json!(invalid);
+            assert!(prepare("email", input.clone(), &json!({})).is_err());
+        }
+        input["reply_to"] = json!("");
+        assert_eq!(prepare("email", input, &json!({})).unwrap()["reply_to"], "");
+    }
     #[test]
     fn validates_configuration_and_preserves_or_clears_secrets() {
         let before = json!({"password":"stored-secret"});
