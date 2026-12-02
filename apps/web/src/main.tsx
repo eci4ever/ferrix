@@ -1,3 +1,4 @@
+import { usersTableState, validateUsersSearch, type UsersTableState } from '@/lib/users-search'
 import { overviewTableState, validateOverviewSearch } from '@/lib/platform-overview-search'
 import type { PagedTableState } from '@/components/paged-table'
 import { FormDialog } from '@/components/form-dialog'
@@ -282,11 +283,26 @@ const apiKeysRoute = createRoute({ getParentRoute: () => rootRoute, path: '/api-
 const adminRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/admin',
+  validateSearch: validateUsersSearch,
   component: function UserAdministration() {
     const { account } = rootRoute.useLoaderData()
     const router = useRouter()
     const refreshVersion = useContext(WorkspaceRefresh)
+    const search = adminRoute.useSearch()
+    const navigate = adminRoute.useNavigate()
+    const updateTable = useCallback((patch: Partial<UsersTableState>) => {
+      void navigate({ replace: true, resetScroll: false, search: previous => {
+        const next = { ...usersTableState(previous), ...patch }
+        return validateUsersSearch({
+          q: next.search,
+          role: next.role,
+          status: next.status,
+          page: next.page + 1,
+        })
+      } })
+    }, [navigate])
     return account.data ? <AdminPage identity={account.data}
+      tableState={usersTableState(search)} onTableChange={updateTable}
       refreshVersion={refreshVersion} refresh={() => router.invalidate()} /> : null
   },
 })

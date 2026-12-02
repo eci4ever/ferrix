@@ -1,3 +1,4 @@
+import type { UsersTableState } from '@/lib/users-search'
 import { DataTableFilter } from '@/components/data-table-filter'
 import { X } from 'lucide-react'
 import { LoadingButton } from '@/components/loading-button'
@@ -56,8 +57,15 @@ function OperationDialog({ operation, busy, message, close, submit }: { operatio
   </DialogContent></Dialog>
 }
 
-export function AdminPage({ identity, refresh, refreshVersion }: { identity: Identity; refresh: Refresh; refreshVersion: number }) {
-  const [search, setSearch] = useState(''); const [role, setRole] = useState(''); const [status, setStatus] = useState(''); const [page, setPage] = useState(0); const [version, setVersion] = useState(0)
+export function AdminPage({ identity, refresh, refreshVersion, tableState, onTableChange }: {
+  identity: Identity
+  refresh: Refresh
+  refreshVersion: number
+  tableState: UsersTableState
+  onTableChange: (patch: Partial<UsersTableState>) => void
+}) {
+  const { search, role, status, page } = tableState
+  const [version, setVersion] = useState(0)
   const [result, setResult] = useState<{ items: User[]; total: number } | null>(null); const [loading, setLoading] = useState(true); const [loadError, setLoadError] = useState('')
   const [detail, setDetail] = useState<UserDetail | null>(null); const [detailId, setDetailId] = useState<string | null>(null); const [detailError, setDetailError] = useState('')
   const [operation, setOperation] = useState<Operation | null>(null); const [token, setToken] = useState('')
@@ -67,11 +75,11 @@ export function AdminPage({ identity, refresh, refreshVersion }: { identity: Ide
     const abort = new AbortController(); setLoading(true); setLoadError(''); setResult(null)
     const timer = setTimeout(() => { request<{ items: User[]; total: number }>(`/auth/admin/users?${new URLSearchParams({ q: search, role, status, page: String(page), limit: '10' })}`, { signal: abort.signal }).then(data => {
       if (abort.signal.aborted) return
-      if (page > 0 && page * 10 >= data.total) { setPage(Math.max(0, Math.ceil(data.total / 10) - 1)); return }
+      if (page > 0 && page * 10 >= data.total) { onTableChange({ page: Math.max(0, Math.ceil(data.total / 10) - 1) }); return }
       setResult(data); setLoading(false)
     }).catch(error => { if (!abort.signal.aborted) { setLoadError(error.message); setLoading(false) } }) }, 250)
     return () => { clearTimeout(timer); abort.abort() }
-  }, [search, role, status, page, version, refreshVersion, identity.system_role])
+  }, [search, role, status, page, version, refreshVersion, identity.system_role, onTableChange])
   useEffect(() => {
     setDetail(null); setDetailError(''); if (!detailId) return
     const abort = new AbortController()
@@ -85,7 +93,7 @@ export function AdminPage({ identity, refresh, refreshVersion }: { identity: Ide
     <Section title="Platform users" description="Manage platform access separately from organization membership. Sensitive actions require recent identity verification from Security.">
 
       {loadError ? <><Notice message={loadError} /><Button variant="outline" onClick={() => setVersion(value => value + 1)}>Retry users</Button></> : null}
-      <DataTable label="Users" toolbar={<div className="flex flex-wrap items-center gap-2" role="group" aria-label="User filters"><DataTableFilter label="Role" value={role} onChange={value => { setRole(value); setPage(0) }} options={[[ '', 'All roles' ], ['admin', 'Admin'], ['user', 'User']]} /><DataTableFilter label="Status" value={status} onChange={value => { setStatus(value); setPage(0) }} options={[[ '', 'All statuses' ], ['active', 'Active'], ['banned', 'Banned']]} /><Button variant="ghost" size="sm" className="h-8" disabled={!search && !role && !status && page === 0} onClick={() => { setSearch(''); setRole(''); setStatus(''); setPage(0) }}><X aria-hidden="true" />Reset filters</Button></div>} loading={loading} data={result?.items ?? []} server={{ total: result?.total ?? 0, pageIndex: page, pageSize: 10, search, onSearchChange: value => { setSearch(value); setPage(0) }, onPageChange: setPage }} columns={[
+      <DataTable label="Users" toolbar={<div className="flex flex-wrap items-center gap-2" role="group" aria-label="User filters"><DataTableFilter label="Role" value={role} onChange={value => onTableChange({ role: value, page: 0 })} options={[[ '', 'All roles' ], ['admin', 'Admin'], ['user', 'User']]} /><DataTableFilter label="Status" value={status} onChange={value => onTableChange({ status: value, page: 0 })} options={[[ '', 'All statuses' ], ['active', 'Active'], ['banned', 'Banned']]} /><Button variant="ghost" size="sm" className="h-8" disabled={!search && !role && !status && page === 0} onClick={() => onTableChange({ search: '', role: '', status: '', page: 0 })}><X aria-hidden="true" />Reset filters</Button></div>} loading={loading} data={result?.items ?? []} server={{ total: result?.total ?? 0, pageIndex: page, pageSize: 10, search, onSearchChange: value => onTableChange({ search: value, page: 0 }), onPageChange: page => onTableChange({ page }) }} columns={[
         { id: 'user', label: 'User', value: user => `${user.name} ${user.email}`, cell: user => <div><p>{user.name}{user.id === identity.user_id ? ' (you)' : ''}</p><p className="text-xs text-muted-foreground">{user.email}</p></div> },
         { id: 'role', label: 'Platform role', value: user => user.system_role },
         { id: 'status', label: 'Status', cell: user => <div className="flex flex-col gap-1"><Badge variant={user.banned ? 'destructive' : 'outline'}>{user.banned ? 'Banned' : 'Active'}</Badge>{user.banned && user.ban_reason ? <p className="max-w-xs break-words text-xs text-muted-foreground">{user.ban_reason}</p> : null}{user.banned && user.ban_expires_at ? <time className="text-xs text-muted-foreground">Until {new Date(user.ban_expires_at).toLocaleString()}</time> : null}</div> },
