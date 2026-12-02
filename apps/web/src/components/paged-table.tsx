@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { request } from '@/lib/api'
 import { DataTable } from './data-table'
 import type { DataColumn } from './data-table'
@@ -13,10 +13,30 @@ type PageResult<T> = {
   statuses?: string[]
 }
 
-export function PagedTable<T extends { id: string }>({ path, label, columns, refreshVersion, roles = false, statuses = false, defaultStatus = '', overviewFilters }: { path: string; label: string; columns: DataColumn<T>[]; refreshVersion: number; roles?: boolean; statuses?: boolean; defaultStatus?: string; overviewFilters?: { statusLabel: string; runtime?: boolean } }) {
-  const [search, setSearch] = useState(''), [page, setPage] = useState(0), [role, setRole] = useState(''), [status, setStatus] = useState(defaultStatus)
-  const [runtime, setRuntime] = useState('')
-  const [organization, setOrganization] = useState('')
+export type PagedTableState = {
+  search: string
+  page: number
+  organization: string
+  status: string
+  runtime: string
+}
+
+type OverviewFilters = {
+  statusLabel: string
+  runtime?: boolean
+  state: PagedTableState
+  onChange: (patch: Partial<PagedTableState>) => void
+}
+
+export function PagedTable<T extends { id: string }>({ path, label, columns, refreshVersion, roles = false, statuses = false, defaultStatus = '', overviewFilters }: { path: string; label: string; columns: DataColumn<T>[]; refreshVersion: number; roles?: boolean; statuses?: boolean; defaultStatus?: string; overviewFilters?: OverviewFilters }) {
+  const [role, setRole] = useState('')
+  const [localState, setLocalState] = useState<PagedTableState>({ search: '', page: 0, organization: '', status: defaultStatus, runtime: '' })
+  const { search, page, organization, status, runtime } = overviewFilters?.state ?? localState
+  const onOverviewChange = overviewFilters?.onChange
+  const update = useCallback((patch: Partial<PagedTableState>) => {
+    if (onOverviewChange) onOverviewChange(patch)
+    else setLocalState(current => ({ ...current, ...patch }))
+  }, [onOverviewChange])
   const [result, setResult] = useState<PageResult<T>>({ items: [], total: 0 }), [error, setError] = useState(''), [loading, setLoading] = useState(true), [retry, setRetry] = useState(0)
   useEffect(() => {
     const abort = new AbortController(); setLoading(true); setError('')
@@ -28,33 +48,29 @@ export function PagedTable<T extends { id: string }>({ path, label, columns, ref
         if (abort.signal.aborted) return
         const value = Array.isArray(data) ? { items: data, total: data.length } : data
         if (!Array.isArray(value.items) || typeof value.total !== 'number') throw new Error('Invalid list response. Please retry.')
-        if (page && page * 25 >= value.total) { setPage(Math.max(0, Math.ceil(value.total / 25) - 1)); return }
+        if (page && page * 25 >= value.total) { update({ page: Math.max(0, Math.ceil(value.total / 25) - 1) }); return }
         setResult(value); setLoading(false)
       }).catch(reason => { if (!abort.signal.aborted) { setError(reason.message); setResult({ items: [], total: 0 }); setLoading(false) } })
     }, 250)
     return () => { clearTimeout(timer); abort.abort() }
-  }, [path, search, page, role, status, organization, runtime, refreshVersion, retry])
+  }, [path, search, page, role, status, organization, runtime, refreshVersion, retry, update])
   function resetOverviewFilters() {
-    setSearch('')
-    setOrganization('')
-    setStatus('')
-    setRuntime('')
-    setPage(0)
+    update({ search: '', organization: '', status: '', runtime: '', page: 0 })
   }
 
   return <div className="min-w-0 space-y-4">
     {error ? <Alert variant="destructive"><AlertTitle>{label} could not be loaded</AlertTitle><AlertDescription>{error}<Button variant="outline" onClick={() => setRetry(value => value + 1)}>Retry {label.toLowerCase()}</Button></AlertDescription></Alert> : null}
-    <DataTable label={label} columns={columns} data={result.items} loading={loading} server={{ total: result.total, pageIndex: page, pageSize: 25, search, onSearchChange: value => { setSearch(value.slice(0, 120)); setPage(0) }, onPageChange: setPage }} toolbar={roles || statuses || overviewFilters ? <div className="flex min-w-0 max-w-full flex-wrap gap-2">
+    <DataTable label={label} columns={columns} data={result.items} loading={loading} server={{ total: result.total, pageIndex: page, pageSize: 25, search, onSearchChange: value => update({ search: value.slice(0, 120), page: 0 }), onPageChange: page => update({ page }) }} toolbar={roles || statuses || overviewFilters ? <div className="flex min-w-0 max-w-full flex-wrap gap-2">
       {overviewFilters ? <>
-        <NativeSelect className="max-w-full" aria-label="Organization" value={organization} onChange={event => { setOrganization(event.target.value); setPage(0) }}>
+        <NativeSelect className="max-w-full" aria-label="Organization" value={organization} onChange={event => update({ organization: event.target.value, page: 0 })}>
           <NativeSelectOption value="">All organizations</NativeSelectOption>
           {result.organizations?.map(option => <NativeSelectOption key={option.value} value={option.value}>{option.label}</NativeSelectOption>)}
         </NativeSelect>
-        <NativeSelect aria-label={overviewFilters.statusLabel} value={status} onChange={event => { setStatus(event.target.value); setPage(0) }}>
+        <NativeSelect aria-label={overviewFilters.statusLabel} value={status} onChange={event => update({ status: event.target.value, page: 0 })}>
           <NativeSelectOption value="">{overviewFilters.statusLabel}</NativeSelectOption>
           {Array.from(new Set([...(result.statuses ?? []), ...(status ? [status] : [])])).map(value => <NativeSelectOption key={value} value={value}>{value}</NativeSelectOption>)}
         </NativeSelect>
-        {overviewFilters.runtime ? <NativeSelect aria-label="Runtime" value={runtime} onChange={event => { setRuntime(event.target.value); setPage(0) }}>
+        {overviewFilters.runtime ? <NativeSelect aria-label="Runtime" value={runtime} onChange={event => update({ runtime: event.target.value, page: 0 })}>
           <NativeSelectOption value="">All runtimes</NativeSelectOption>
           <NativeSelectOption value="running">Running</NativeSelectOption>
           <NativeSelectOption value="stopped">Stopped</NativeSelectOption>
@@ -64,8 +80,8 @@ export function PagedTable<T extends { id: string }>({ path, label, columns, ref
           <X aria-hidden="true" />Reset filters
         </Button>
       </> : null}
-      {roles ? <NativeSelect aria-label={`${label} role`} value={role} onChange={event => { setRole(event.target.value); setPage(0) }}><NativeSelectOption value="">All roles</NativeSelectOption>{['owner', 'admin', 'member'].map(value => <NativeSelectOption key={value} value={value}>{value}</NativeSelectOption>)}</NativeSelect> : null}
-      {statuses ? <NativeSelect aria-label={`${label} status`} value={status} onChange={event => { setStatus(event.target.value); setPage(0) }}><NativeSelectOption value="">All statuses</NativeSelectOption>{['pending', 'accepted', 'expired', 'cancelled', 'rejected'].map(value => <NativeSelectOption key={value} value={value}>{value}</NativeSelectOption>)}</NativeSelect> : null}
+      {roles ? <NativeSelect aria-label={`${label} role`} value={role} onChange={event => { setRole(event.target.value); update({ page: 0 }) }}><NativeSelectOption value="">All roles</NativeSelectOption>{['owner', 'admin', 'member'].map(value => <NativeSelectOption key={value} value={value}>{value}</NativeSelectOption>)}</NativeSelect> : null}
+      {statuses ? <NativeSelect aria-label={`${label} status`} value={status} onChange={event => update({ status: event.target.value, page: 0 })}><NativeSelectOption value="">All statuses</NativeSelectOption>{['pending', 'accepted', 'expired', 'cancelled', 'rejected'].map(value => <NativeSelectOption key={value} value={value}>{value}</NativeSelectOption>)}</NativeSelect> : null}
     </div> : null} />
   </div>
 }

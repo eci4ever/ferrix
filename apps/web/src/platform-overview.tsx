@@ -1,7 +1,9 @@
-import { PagedTable } from '@/components/paged-table'
+import { PagedTable, type PagedTableState } from '@/components/paged-table'
 import type { DataColumn } from '@/components/data-table'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+
+import type { OverviewTab } from '@/lib/platform-overview-search'
 
 const sections = [
   { id: 'services', title: 'Services', status: 'Latest deployment' },
@@ -22,19 +24,25 @@ type OverviewRow = {
   created_at: string
 }
 
-export function PlatformOverview({ refreshVersion }: { refreshVersion: number }) {
+export function PlatformOverview({ refreshVersion, tab, onTabChange, tableState, onTableChange }: {
+  refreshVersion: number
+  tab: OverviewTab
+  onTabChange: (tab: OverviewTab) => void
+  tableState: PagedTableState
+  onTableChange: (patch: Partial<PagedTableState>) => void
+}) {
   return <section className="min-w-0 space-y-5">
     <div className="space-y-1">
       <h1 className="text-2xl font-semibold">Platform Overview</h1>
       <p className="text-sm text-muted-foreground">Services, backup jobs, domains and deployments across all organizations.</p>
     </div>
-    <Tabs defaultValue="services" className="min-w-0">
+    <Tabs value={tab} onValueChange={value => { const section = sections.find(section => section.id === value); if (section) onTabChange(section.id) }} className="min-w-0">
       <div className="overflow-x-auto pb-1">
         <TabsList aria-label="Platform overview sections">
           {sections.map(section => <TabsTrigger key={section.id} value={section.id}>{section.title}</TabsTrigger>)}
         </TabsList>
       </div>
-      {sections.map(section => {
+      {sections.filter(section => section.id === tab).map(section => {
         const columns: DataColumn<OverviewRow>[] = [
           { id: 'service', label: 'Service', value: row => row.service },
           { id: 'organization', label: 'Organization', value: row => row.organization },
@@ -49,7 +57,7 @@ export function PlatformOverview({ refreshVersion }: { refreshVersion: number })
         )
         if (section.id === 'domains') columns.unshift({ id: 'domain', label: 'Domain', value: row => row.detail ?? '' })
         return <TabsContent key={section.id} value={section.id}>
-          <PagedTable path={`/platform/overview/${section.id}`} label={section.title} columns={columns} refreshVersion={refreshVersion} overviewFilters={{ runtime: section.id === 'services', statusLabel: section.id === 'services' ? 'Deployment status' : section.id === 'domains' ? 'TLS status' : 'Status' }} />
+          <PagedTable path={`/platform/overview/${section.id}`} label={section.title} columns={columns} refreshVersion={refreshVersion} overviewFilters={{ state: tableState, onChange: onTableChange, runtime: section.id === 'services', statusLabel: section.id === 'services' ? 'Deployment status' : section.id === 'domains' ? 'TLS status' : 'Status' }} />
         </TabsContent>
       })}
     </Tabs>

@@ -1,7 +1,9 @@
+import { overviewTableState, validateOverviewSearch } from '@/lib/platform-overview-search'
+import type { PagedTableState } from '@/components/paged-table'
 import { FormDialog } from '@/components/form-dialog'
 import { DialogFooter } from '@/components/ui/dialog'
 import type { Profile } from './profile'
-import { createContext, useContext, StrictMode, lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, StrictMode, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createRootRoute, createRoute, createRouter, RouterProvider, Outlet, Link, Navigate, useRouter, useRouterState } from '@tanstack/react-router'
@@ -241,11 +243,33 @@ const platformOrganizationsRoute = createRoute({ getParentRoute: () => rootRoute
 const platformOverviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/platform/overview',
+  validateSearch: validateOverviewSearch,
   component: function Overview() {
     const { account } = rootRoute.useLoaderData()
     const refreshVersion = useContext(WorkspaceRefresh)
+    const search = platformOverviewRoute.useSearch()
+    const navigate = platformOverviewRoute.useNavigate()
+    const updateTable = useCallback((patch: Partial<PagedTableState>) => {
+      void navigate({ replace: true, resetScroll: false, search: previous => {
+        const next = { ...overviewTableState(previous), ...patch }
+        return validateOverviewSearch({
+          tab: previous.tab,
+          q: next.search,
+          organization: next.organization,
+          status: next.status,
+          runtime: next.runtime,
+          page: next.page + 1,
+        })
+      } })
+    }, [navigate])
     if (account.data?.system_role !== 'admin') return <p role="alert">Platform administrator access required.</p>
-    return <PlatformOverview refreshVersion={refreshVersion} />
+    return <PlatformOverview
+      refreshVersion={refreshVersion}
+      tab={search.tab ?? 'services'}
+      onTabChange={tab => { void navigate({ search: validateOverviewSearch({ tab }), resetScroll: false }) }}
+      tableState={overviewTableState(search)}
+      onTableChange={updateTable}
+    />
   },
 })
 const platformSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/platform/settings', component: function InstallationSettings() {
