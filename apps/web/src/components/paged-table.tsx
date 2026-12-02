@@ -1,3 +1,4 @@
+import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { request } from '@/lib/api'
 import { DataTable } from './data-table'
@@ -33,6 +34,14 @@ export function PagedTable<T extends { id: string }>({ path, label, columns, ref
     }, 250)
     return () => { clearTimeout(timer); abort.abort() }
   }, [path, search, page, role, status, organization, runtime, refreshVersion, retry])
+  function resetOverviewFilters() {
+    setSearch('')
+    setOrganization('')
+    setStatus('')
+    setRuntime('')
+    setPage(0)
+  }
+
   return <div className="min-w-0 space-y-4">
     {error ? <Alert variant="destructive"><AlertTitle>{label} could not be loaded</AlertTitle><AlertDescription>{error}<Button variant="outline" onClick={() => setRetry(value => value + 1)}>Retry {label.toLowerCase()}</Button></AlertDescription></Alert> : null}
     <DataTable label={label} columns={columns} data={result.items} loading={loading} server={{ total: result.total, pageIndex: page, pageSize: 25, search, onSearchChange: value => { setSearch(value.slice(0, 120)); setPage(0) }, onPageChange: setPage }} toolbar={roles || statuses || overviewFilters ? <div className="flex min-w-0 max-w-full flex-wrap gap-2">
@@ -51,6 +60,9 @@ export function PagedTable<T extends { id: string }>({ path, label, columns, ref
           <NativeSelectOption value="stopped">Stopped</NativeSelectOption>
           <NativeSelectOption value="failed">Failed</NativeSelectOption>
         </NativeSelect> : null}
+        <Button variant="ghost" size="sm" className="h-8" disabled={!search && !organization && !status && !runtime && page === 0} onClick={resetOverviewFilters}>
+          <X aria-hidden="true" />Reset filters
+        </Button>
       </> : null}
       {roles ? <NativeSelect aria-label={`${label} role`} value={role} onChange={event => { setRole(event.target.value); setPage(0) }}><NativeSelectOption value="">All roles</NativeSelectOption>{['owner', 'admin', 'member'].map(value => <NativeSelectOption key={value} value={value}>{value}</NativeSelectOption>)}</NativeSelect> : null}
       {statuses ? <NativeSelect aria-label={`${label} status`} value={status} onChange={event => { setStatus(event.target.value); setPage(0) }}><NativeSelectOption value="">All statuses</NativeSelectOption>{['pending', 'accepted', 'expired', 'cancelled', 'rejected'].map(value => <NativeSelectOption key={value} value={value}>{value}</NativeSelectOption>)}</NativeSelect> : null}
