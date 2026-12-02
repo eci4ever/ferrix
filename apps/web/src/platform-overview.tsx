@@ -49,7 +49,7 @@ export function PlatformOverview({ refreshVersion }: { refreshVersion: number })
         )
         if (section.id === 'domains') columns.unshift({ id: 'domain', label: 'Domain', value: row => row.detail ?? '' })
         return <TabsContent key={section.id} value={section.id}>
-          <PagedTable path={`/platform/overview/${section.id}`} label={section.title} columns={columns} refreshVersion={refreshVersion} overviewFilters={{ statusLabel: section.id === 'services' ? 'Deployment status' : section.id === 'domains' ? 'TLS status' : 'Status' }} />
+          <PagedTable path={`/platform/overview/${section.id}`} label={section.title} columns={columns} refreshVersion={refreshVersion} overviewFilters={{ runtime: section.id === 'services', statusLabel: section.id === 'services' ? 'Deployment status' : section.id === 'domains' ? 'TLS status' : 'Status' }} />
         </TabsContent>
       })}
     </Tabs>
