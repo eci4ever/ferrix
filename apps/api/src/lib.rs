@@ -6,6 +6,7 @@ mod home;
 pub mod housekeeping;
 mod monitoring;
 pub mod notifications;
+mod platform_overview;
 mod projects;
 mod releases;
 pub mod self_update;
@@ -51,6 +52,10 @@ pub fn router(state: AppState) -> Router {
         )
         .layer(axum::Extension(monitor))
         .route("/api/v1/home-summary", get(home::get))
+        .route(
+            "/api/v1/platform/overview/{section}",
+            get(platform_overview::get),
+        )
         .route("/api/v1/status", get(status))
         .route(
             "/api/v1/projects",
