@@ -44,6 +44,7 @@ const ProjectServices = lazy(() => import('./project-services').then(module => (
 const ServiceWorkspace = lazy(() => import('./project-services').then(module => ({ default: module.ServiceWorkspace })))
 const MonitoringPage = lazy(() => import('./monitoring').then(module => ({ default: module.MonitoringPage })))
 const PlatformOrganizations = lazy(() => import('./platform-organizations').then(module => ({ default: module.PlatformOrganizations })))
+const PlatformOverview = lazy(() => import('./platform-overview').then(module => ({ default: module.PlatformOverview })))
 const PlatformSettings = lazy(() => import('./platform-settings').then(module => ({ default: module.PlatformSettings })))
 const DockerPage = lazy(() => import('./docker').then(module => ({ default: module.DockerPage })))
 const ProjectList = lazy(() => import('./project-list').then(module => ({ default: module.ProjectList })))
@@ -93,7 +94,7 @@ function Shell() {
     return <LoginPage key={pathname} setupRequired={pathname === '/signup' && setup.data.setup_required} initialMode={pathname === '/signup' ? 'signup' : 'login'} refresh={() => router.invalidate()} />
   }
   if (!account.data) return <Navigate to="/login" replace />
-  const pageNames: Record<string, string> = { '/activity': 'Activity', '/dashboard': 'Home', '/monitoring': 'Monitoring', '/projects': 'Projects', '/containers': 'Docker', '/profile': 'Profile', '/security': 'Security', '/api-keys': 'API keys', '/organization': 'Organization', '/admin': 'Users', '/platform/settings': 'Platform Settings', '/organization/members': 'Members', '/organization/invitations': 'Invitations', '/organization/settings': 'Overview', '/platform/organizations': 'Organizations' }
+  const pageNames: Record<string, string> = { '/activity': 'Activity', '/dashboard': 'Home', '/monitoring': 'Monitoring', '/projects': 'Projects', '/containers': 'Docker', '/profile': 'Profile', '/security': 'Security', '/api-keys': 'API keys', '/organization': 'Organization', '/admin': 'Users', '/platform/settings': 'Platform Settings', '/platform/overview': 'Platform Overview', '/organization/members': 'Members', '/organization/invitations': 'Invitations', '/organization/settings': 'Overview', '/platform/organizations': 'Organizations' }
   return <TooltipProvider><SidebarProvider>
     <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:bg-background focus:p-4">Skip to content</a>
     <AppSidebar identity={account.data} organizations={organizations.data ?? []} theme={theme} busy={accountBusy} onSwitch={id => accountAction('organizations/switch', { organization_id: id })} onSignOut={() => accountAction('sign-out')} onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} version={status.data?.version} />
@@ -237,6 +238,16 @@ const platformOrganizationsRoute = createRoute({ getParentRoute: () => rootRoute
   const refresh = useContext(WorkspaceReload)
   return <PlatformOrganizations admin={account.data?.system_role === 'admin'} activeOrganization={account.data?.organization_id ?? ''} refreshVersion={refreshVersion} refresh={refresh} />
 } })
+const platformOverviewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/platform/overview',
+  component: function Overview() {
+    const { account } = rootRoute.useLoaderData()
+    const refreshVersion = useContext(WorkspaceRefresh)
+    if (account.data?.system_role !== 'admin') return <p role="alert">Platform administrator access required.</p>
+    return <PlatformOverview refreshVersion={refreshVersion} />
+  },
+})
 const platformSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/platform/settings', component: function InstallationSettings() {
   const { account } = rootRoute.useLoaderData()
   const refreshVersion = useContext(WorkspaceRefresh)
@@ -257,7 +268,7 @@ const adminRoute = createRoute({
 })
 const platformOrganizationDetailRoute = createRoute({ getParentRoute: () => rootRoute, path: '/platform/organizations/$organizationId', component: function Detail() { const { organizationId } = platformOrganizationDetailRoute.useParams(); const { account } = rootRoute.useLoaderData(); const version = useContext(WorkspaceRefresh); const refresh = useContext(WorkspaceReload); return account.data ? <PlatformOrganizationDetail key={organizationId} organizationId={organizationId} identity={account.data} refreshVersion={version} refresh={refresh} /> : null } })
 const activityRoute = createRoute({ getParentRoute: () => rootRoute, path: '/activity', validateSearch: (search: Record<string, unknown>) => ({ user_id: typeof search.user_id === 'string' ? search.user_id : undefined }), component: function Activity() { const { account } = rootRoute.useLoaderData(); const version = useContext(WorkspaceRefresh); const { user_id } = activityRoute.useSearch(); return account.data ? <ActivityPage key={`${account.data.organization_id}:${user_id}`} initialUserId={user_id} identity={account.data} refreshVersion={version} /> : null } })
-const router = createRouter({ routeTree: rootRoute.addChildren([platformOrganizationDetailRoute, activityRoute, landingRoute, loginRoute, signupRoute, homeRoute, projectsRoute, projectRoute, applicationRoute, serviceRoute, monitoringRoute, containersRoute, profileRoute, securityRoute, teamRoute, organizationMembersRoute, organizationInvitationsRoute, organizationSettingsRoute, platformSettingsRoute, platformOrganizationsRoute, apiKeysRoute, adminRoute]), defaultPendingComponent: Pending, defaultPendingMs: 150, defaultPendingMinMs: 200 })
+const router = createRouter({ routeTree: rootRoute.addChildren([platformOverviewRoute, platformOrganizationDetailRoute, activityRoute, landingRoute, loginRoute, signupRoute, homeRoute, projectsRoute, projectRoute, applicationRoute, serviceRoute, monitoringRoute, containersRoute, profileRoute, securityRoute, teamRoute, organizationMembersRoute, organizationInvitationsRoute, organizationSettingsRoute, platformSettingsRoute, platformOrganizationsRoute, apiKeysRoute, adminRoute]), defaultPendingComponent: Pending, defaultPendingMs: 150, defaultPendingMinMs: 200 })
 declare module '@tanstack/react-router' { interface Register { router: typeof router } }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><Suspense fallback={<Pending />}><RouterProvider router={router} /></Suspense><Toaster /></StrictMode>)

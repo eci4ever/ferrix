@@ -191,6 +191,50 @@ async fn scenario(app: &axum::Router, pool: &sqlx::PgPool) {
     let (b_user, b) = &students[1];
     let service_a = &services[0];
     let service_b = &services[1];
+    // Populate every overview tab and more than one page without touching a running workspace.
+    let overview_service = Uuid::parse_str(service_a).unwrap();
+    sqlx::query("INSERT INTO application_domains (id, application_id, hostname, verification_token) SELECT gen_random_uuid(), $1, 'overview-' || n || '.example.test', 'test' FROM generate_series(1, 26) n")
+        .bind(overview_service).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO deployments (id, application_id, image, container_port, status) VALUES (gen_random_uuid(), $1, 'nginx:alpine', 80, 'succeeded')")
+        .bind(overview_service).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO database_jobs (id, application_id, operation, engine, image, image_id, config_cipher, status) VALUES (gen_random_uuid(), $1, 'backup', 'postgres', 'postgres:17', 'fixture', decode('', 'hex'), 'succeeded')")
+        .bind(overview_service).execute(pool).await.unwrap();
+    for section in ["services", "backups", "domains", "deployments"] {
+        let path = format!("/api/v1/platform/overview/{section}");
+        assert_eq!(get(app, &path, &admin).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(get(app, &path, a).await.0, StatusCode::FORBIDDEN);
+        let (status, body, _) = get(app, &path, &platform).await;
+        assert_eq!(status, StatusCode::OK);
+        if section == "services" {
+            assert_eq!(body["total"], 2);
+            assert_eq!(body["items"][0]["project"], "Class");
+        } else {
+            assert!(body["total"].as_u64().unwrap() > 0);
+        }
+    }
+    let (_, rows, _) = get(
+        app,
+        "/api/v1/platform/overview/domains?page=1&q=example.test",
+        &platform,
+    )
+    .await;
+    assert_eq!(rows["total"], 26);
+    assert_eq!(rows["items"].as_array().unwrap().len(), 1);
+    let (_, rows, _) = get(
+        app,
+        "/api/v1/platform/overview/services?q=Application%20A",
+        &platform,
+    )
+    .await;
+    assert_eq!(rows["total"], 1);
+    assert_eq!(rows["items"][0]["status"], "succeeded");
+    for table in ["database_jobs", "deployments", "application_domains"] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE application_id=$1"))
+            .bind(overview_service)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
     let lecturer_id = Uuid::parse_str(lecturer["user_id"].as_str().unwrap()).unwrap();
     for role in ["admin", "owner"] {
         sqlx::query("UPDATE auth_members SET role=$2 WHERE user_id=$1")
@@ -206,6 +250,7 @@ async fn scenario(app: &axum::Router, pool: &sqlx::PgPool) {
             "/api/v1/containers",
             "/api/v1/docker/disk-usage",
             "/api/v1/docker/swarm",
+            "/api/v1/platform/overview/services",
         ] {
             assert_eq!(get(app, path, &admin).await.0, StatusCode::FORBIDDEN);
             assert_eq!(get(app, path, a).await.0, StatusCode::FORBIDDEN);
