@@ -22,7 +22,7 @@ struct RuntimeService {
 }
 
 // A failed redeploy must not turn a still-running active container red.
-fn bucket(
+pub(crate) fn bucket(
     state: Option<&str>,
     health: Option<&str>,
     deployed: bool,
