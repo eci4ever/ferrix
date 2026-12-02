@@ -19,7 +19,28 @@ pub(crate) struct Filters {
     organization: Option<Uuid>,
     #[serde(default)]
     status: String,
+    runtime: Option<RuntimeFilter>,
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum RuntimeFilter {
+    Running,
+    Stopped,
+    Failed,
+}
+
+impl RuntimeFilter {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Stopped => "stopped",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+const PAGE_SIZE: usize = 25;
 
 pub(crate) async fn get(
     State(state): State<AppState>,
@@ -48,6 +69,8 @@ pub(crate) async fn get(
             ));
         }
     };
+    let runtime_filter = filters.runtime.filter(|_| section == "services");
+    let offset = i64::from(filters.page) * PAGE_SIZE as i64;
     let query = format!(
         r#"
         WITH resources AS (
@@ -70,7 +93,7 @@ pub(crate) async fn get(
             'statuses', (SELECT COALESCE(json_agg(status ORDER BY status), '[]'::json) FROM (SELECT DISTINCT status FROM resources) statuses),
             'total', (SELECT count(*) FROM visible),
             'items', COALESCE((SELECT json_agg(row_to_json(item)) FROM (
-                SELECT * FROM visible ORDER BY created_at DESC, id DESC LIMIT 25 OFFSET $2
+                SELECT * FROM visible ORDER BY created_at DESC, id DESC LIMIT $5 OFFSET $2
             ) item), '[]'::json)
         )
     "#
@@ -78,14 +101,32 @@ pub(crate) async fn get(
     let q: String = filters.q.trim().chars().take(120).collect();
     let mut result: sqlx::types::Json<Value> = sqlx::query_scalar(&query)
         .bind(q)
-        .bind(i64::from(filters.page) * 25)
+        .bind(if runtime_filter.is_some() { 0 } else { offset })
         .bind(filters.organization)
         .bind(filters.status)
+        .bind(runtime_filter.is_none().then_some(PAGE_SIZE as i64))
         .fetch_one(&state.pool)
         .await?;
+    let mut runtime_total = None;
     if let Some(items) = result.0["items"].as_array_mut() {
         if section == "services" {
-            attach_runtime(&state, items).await;
+            let available = attach_runtime(&state, items).await;
+            if let Some(filter) = runtime_filter {
+                if !available {
+                    return Err(ApiError(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "Docker runtime is unavailable. Try again when Docker is reachable.",
+                    ));
+                }
+                // Apply the live status to all SQL matches before counting and taking the page.
+                items.retain(|item| item["runtime"] == filter.as_str());
+                runtime_total = Some(items.len());
+                *items = std::mem::take(items)
+                    .into_iter()
+                    .skip(usize::try_from(offset).unwrap_or(usize::MAX))
+                    .take(PAGE_SIZE)
+                    .collect();
+            }
         }
         for item in items {
             if let Some(fields) = item.as_object_mut() {
@@ -100,10 +141,13 @@ pub(crate) async fn get(
             }
         }
     }
+    if let Some(total) = runtime_total {
+        result.0["total"] = Value::from(total);
+    }
     Ok(Json(result.0))
 }
 
-async fn attach_runtime(state: &AppState, items: &mut [Value]) {
+async fn attach_runtime(state: &AppState, items: &mut [Value]) -> bool {
     let ids: Vec<String> = items
         .iter()
         .filter_map(|item| {
@@ -116,10 +160,11 @@ async fn attach_runtime(state: &AppState, items: &mut [Value]) {
     let inventory = if ids.is_empty() {
         Some(Vec::new())
     } else {
-        let filters = HashMap::from([
-            ("id", ids),
-            ("label", vec!["io.ferrix.managed=true".to_owned()]),
-        ]);
+        // A single managed inventory request avoids Docker URL limits for large result sets.
+        let mut filters = HashMap::from([("label", vec!["io.ferrix.managed=true".to_owned()])]);
+        if ids.len() <= PAGE_SIZE {
+            filters.insert("id", ids);
+        }
         tokio::time::timeout(
             Duration::from_secs(5),
             state.docker.list_containers(Some(
@@ -134,8 +179,14 @@ async fn attach_runtime(state: &AppState, items: &mut [Value]) {
         .and_then(Result::ok)
     };
 
+    let containers_by_id = inventory.as_ref().map(|containers| {
+        containers
+            .iter()
+            .filter_map(|container| Some((container.id.as_deref()?, container)))
+            .collect::<HashMap<_, _>>()
+    });
     for item in items {
-        let runtime = match (item["active_container_id"].as_str(), &inventory) {
+        let runtime = match (item["active_container_id"].as_str(), &containers_by_id) {
             (None | Some(""), _)
                 if matches!(item["detail"].as_str(), Some("application" | "database")) =>
             {
@@ -144,20 +195,19 @@ async fn attach_runtime(state: &AppState, items: &mut [Value]) {
             (None | Some(""), _) => "not applicable",
             (_, None) => "unavailable",
             (Some(id), Some(containers)) => {
-                let container = containers.iter().find(|container| {
-                    container.id.as_deref() == Some(id)
-                        && container.labels.as_ref().is_some_and(|labels| {
-                            [
-                                ("io.ferrix.application", "id"),
-                                ("io.ferrix.project", "project_id"),
-                                ("io.ferrix.environment", "environment_id"),
-                                ("io.ferrix.organization", "organization_id"),
-                            ]
-                            .iter()
-                            .all(|(label, field)| {
-                                labels.get(*label).map(String::as_str) == item[*field].as_str()
-                            })
+                let container = containers.get(id).filter(|container| {
+                    container.labels.as_ref().is_some_and(|labels| {
+                        [
+                            ("io.ferrix.application", "id"),
+                            ("io.ferrix.project", "project_id"),
+                            ("io.ferrix.environment", "environment_id"),
+                            ("io.ferrix.organization", "organization_id"),
+                        ]
+                        .iter()
+                        .all(|(label, field)| {
+                            labels.get(*label).map(String::as_str) == item[*field].as_str()
                         })
+                    })
                 });
                 match container.and_then(|container| {
                     container
@@ -178,4 +228,5 @@ async fn attach_runtime(state: &AppState, items: &mut [Value]) {
         };
         item["runtime"] = Value::from(runtime);
     }
+    inventory.is_some()
 }
