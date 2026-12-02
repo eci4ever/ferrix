@@ -5,9 +5,12 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { Progress } from '@/components/ui/progress'
 
 export type UpdateStatus = { supported: boolean; active: boolean; stage: string; target_version: string | null; backup_path: string | null }
 const stages: Record<string, string> = { preparing: 'Preparing updater', pulling: 'Downloading the release image', backing_up: 'Backing up PostgreSQL and configuration', updating: 'Replacing the Ferrix container', verifying: 'Checking Ferrix health', succeeded: 'Update completed', rolling_back: 'Recovering the previous image', rolled_back: 'Update failed; previous image recovered', failed: 'Update failed. Review the upgrade guide and host update log.' }
+
+const updateSteps: readonly string[] = ['preparing', 'pulling', 'backing_up', 'updating', 'verifying']
 
 export function useSelfUpdate() {
   const [status, setStatus] = useState<UpdateStatus | null>(null)
@@ -58,8 +61,25 @@ export function useSelfUpdate() {
 export function SelfUpdateControls({ update, version, available }: { update: ReturnType<typeof useSelfUpdate>; version: string | null; available: boolean }) {
   const [acknowledged, setAcknowledged] = useState(false)
   const [confirmation, setConfirmation] = useState('')
+  const stage = update.busy ? 'preparing' : update.status?.stage
+  const step = stage ? updateSteps.indexOf(stage) : -1
+  const succeeded = stage === 'succeeded'
+  const progress = succeeded ? 100 : step >= 0 ? step * 100 / updateSteps.length : null
+  const progressLabel = succeeded ? 'Update completed' : step >= 0
+    ? `Step ${step + 1} of ${updateSteps.length} · ${stages[stage ?? '']}`
+    : stages[stage ?? ''] ?? 'Checking update status'
+
   return <section className="flex flex-col gap-4" aria-label="Update Ferrix">
-    {update.status?.stage && update.status.stage !== 'idle' ? <Alert><AlertTitle role="status">{stages[update.status.stage] ?? 'Checking update status'}</AlertTitle><AlertDescription>{update.status.target_version ? <p>Target: v{update.status.target_version}</p> : null}{update.status.backup_path ? <p className="break-all">Backup and log: {update.status.backup_path}</p> : null}</AlertDescription></Alert> : null}
+    {update.active || succeeded ? <div className="flex flex-col gap-2">
+      <p className="text-sm font-medium" role="status">{progressLabel}</p>
+      <Progress
+        aria-label="Ferrix update progress"
+        aria-valuetext={progressLabel}
+        value={progress}
+        className={progress === null ? 'h-2 [&_[data-slot=progress-indicator]]:w-1/3 [&_[data-slot=progress-indicator]]:flex-none [&_[data-slot=progress-indicator]]:transform-none! [&_[data-slot=progress-indicator]]:motion-safe:animate-pulse' : 'h-2'}
+      />
+    </div> : null}
+    {update.status?.stage && update.status.stage !== 'idle' ? <Alert><AlertTitle role="status">{update.active || succeeded ? 'Update details' : stages[update.status.stage] ?? 'Checking update status'}</AlertTitle><AlertDescription>{update.status.target_version ? <p>Target: v{update.status.target_version}</p> : null}{update.status.backup_path ? <p className="break-all">Backup and log: {update.status.backup_path}</p> : null}</AlertDescription></Alert> : null}
     {update.status?.stage === 'succeeded' ? <Button type="button" onClick={() => window.location.reload()}>Reload Ferrix</Button> : null}
     {update.error ? <Alert variant="destructive"><AlertDescription role="alert">{update.error}</AlertDescription></Alert> : null}
     {!update.status?.supported ? <p className="text-sm text-muted-foreground">UI updates are available for managed production installations. Use the upgrade guide for development or custom installations.</p> : available && !update.active ? <form className="flex flex-col gap-4" onSubmit={async event => {

@@ -512,8 +512,9 @@ async fn postgres_auth_security_and_tenant_isolation() {
     ] {
         let path = format!("/api/v1/docker/{section}");
         assert_eq!(get(&app, &path, "").await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(get(&app, &path, &member).await.0, StatusCode::FORBIDDEN);
         assert!(matches!(
-            get(&app, &path, &member).await.0,
+            get(&app, &path, &owner).await.0,
             StatusCode::OK | StatusCode::SERVICE_UNAVAILABLE
         ));
     }
@@ -551,10 +552,10 @@ async fn postgres_auth_security_and_tenant_isolation() {
         get(&app, "/api/v1/auth/admin/users", &member).await.0,
         StatusCode::FORBIDDEN
     );
-    assert!(matches!(
+    assert_eq!(
         get(&app, "/api/v1/containers", &member).await.0,
-        StatusCode::OK | StatusCode::SERVICE_UNAVAILABLE
-    ));
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(
         get(&app, "/api/v1/auth/platform-settings", &member).await.0,
         StatusCode::FORBIDDEN

@@ -132,8 +132,9 @@ struct Container {
 
 async fn containers(
     State(state): State<AppState>,
-    _id: auth::Identity,
+    id: auth::Identity,
 ) -> Result<Json<Vec<Container>>, ApiError> {
+    id.admin()?;
     let result = tokio::time::timeout(
         Duration::from_secs(5),
         state.docker.list_containers(Some(
