@@ -162,7 +162,7 @@ Log polling validates sessions without extending their inactivity expiry.
 ### Host monitoring
 
 Every signed-in user can open **Monitoring** (`/monitoring`) and read host metrics and
-retained host history. Docker inventory is also shared across authenticated roles.
+retained host history. Docker inventory requires platform administrator access.
 Telemetry configuration, Swarm scale/restart and Swarm logs remain restricted to
 platform administrators; organization ownership does not grant host mutation rights.
 
@@ -423,7 +423,7 @@ environment is rejected. No operation automatically deploys the destination.
 
 ## Platform settings and navigation
 
-Workspace contains Home, Projects, Monitoring and Docker for every signed-in user.
+Workspace contains Home, Projects and Monitoring for every signed-in user. Docker is visible only to platform administrators.
 Organization owners/admins see Overview and Members; Members contains the Members
 and Invitations tabs. Profile, Security and API Keys live in the account menu.
 Platform administrators additionally see Users, Organizations and Settings. Platform

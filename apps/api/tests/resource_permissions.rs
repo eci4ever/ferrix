@@ -191,6 +191,41 @@ async fn scenario(app: &axum::Router, pool: &sqlx::PgPool) {
     let (b_user, b) = &students[1];
     let service_a = &services[0];
     let service_b = &services[1];
+    let lecturer_id = Uuid::parse_str(lecturer["user_id"].as_str().unwrap()).unwrap();
+    for role in ["admin", "owner"] {
+        sqlx::query("UPDATE auth_members SET role=$2 WHERE user_id=$1")
+            .bind(lecturer_id)
+            .bind(role)
+            .execute(pool)
+            .await
+            .unwrap();
+        let identity = get(app, "/api/v1/auth/session", &admin).await.1;
+        assert_eq!(identity["role"], role);
+        assert_eq!(identity["system_role"], "user");
+        for path in [
+            "/api/v1/containers",
+            "/api/v1/docker/disk-usage",
+            "/api/v1/docker/swarm",
+        ] {
+            assert_eq!(get(app, path, &admin).await.0, StatusCode::FORBIDDEN);
+            assert_eq!(get(app, path, a).await.0, StatusCode::FORBIDDEN);
+        }
+        assert_eq!(
+            get(app, &format!("/api/v1/services/{service_a}"), &admin)
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    sqlx::query("UPDATE auth_members SET role='admin' WHERE user_id=$1")
+        .bind(lecturer_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        get(app, "/api/v1/docker/disk-usage", &platform).await.0,
+        StatusCode::OK
+    );
     let database = post(
         app,
         &format!("/api/v1/environments/{env}/services"),
