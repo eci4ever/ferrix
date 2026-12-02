@@ -4,8 +4,11 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
 };
+use bollard::query_parameters::ListContainersOptionsBuilder;
 use serde::Deserialize;
 use serde_json::Value;
+use std::{collections::HashMap, time::Duration};
+use uuid::Uuid;
 
 #[derive(Deserialize)]
 pub(crate) struct Filters {
@@ -13,6 +16,9 @@ pub(crate) struct Filters {
     page: u32,
     #[serde(default)]
     q: String,
+    organization: Option<Uuid>,
+    #[serde(default)]
+    status: String,
 }
 
 pub(crate) async fn get(
@@ -44,17 +50,24 @@ pub(crate) async fn get(
     };
     let query = format!(
         r#"
-        WITH visible AS MATERIALIZED (
+        WITH resources AS (
             SELECT r.id, r.status, r.created_at, r.detail, a.name AS service,
-                   e.name AS environment, p.name AS project, o.name AS organization
+                   e.name AS environment, p.name AS project, o.name AS organization, o.id AS organization_id,
+                   p.id AS project_id, e.id AS environment_id, a.active_container_id
             FROM ({source}) r
             JOIN applications a ON a.id = r.service_id
             JOIN environments e ON e.id = a.environment_id
             JOIN projects p ON p.id = e.project_id
             JOIN auth_organizations o ON o.id = p.organization_id
-            WHERE strpos(lower(concat_ws(' ', o.name, p.name, e.name, a.name, r.detail, r.status)), lower($1)) > 0
+        ), visible AS MATERIALIZED (
+            SELECT * FROM resources r
+            WHERE ($3::uuid IS NULL OR r.organization_id = $3)
+              AND ($4 = '' OR r.status = $4)
+              AND strpos(lower(concat_ws(' ', r.organization, r.project, r.environment, r.service, r.detail, r.status)), lower($1)) > 0
         )
         SELECT json_build_object(
+            'organizations', (SELECT COALESCE(json_agg(json_build_object('value', id, 'label', name) ORDER BY name, id), '[]'::json) FROM auth_organizations),
+            'statuses', (SELECT COALESCE(json_agg(status ORDER BY status), '[]'::json) FROM (SELECT DISTINCT status FROM resources) statuses),
             'total', (SELECT count(*) FROM visible),
             'items', COALESCE((SELECT json_agg(row_to_json(item)) FROM (
                 SELECT * FROM visible ORDER BY created_at DESC, id DESC LIMIT 25 OFFSET $2
@@ -63,10 +76,106 @@ pub(crate) async fn get(
     "#
     );
     let q: String = filters.q.trim().chars().take(120).collect();
-    let result: sqlx::types::Json<Value> = sqlx::query_scalar(&query)
+    let mut result: sqlx::types::Json<Value> = sqlx::query_scalar(&query)
         .bind(q)
         .bind(i64::from(filters.page) * 25)
+        .bind(filters.organization)
+        .bind(filters.status)
         .fetch_one(&state.pool)
         .await?;
+    if let Some(items) = result.0["items"].as_array_mut() {
+        if section == "services" {
+            attach_runtime(&state, items).await;
+        }
+        for item in items {
+            if let Some(fields) = item.as_object_mut() {
+                for field in [
+                    "organization_id",
+                    "project_id",
+                    "environment_id",
+                    "active_container_id",
+                ] {
+                    fields.remove(field);
+                }
+            }
+        }
+    }
     Ok(Json(result.0))
+}
+
+async fn attach_runtime(state: &AppState, items: &mut [Value]) {
+    let ids: Vec<String> = items
+        .iter()
+        .filter_map(|item| {
+            item["active_container_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+        })
+        .collect();
+    let inventory = if ids.is_empty() {
+        Some(Vec::new())
+    } else {
+        let filters = HashMap::from([
+            ("id", ids),
+            ("label", vec!["io.ferrix.managed=true".to_owned()]),
+        ]);
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            state.docker.list_containers(Some(
+                ListContainersOptionsBuilder::default()
+                    .all(true)
+                    .filters(&filters)
+                    .build(),
+            )),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+    };
+
+    for item in items {
+        let runtime = match (item["active_container_id"].as_str(), &inventory) {
+            (None | Some(""), _)
+                if matches!(item["detail"].as_str(), Some("application" | "database")) =>
+            {
+                "not running"
+            }
+            (None | Some(""), _) => "not applicable",
+            (_, None) => "unavailable",
+            (Some(id), Some(containers)) => {
+                let container = containers.iter().find(|container| {
+                    container.id.as_deref() == Some(id)
+                        && container.labels.as_ref().is_some_and(|labels| {
+                            [
+                                ("io.ferrix.application", "id"),
+                                ("io.ferrix.project", "project_id"),
+                                ("io.ferrix.environment", "environment_id"),
+                                ("io.ferrix.organization", "organization_id"),
+                            ]
+                            .iter()
+                            .all(|(label, field)| {
+                                labels.get(*label).map(String::as_str) == item[*field].as_str()
+                            })
+                        })
+                });
+                match container.and_then(|container| {
+                    container
+                        .state
+                        .as_ref()
+                        .map(|state| (state.to_string(), container.status.as_deref()))
+                }) {
+                    Some((state, health)) => {
+                        match crate::projects::bucket(Some(&state), health, false, false) {
+                            "other" if state == "running" => "starting",
+                            "other" => "unknown",
+                            status => status,
+                        }
+                    }
+                    None => "missing",
+                }
+            }
+        };
+        item["runtime"] = Value::from(runtime);
+    }
 }

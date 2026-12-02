@@ -228,6 +228,33 @@ async fn scenario(app: &axum::Router, pool: &sqlx::PgPool) {
     .await;
     assert_eq!(rows["total"], 1);
     assert_eq!(rows["items"][0]["status"], "succeeded");
+    assert_eq!(rows["items"][0]["runtime"], "not running");
+    assert!(rows["items"][0].get("active_container_id").is_none());
+    let organization = lecturer["organization_id"].as_str().unwrap();
+    let (_, rows, _) = get(
+        app,
+        &format!("/api/v1/platform/overview/services?organization={organization}&status=succeeded&q=Application"),
+        &platform,
+    )
+    .await;
+    assert_eq!(rows["total"], 1);
+    assert_eq!(rows["items"][0]["id"], service_a.as_str());
+    assert!(
+        rows["statuses"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("not deployed"))
+    );
+    let (_, rows, _) = get(
+        app,
+        &format!(
+            "/api/v1/platform/overview/services?organization={}&status=succeeded",
+            Uuid::new_v4()
+        ),
+        &platform,
+    )
+    .await;
+    assert_eq!(rows["total"], 0);
     for table in ["database_jobs", "deployments", "application_domains"] {
         sqlx::query(&format!("DELETE FROM {table} WHERE application_id=$1"))
             .bind(overview_service)

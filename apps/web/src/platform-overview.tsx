@@ -16,6 +16,7 @@ type OverviewRow = {
   environment: string
   organization: string
   project: string
+  runtime?: string
   status: string
   detail: string | null
   created_at: string
@@ -42,10 +43,13 @@ export function PlatformOverview({ refreshVersion }: { refreshVersion: number })
           { id: 'status', label: section.status, cell: row => <Badge variant={row.status === 'failed' ? 'destructive' : 'outline'}>{row.status}</Badge> },
           { id: 'created', label: 'Created', cell: row => <time dateTime={row.created_at}>{new Date(row.created_at).toLocaleString()}</time> },
         ]
-        if (section.id === 'services') columns.splice(1, 0, { id: 'type', label: 'Type', value: row => row.detail ?? '' })
+        if (section.id === 'services') columns.splice(1, 0,
+          { id: 'type', label: 'Type', value: row => row.detail ?? '' },
+          { id: 'runtime', label: 'Runtime', cell: row => <Badge className="capitalize" variant={row.runtime === 'running' ? 'default' : row.runtime === 'failed' ? 'destructive' : 'outline'}>{row.runtime ?? 'unknown'}</Badge> },
+        )
         if (section.id === 'domains') columns.unshift({ id: 'domain', label: 'Domain', value: row => row.detail ?? '' })
         return <TabsContent key={section.id} value={section.id}>
-          <PagedTable path={`/platform/overview/${section.id}`} label={section.title} columns={columns} refreshVersion={refreshVersion} />
+          <PagedTable path={`/platform/overview/${section.id}`} label={section.title} columns={columns} refreshVersion={refreshVersion} overviewFilters={{ statusLabel: section.id === 'services' ? 'Deployment status' : section.id === 'domains' ? 'TLS status' : 'Status' }} />
         </TabsContent>
       })}
     </Tabs>
