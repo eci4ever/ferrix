@@ -33,7 +33,7 @@ struct Edit {
     timezone: String,
     keep_last: i32,
 }
-async fn authorize(
+pub(super) async fn authorize(
     state: &AppState,
     id: &Identity,
     service: Uuid,

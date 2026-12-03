@@ -2,6 +2,7 @@ mod applications;
 mod logical_policy;
 mod policy;
 mod remote;
+mod summary;
 use super::*;
 use bollard::{
     models::{
@@ -22,6 +23,7 @@ pub(super) fn routes(state: AppState) -> Router<AppState> {
     Router::new()
         .merge(policy::routes(state.clone()))
         .merge(logical_policy::routes(state.clone()))
+        .merge(summary::routes(state.clone()))
         .route("/services/{id}/backups", get(list))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
