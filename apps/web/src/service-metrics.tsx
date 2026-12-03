@@ -1,10 +1,10 @@
+import { ReadingStatus } from '@/components/reading-status'
 import { TelemetryHistory } from './telemetry-history'
 import { useEffect, useState } from 'react'
 import { ApiRequestError, request } from '@/lib/api'
 import { Meter, formatBytes } from './monitoring'
 import { ServiceStatus } from './service-status'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -31,6 +31,7 @@ const percent = (value: number | null) =>
   value === null ? 'Unavailable' : `${value.toFixed(1)}%`
 export function ServiceMetrics({ serviceId }: { serviceId: string }) {
   const [data, setData] = useState<Metrics | null>(null)
+  const [lastSample, setLastSample] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   useEffect(() => {
@@ -51,12 +52,17 @@ export function ServiceMetrics({ serviceId }: { serviceId: string }) {
         )
         if (!controller.signal.aborted) {
           setData(result)
+          if (result.cpu_cores_used !== null || result.memory_used_bytes !== null) {
+            setLastSample(Date.parse(result.checked_at))
+          }
           setError('')
         }
       } catch (e) {
         if (controller.signal.aborted) return
-        if (e instanceof ApiRequestError && [401, 403, 404].includes(e.status))
+        if (e instanceof ApiRequestError && [401, 403, 404].includes(e.status)) {
           setData(null)
+          setLastSample(null)
+        }
         if (!controller.signal.aborted)
           setError(
             e instanceof Error
@@ -76,6 +82,12 @@ export function ServiceMetrics({ serviceId }: { serviceId: string }) {
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [serviceId, retry])
+  const hasReading = !!data && (data.cpu_cores_used !== null || data.memory_used_bytes !== null)
+  const reason = error ? 'Service usage could not be refreshed.' : data
+    ? data.state === 'not_deployed' ? 'This service has no active deployment.'
+      : data.state !== 'running' ? `The container is not running (${data.state}).`
+      : !hasReading ? 'Docker returned no CPU or memory readings.' : null
+    : null
   return (
     <div className="flex flex-col gap-4">
       <TelemetryHistory serviceId={serviceId}/>
@@ -89,18 +101,9 @@ export function ServiceMetrics({ serviceId }: { serviceId: string }) {
             every 5 seconds while this page is visible.
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-wrap items-center gap-3">
-          {data ? (
-            <>
-              <ServiceStatus state={data.state} label />
-              <p className="text-xs text-muted-foreground">
-                Last updated {new Date(data.checked_at).toLocaleTimeString()}
-              </p>
-            </>
-          ) : (
-            <Skeleton className="h-5 w-48" />
-          )}
-          {error ? <Badge variant="outline">Readings unavailable</Badge> : null}
+        <CardContent className="flex flex-col gap-3">
+          {data ? <ServiceStatus state={data.state} label /> : null}
+          <ReadingStatus sampleAt={lastSample} stale={!!error || !hasReading} loading={!data && !error} reason={reason} />
         </CardContent>
       </Card>
       {error ? (
@@ -188,11 +191,7 @@ export function ServiceMetrics({ serviceId }: { serviceId: string }) {
           <Skeleton className="h-48 w-full" />
         </div>
       ) : null}
-      {data && data.state !== 'running' ? (
-        <p className="text-sm text-muted-foreground">
-          Deploy or start this service to collect resource readings.
-        </p>
-      ) : null}
+
     </div>
   )
 }

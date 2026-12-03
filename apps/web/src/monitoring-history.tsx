@@ -90,6 +90,7 @@ export function MonitoringHistory({ search, onChange, refreshVersion, organizati
     return () => controller.abort()
   }, [open, target, range, from, to, refreshVersion, organizationId])
 
+  const lastSample = history?.samples.filter(sample => !sample.error && !sample.marker && !sample.data.log_gap).at(-1)
   return <TelemetryCard title="Monitoring history" description="View retained readings for the API host or a service in your active organization." collapsible open={open} onOpenChange={setOpen}>
     <CardContent className="flex min-w-0 flex-col gap-4">
       <Field className="min-w-0">
@@ -110,7 +111,12 @@ export function MonitoringHistory({ search, onChange, refreshVersion, organizati
         </NativeSelect>
       </Field>
       {targetError ? <Alert variant="destructive"><AlertTitle>Targets unavailable</AlertTitle><AlertDescription>{targetError}</AlertDescription></Alert> : null}
-      {error ? <Alert variant="destructive"><AlertTitle>History unavailable</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : history ? <RetainedHistoryDetails history={history} metric={metric} /> : open ? <p role="status" className="text-sm text-muted-foreground">Loading history…</p> : null}
+      {error ? <Alert variant="destructive"><AlertTitle>History unavailable</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : history ? <>
+        <p className="text-sm text-muted-foreground">Last sample in range: {lastSample
+          ? <time dateTime={lastSample.collected_at}>{new Date(lastSample.collected_at).toLocaleString()}</time>
+          : 'No data'}</p>
+        <RetainedHistoryDetails history={history} metric={metric} />
+      </> : open ? <p role="status" className="text-sm text-muted-foreground">Loading history…</p> : null}
     </CardContent>
   </TelemetryCard>
 }
