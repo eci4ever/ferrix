@@ -1,4 +1,4 @@
-import type { ContainersTableState } from '@/lib/containers-search'
+import { dockerTableClient, type DockerTableControls } from '@/lib/containers-search'
 import { DataTableFilter } from '@/components/data-table-filter'
 import { useEffect, useState } from 'react'
 import { RefreshCw, X } from 'lucide-react'
@@ -37,19 +37,14 @@ function formatValue(key: string, value: DockerRecord[string]) {
   return String(value)
 }
 
-type ContainersControls = {
-  tableState: ContainersTableState
-  onTableChange: (patch: Partial<ContainersTableState>) => void
-}
-
-function Inventory({ section, refreshVersion, containers }: { section: Section; refreshVersion: number; containers?: ContainersControls }) {
+function Inventory({ section, refreshVersion, containers }: { section: Section; refreshVersion: number; containers: DockerTableControls }) {
   const [data, setData] = useState<DockerRecord | DockerRecord[] | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [refresh, setRefresh] = useState(0)
-  const controls = containers?.tableState
-  const state = controls?.status ?? ''
-  const onTableChange = containers?.onTableChange
+  const controls = containers.tableState
+  const state = section.id === 'containers' ? controls.status : ''
+  const onTableChange = containers.onTableChange
   useEffect(() => {
     const controller = new AbortController()
     setError('')
@@ -80,12 +75,10 @@ function Inventory({ section, refreshVersion, containers }: { section: Section; 
       </div>
       {error && <Alert variant="destructive" role="alert"><AlertTitle>{section.label} unavailable</AlertTitle><AlertDescription>{error} Use Refresh to retry.</AlertDescription></Alert>}
       {!data && !error && <p role="status" className="text-sm text-muted-foreground">Loading {section.label.toLowerCase()}…</p>}
-      {Array.isArray(data) && <DataTable<DockerRecord> label={section.label} loading={loading} data={filtered} client={controls && onTableChange ? {
-        search: controls.search,
-        pagination: { pageIndex: controls.page, pageSize: controls.pageSize },
-        onSearchChange: search => onTableChange({ search, page: 0 }),
-        onPaginationChange: ({ pageIndex, pageSize }) => onTableChange({ page: pageIndex, pageSize }),
-      } : undefined} toolbar={controls && onTableChange ? <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Container filters"><DataTableFilter label="Status" value={state} onChange={status => onTableChange({ status, page: 0 })} options={[[ '', 'All states' ], ...Array.from(new Set([...states, ...(state ? [state] : [])])).map(value => [value, value] as [string, string])]} /><Button variant="ghost" size="sm" className="h-8" disabled={!controls.search && !state && controls.page === 0 && controls.pageSize === 10} onClick={() => onTableChange({ search: '', status: '', page: 0, pageSize: 10 })}><X aria-hidden="true" />Reset filters</Button></div> : undefined} columns={section.columns.map(([key, label]) => ({
+      {Array.isArray(data) && <DataTable<DockerRecord> label={section.label} loading={loading} data={filtered} client={dockerTableClient(containers)} toolbar={<div className="flex flex-wrap items-center gap-2" role="group" aria-label={section.label + ' filters'}>
+        {section.id === 'containers' ? <DataTableFilter label="Status" value={state} onChange={status => onTableChange({ status, page: 0 })} options={[[ '', 'All states' ], ...Array.from(new Set([...states, ...(state ? [state] : [])])).map(value => [value, value] as [string, string])]} /> : null}
+        <Button variant="ghost" size="sm" className="h-8" disabled={!controls.search && !state && controls.page === 0 && controls.pageSize === 10} onClick={() => onTableChange({ search: '', status: '', page: 0, pageSize: 10 })}><X aria-hidden="true" />{section.id === 'containers' ? 'Reset filters' : 'Clear filters'}</Button>
+      </div>} columns={section.columns.map(([key, label]) => ({
         id: key, label, value: row => formatValue(key, row[key]),
         cell: row => key === 'state' ? <Badge variant="secondary">{formatValue(key, row[key])}</Badge> : <span className="block min-w-24 max-w-80 whitespace-normal break-all">{formatValue(key, row[key])}</span>,
       }))} />}
@@ -103,18 +96,18 @@ function Inventory({ section, refreshVersion, containers }: { section: Section; 
   </Card>
 }
 
-export function DockerPage({ admin, refreshVersion, tableState, onTableChange }: { admin: boolean; refreshVersion: number } & ContainersControls) {
+export function DockerPage({ admin, refreshVersion, tab, swarm, onTabChange, onSwarmChange, tableState, onTableChange }: { admin: boolean; refreshVersion: number; tab: string; swarm: string; onTabChange: (tab: string) => void; onSwarmChange: (tab: string) => void } & DockerTableControls) {
 
   return <section className="flex min-w-0 flex-col gap-4">
     <div><h1 className="text-2xl font-semibold tracking-tight">Docker</h1><p className="text-sm text-muted-foreground">Inventory and diagnostics for the connected Docker host.</p></div>
-    <Tabs defaultValue="containers" className="min-w-0">
+    <Tabs value={tab} onValueChange={onTabChange} className="min-w-0">
       <div className="overflow-x-auto p-1">
         <TabsList variant="line" aria-label="Docker sections">
           {sections.map(section => <TabsTrigger key={section.id} value={section.id}>{section.label}</TabsTrigger>)}
         </TabsList>
       </div>
       {sections.map(section => <TabsContent key={section.id} value={section.id} className="min-w-0">
-        {section.id === 'swarm' ? <SwarmInventory refreshVersion={refreshVersion} canManage={admin} /> : <Inventory section={section} refreshVersion={refreshVersion} containers={section.id === 'containers' ? { tableState, onTableChange } : undefined} />}
+        {section.id === 'swarm' ? <SwarmInventory refreshVersion={refreshVersion} canManage={admin} view={swarm} onViewChange={onSwarmChange} table={{ tableState, onTableChange }} /> : <Inventory section={section} refreshVersion={refreshVersion} containers={{ tableState, onTableChange }} />}
       </TabsContent>)}
     </Tabs>
   </section>

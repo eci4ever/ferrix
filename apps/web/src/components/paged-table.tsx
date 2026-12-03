@@ -1,3 +1,4 @@
+import type { TableQuery } from '@/lib/list-search'
 import { X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { request } from '@/lib/api'
@@ -21,6 +22,8 @@ export type PagedTableState = {
   runtime: string
 }
 
+export type PagedUrl = { state: TableQuery; onChange: (patch: TableQuery) => void }
+
 type OverviewFilters = {
   statusLabel: string
   runtime?: boolean
@@ -28,15 +31,25 @@ type OverviewFilters = {
   onChange: (patch: Partial<PagedTableState>) => void
 }
 
-export function PagedTable<T extends { id: string }>({ path, label, columns, refreshVersion, roles = false, statuses = false, defaultStatus = '', overviewFilters }: { path: string; label: string; columns: DataColumn<T>[]; refreshVersion: number; roles?: boolean; statuses?: boolean; defaultStatus?: string; overviewFilters?: OverviewFilters }) {
-  const [role, setRole] = useState('')
+export function PagedTable<T extends { id: string }>({ path, label, columns, refreshVersion, roles = false, statuses = false, defaultStatus = '', overviewFilters, pagedUrl }: { path: string; label: string; columns: DataColumn<T>[]; refreshVersion: number; roles?: boolean; statuses?: boolean; defaultStatus?: string; overviewFilters?: OverviewFilters; pagedUrl?: PagedUrl }) {
+  const [localRole, setRole] = useState('')
   const [localState, setLocalState] = useState<PagedTableState>({ search: '', page: 0, organization: '', status: defaultStatus, runtime: '' })
-  const { search, page, organization, status, runtime } = overviewFilters?.state ?? localState
+  const { search: localSearch, page: localPage, organization, status: localStatus, runtime } = overviewFilters?.state ?? localState
+  const search = pagedUrl ? pagedUrl.state.q ?? '' : localSearch
+  const page = pagedUrl ? (pagedUrl.state.page ?? 1) - 1 : localPage
+  const role = pagedUrl ? pagedUrl.state.role ?? '' : localRole
+  const status = pagedUrl ? pagedUrl.state.status ?? defaultStatus : localStatus
+  const onPagedUrlChange = pagedUrl?.onChange
   const onOverviewChange = overviewFilters?.onChange
   const update = useCallback((patch: Partial<PagedTableState>) => {
     if (onOverviewChange) onOverviewChange(patch)
-    else setLocalState(current => ({ ...current, ...patch }))
-  }, [onOverviewChange])
+    else if (onPagedUrlChange) {
+      onPagedUrlChange({
+        ...('search' in patch ? { q: patch.search } : {}),
+        ...('page' in patch ? { page: (patch.page ?? 0) + 1 } : {}),
+      })
+    } else setLocalState(current => ({ ...current, ...patch }))
+  }, [onOverviewChange, onPagedUrlChange])
   const [result, setResult] = useState<PageResult<T>>({ items: [], total: 0 }), [error, setError] = useState(''), [loading, setLoading] = useState(true), [retry, setRetry] = useState(0)
   useEffect(() => {
     const abort = new AbortController(); setLoading(true); setError('')
@@ -60,7 +73,7 @@ export function PagedTable<T extends { id: string }>({ path, label, columns, ref
 
   return <div className="min-w-0 space-y-4">
     {error ? <Alert variant="destructive"><AlertTitle>{label} could not be loaded</AlertTitle><AlertDescription>{error}<Button variant="outline" onClick={() => setRetry(value => value + 1)}>Retry {label.toLowerCase()}</Button></AlertDescription></Alert> : null}
-    <DataTable label={label} columns={columns} data={result.items} loading={loading} server={{ total: result.total, pageIndex: page, pageSize: 25, search, onSearchChange: value => update({ search: value.slice(0, 120), page: 0 }), onPageChange: page => update({ page }) }} toolbar={roles || statuses || overviewFilters ? <div className="flex min-w-0 max-w-full flex-wrap gap-2">
+    <DataTable label={label} columns={columns} data={result.items} loading={loading} server={{ total: result.total, pageIndex: page, pageSize: 25, search, onSearchChange: value => update({ search: value.slice(0, 120), page: 0 }), onPageChange: page => update({ page }) }} toolbar={roles || statuses || overviewFilters || pagedUrl ? <div className="flex min-w-0 max-w-full flex-wrap gap-2">
       {overviewFilters ? <>
         <NativeSelect className="max-w-full" aria-label="Organization" value={organization} onChange={event => update({ organization: event.target.value, page: 0 })}>
           <NativeSelectOption value="">All organizations</NativeSelectOption>
@@ -80,8 +93,9 @@ export function PagedTable<T extends { id: string }>({ path, label, columns, ref
           <X aria-hidden="true" />Reset filters
         </Button>
       </> : null}
-      {roles ? <NativeSelect aria-label={`${label} role`} value={role} onChange={event => { setRole(event.target.value); update({ page: 0 }) }}><NativeSelectOption value="">All roles</NativeSelectOption>{['owner', 'admin', 'member'].map(value => <NativeSelectOption key={value} value={value}>{value}</NativeSelectOption>)}</NativeSelect> : null}
-      {statuses ? <NativeSelect aria-label={`${label} status`} value={status} onChange={event => update({ status: event.target.value, page: 0 })}><NativeSelectOption value="">All statuses</NativeSelectOption>{['pending', 'accepted', 'expired', 'cancelled', 'rejected'].map(value => <NativeSelectOption key={value} value={value}>{value}</NativeSelectOption>)}</NativeSelect> : null}
+      {pagedUrl ? <Button variant="ghost" size="sm" className="h-8" disabled={!search && !role && status === defaultStatus && page === 0} onClick={() => pagedUrl.onChange({ q: undefined, page: undefined, role: undefined, status: undefined })}><X aria-hidden="true" />Clear filters</Button> : null}
+      {roles ? <NativeSelect aria-label={`${label} role`} value={role} onChange={event => { if (pagedUrl) pagedUrl.onChange({ role: event.target.value, page: undefined }); else { setRole(event.target.value); update({ page: 0 }) } }}><NativeSelectOption value="">All roles</NativeSelectOption>{['owner', 'admin', 'member'].map(value => <NativeSelectOption key={value} value={value}>{value}</NativeSelectOption>)}</NativeSelect> : null}
+      {statuses ? <NativeSelect aria-label={`${label} status`} value={status} onChange={event => { if (pagedUrl) pagedUrl.onChange({ status: event.target.value, page: undefined }); else update({ status: event.target.value, page: 0 }) }}><NativeSelectOption value="">All statuses</NativeSelectOption>{['pending', 'accepted', 'expired', 'cancelled', 'rejected'].map(value => <NativeSelectOption key={value} value={value}>{value}</NativeSelectOption>)}</NativeSelect> : null}
     </div> : null} />
   </div>
 }

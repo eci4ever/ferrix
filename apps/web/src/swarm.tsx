@@ -1,3 +1,4 @@
+import { dockerTableClient, type DockerTableControls } from '@/lib/containers-search'
 import { useEffect, useState } from 'react'
 import { Activity, Network, RefreshCw, Server } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -28,14 +29,14 @@ function portLabels(service: SwarmService) {
   return service.ports?.map(port => `${port.published ?? '—'} → ${port.target ?? '—'}/${port.protocol ?? 'unknown'} (${port.mode ?? 'unknown'})`).join(', ') || 'None reported'
 }
 
-function SwarmServices({ services, active, manager, onScale, onRestart, onLogs, canManage }: { services: SwarmService[] | null | undefined; canManage: boolean; active: boolean; manager: boolean; onScale: (service: SwarmService) => void; onRestart: (service: SwarmService) => void; onLogs: (service: SwarmService) => void }) {
+function SwarmServices({ services, active, manager, onScale, onRestart, onLogs, canManage, table }: { table: DockerTableControls; services: SwarmService[] | null | undefined; canManage: boolean; active: boolean; manager: boolean; onScale: (service: SwarmService) => void; onRestart: (service: SwarmService) => void; onLogs: (service: SwarmService) => void }) {
   if (!active) return <Alert><AlertTitle>Services unavailable: Swarm is not active</AlertTitle><AlertDescription>Activate or join a Swarm cluster outside Ferrix, then refresh to view its services.</AlertDescription></Alert>
   if (!manager) return <Alert><AlertTitle>Services require manager access</AlertTitle><AlertDescription>The connected Docker node cannot list cluster services. Connect Ferrix to an active Swarm manager and refresh.</AlertDescription></Alert>
   if (!services) return <Alert><AlertTitle>Service inventory unavailable</AlertTitle><AlertDescription>Docker did not return a service inventory. Refresh swarm to retry.</AlertDescription></Alert>
   if (!services.length) return <Alert><AlertTitle>No Swarm services</AlertTitle><AlertDescription>This manager reported no services in the cluster.</AlertDescription></Alert>
   return <div className="min-w-0 space-y-4">
     <p className="text-sm text-muted-foreground">{services.length} cluster {services.length === 1 ? 'service' : 'services'}. Tasks show running / desired counts reported by Docker. Completed tasks are shown separately for jobs.</p>
-    <DataTable<SwarmService> label="Swarm services" data={services} columns={[
+    <DataTable<SwarmService> label="Swarm services" data={services} client={dockerTableClient(table)} toolbar={<Button variant="ghost" size="sm" disabled={!table.tableState.search && table.tableState.page === 0 && table.tableState.pageSize === 10} onClick={() => table.onTableChange({ search: '', page: 0, pageSize: 10 })}>Clear filters</Button>} columns={[
       { id: 'name', label: 'Service', value: service => service.name || service.id, cell: service => <div className="min-w-36 max-w-64 whitespace-normal break-all"><p className="font-medium">{service.name || service.id}</p><p className="text-xs text-muted-foreground">{service.id}</p></div> },
       { id: 'mode', label: 'Mode', value: service => modeLabel(service.mode), cell: service => <Badge variant="secondary">{modeLabel(service.mode)}</Badge> },
       { id: 'tasks', label: 'Tasks', value: service => `${service.running_tasks ?? '—'} / ${service.desired_tasks ?? '—'}`, cell: service => <div className="min-w-28 tabular-nums"><p>{service.running_tasks ?? '—'} / {service.desired_tasks ?? '—'}</p>{service.mode?.endsWith('Job') && <p className="text-xs text-muted-foreground">{service.completed_tasks ?? '—'} completed</p>}</div> },
@@ -89,11 +90,10 @@ function NodeCard({ node }: { node: SwarmNode }) {
   </Card>
 }
 
-export function SwarmInventory({ refreshVersion, canManage }: { refreshVersion: number; canManage: boolean }) {
+export function SwarmInventory({ refreshVersion, canManage, view, onViewChange, table }: { refreshVersion: number; canManage: boolean; view: string; onViewChange: (view: string) => void; table: DockerTableControls }) {
   const [data, setData] = useState<Swarm | null>(null)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
-  const [view, setView] = useState('overview')
   const [scaling, setScaling] = useState<SwarmService | null>(null)
   const [restarting, setRestarting] = useState<SwarmService | null>(null)
   const [logging, setLogging] = useState<SwarmService | null>(null)
@@ -122,7 +122,7 @@ export function SwarmInventory({ refreshVersion, canManage }: { refreshVersion: 
         <div className="flex flex-wrap items-center gap-2 text-sm"><Badge variant={active ? 'default' : 'secondary'}>{data.state || 'unknown'}</Badge><span className="text-muted-foreground">Local node{data.manager ? ' · Manager access' : ''}</span></div>
         {!active && <Alert><AlertTitle>{data.state === 'inactive' ? 'Swarm is not active' : 'Swarm is not ready'}</AlertTitle><AlertDescription>This Docker host {data.state === 'inactive' ? 'has not joined a Swarm cluster' : 'cannot currently provide an active cluster view'}. Cluster counts, nodes and services are unavailable. Refresh after Swarm is active; Ferrix does not change cluster configuration.</AlertDescription></Alert>}
         {active && !data.manager && <Alert><AlertTitle>Manager access required</AlertTitle><AlertDescription>This host is a Swarm worker. Connect Ferrix to a manager to view cluster counts, nodes and services. Local node: {data.node_id || '—'} · {data.node_address || '—'}.</AlertDescription></Alert>}
-        <Tabs value={view} onValueChange={setView} className="min-w-0">
+        <Tabs value={view} onValueChange={onViewChange} className="min-w-0">
           <TabsList aria-label="Swarm views"><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="nodes">Nodes</TabsTrigger><TabsTrigger value="services">Services</TabsTrigger></TabsList>
           <TabsContent value="overview" className="space-y-4">
             <div className="grid gap-4 md:grid-cols-3">
@@ -134,7 +134,7 @@ export function SwarmInventory({ refreshVersion, canManage }: { refreshVersion: 
             </div>
             <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">{nodes?.map((node, index) => <NodeCard key={node.id || index} node={node} />)}</div>
           </TabsContent>
-          <TabsContent value="services" className="min-w-0"><SwarmServices canManage={canManage} services={data.service_list} active={active} manager={data.manager === true} onScale={setScaling} onRestart={setRestarting} onLogs={setLogging} /></TabsContent>
+          <TabsContent value="services" className="min-w-0"><SwarmServices table={table} canManage={canManage} services={data.service_list} active={active} manager={data.manager === true} onScale={setScaling} onRestart={setRestarting} onLogs={setLogging} /></TabsContent>
           <TabsContent value="nodes">
             {nodes ? nodes.length ? <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">{nodes.map((node, index) => <NodeCard key={node.id || index} node={node} />)}</div> : <p className="py-4 text-sm text-muted-foreground">Docker returned no nodes. Refresh to check the cluster again.</p> : <p className="py-4 text-sm text-muted-foreground">Node inventory is unavailable until this host is an active Swarm manager.</p>}
           </TabsContent>

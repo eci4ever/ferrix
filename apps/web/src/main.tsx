@@ -1,3 +1,4 @@
+import { activitySearch, listSearch, organizationSearch, serviceListSearch, type OrganizationSearch, type OrganizationUrl, type ActivitySearch, type ServiceListSearch } from '@/lib/list-search'
 import { projectsListState, validateProjectsSearch, type ProjectsListState } from '@/lib/projects-search'
 import { containersTableState, validateContainersSearch, type ContainersTableState } from '@/lib/containers-search'
 import { usersTableState, validateUsersSearch, type UsersTableState } from '@/lib/users-search'
@@ -218,7 +219,22 @@ const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login'
 const signupRoute = createRoute({ getParentRoute: () => rootRoute, path: '/signup' })
 const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: '/dashboard', component: HomePage, loader: async () => { const [projects, summary] = await Promise.all([load<Project[]>('/projects'), load<HomeSummary>('/home-summary')]); return { projects, summary } } })
 const projectsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects', validateSearch: validateProjectsSearch, component: ProjectsPage, pendingComponent: WorkspaceSkeleton, loader: async () => ({ projects: await load<Project[]>('/projects') }) })
-const projectRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects/$projectId', component: function ProjectDetail() { const { projectId } = projectRoute.useParams(); const { account } = rootRoute.useLoaderData(); return <ProjectServices key={`${account.data?.organization_id}:${projectId}`} projectId={projectId} canAdmin={account.data?.system_role === 'admin'} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} /> } })
+const projectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/$projectId',
+  validateSearch: serviceListSearch,
+  component: function ProjectDetail() {
+    const { projectId } = projectRoute.useParams()
+    const { account } = rootRoute.useLoaderData()
+    const refreshVersion = useContext(WorkspaceRefresh)
+    const urlState = projectRoute.useSearch()
+    const navigate = projectRoute.useNavigate()
+    const onUrlChange = useCallback((patch: ServiceListSearch) => {
+      void navigate({ replace: true, resetScroll: false, search: previous => serviceListSearch({ ...previous, ...patch }) })
+    }, [navigate])
+    return <ProjectServices key={`${account.data?.organization_id}:${projectId}`} projectId={projectId} refreshVersion={refreshVersion} urlState={urlState} onUrlChange={onUrlChange} canAdmin={account.data?.system_role === 'admin'} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} />
+  },
+})
 const applicationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects/$projectId/applications/$applicationId', component: function ApplicationDetail() { const { projectId, applicationId } = applicationRoute.useParams(); const { account } = rootRoute.useLoaderData(); return <ServiceWorkspace key={`${account.data?.organization_id}:${applicationId}`} projectId={projectId} serviceId={applicationId} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} /> } })
 const serviceRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects/$projectId/services/$serviceId', component: function ServiceDetail() { const { projectId, serviceId } = serviceRoute.useParams(); const { account } = rootRoute.useLoaderData(); return <ServiceWorkspace key={`${account.data?.organization_id}:${serviceId}`} projectId={projectId} serviceId={serviceId} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} /> } })
 const monitoringRoute = createRoute({ getParentRoute: () => rootRoute, path: '/monitoring', component: function Monitoring() { const { account } = rootRoute.useLoaderData(); return <MonitoringPage admin={account.data?.system_role === 'admin'} /> } })
@@ -234,11 +250,14 @@ const containersRoute = createRoute({
     const updateTable = useCallback((patch: Partial<ContainersTableState>) => {
       void navigate({ replace: true, resetScroll: false, search: previous => {
         const next = { ...containersTableState(previous), ...patch }
-        return validateContainersSearch({ q: next.search, status: next.status, page: next.page + 1, size: next.pageSize })
+        return validateContainersSearch({ tab: previous.tab, swarm: previous.swarm, q: next.search, status: next.status, page: next.page + 1, size: next.pageSize })
       } })
     }, [navigate])
     if (account.data?.system_role !== 'admin') return <p role="alert">Platform administrator access required.</p>
-    return <DockerPage admin refreshVersion={refreshVersion} tableState={containersTableState(search)} onTableChange={updateTable} />
+    return <DockerPage admin tab={search.tab ?? 'containers'} swarm={search.swarm ?? 'overview'}
+      onTabChange={tab => { void navigate({ search: validateContainersSearch({ tab }), resetScroll: false }) }}
+      onSwarmChange={swarm => { void navigate({ search: validateContainersSearch({ tab: 'swarm', swarm }), resetScroll: false }) }}
+      refreshVersion={refreshVersion} tableState={containersTableState(search)} onTableChange={updateTable} />
   },
 })
 const profileRoute = createRoute({
@@ -253,21 +272,55 @@ const profileRoute = createRoute({
 const securityRoute = createRoute({ getParentRoute: () => rootRoute, path: '/security', loader: async () => {
   const [sessions, security, audit] = await Promise.all([load<Session[]>('/auth/sessions'), load<Security>('/auth/security'), load<Audit[]>('/auth/audit')]); return { sessions, security, audit }
 }, component: function AccountSecurity() { const { sessions, security, audit } = securityRoute.useLoaderData(); const router = useRouter(); return sessions.data && security.data ? <SecurityPage sessions={sessions.data} security={security.data} audit={audit.data ?? []} refresh={() => router.invalidate({ sync: true })} /> : <ErrorNotice message={sessions.error ?? security.error ?? 'Could not load security settings.'} /> } })
-function OrganizationView({ view = 'all' }: { view?: 'all' | 'settings' | 'team' }) {
+function OrganizationView({ view = 'all', url }: { view?: 'all' | 'settings' | 'team'; url?: OrganizationUrl }) {
   const { account } = rootRoute.useLoaderData()
   const router = useRouter()
   const refreshVersion = useContext(WorkspaceRefresh)
-  return account.data ? <TeamPage key={`${account.data.organization_id}:${view}`} view={view} identity={account.data} refreshVersion={refreshVersion} refresh={() => router.invalidate()} /> : null
+  return account.data ? <TeamPage key={`${account.data.organization_id}:${view}`} view={view} url={url} identity={account.data} refreshVersion={refreshVersion} refresh={() => router.invalidate()} /> : null
 }
-const teamRoute = createRoute({ getParentRoute: () => rootRoute, path: '/organization', component: () => <OrganizationView /> })
-const organizationMembersRoute = createRoute({ getParentRoute: () => rootRoute, path: '/organization/members', component: () => <OrganizationView view="team" /> })
-const organizationInvitationsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/organization/invitations', component: () => <Navigate to="/organization/members" replace /> })
+const teamSearch = (input: Record<string, unknown>) => organizationSearch(input, ['general', 'members', 'invitations', 'access'])
+const memberSearch = (input: Record<string, unknown>) => organizationSearch(input, ['members', 'invitations'])
+const teamRoute = createRoute({
+  getParentRoute: () => rootRoute, path: '/organization', validateSearch: teamSearch,
+  component: function Team() {
+    const state = teamRoute.useSearch()
+    const navigate = teamRoute.useNavigate()
+    const onChange = useCallback((patch: OrganizationSearch) => {
+      void navigate({ replace: true, resetScroll: false, search: previous => teamSearch({ ...previous, ...patch }) })
+    }, [navigate])
+    return <OrganizationView url={{ state, onChange, onTabChange: tab => { void navigate({ search: teamSearch({ tab }), resetScroll: false }) } }} />
+  },
+})
+const organizationMembersRoute = createRoute({
+  getParentRoute: () => rootRoute, path: '/organization/members', validateSearch: memberSearch,
+  component: function Members() {
+    const state = organizationMembersRoute.useSearch()
+    const navigate = organizationMembersRoute.useNavigate()
+    const onChange = useCallback((patch: OrganizationSearch) => {
+      void navigate({ replace: true, resetScroll: false, search: previous => memberSearch({ ...previous, ...patch }) })
+    }, [navigate])
+    return <OrganizationView view="team" url={{ state, onChange, onTabChange: tab => { void navigate({ search: memberSearch({ tab }), resetScroll: false }) } }} />
+  },
+})
+const organizationInvitationsRoute = createRoute({
+  getParentRoute: () => rootRoute, path: '/organization/invitations',
+  validateSearch: (input: Record<string, unknown>) => memberSearch({ ...input, tab: 'invitations' }),
+  component: function Invitations() {
+    const search = organizationInvitationsRoute.useSearch()
+    return <Navigate to="/organization/members" search={search} replace />
+  },
+})
 const organizationSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/organization/settings', component: () => <OrganizationView view="settings" /> })
-const platformOrganizationsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/platform/organizations', component: function InstallationOrganizations() {
+const platformOrganizationsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/platform/organizations', validateSearch: listSearch, component: function InstallationOrganizations() {
   const { account } = rootRoute.useLoaderData()
   const refreshVersion = useContext(WorkspaceRefresh)
   const refresh = useContext(WorkspaceReload)
-  return <PlatformOrganizations admin={account.data?.system_role === 'admin'} activeOrganization={account.data?.organization_id ?? ''} refreshVersion={refreshVersion} refresh={refresh} />
+  const state = platformOrganizationsRoute.useSearch()
+  const navigate = platformOrganizationsRoute.useNavigate()
+  const onChange = useCallback((patch: ReturnType<typeof listSearch>) => {
+    void navigate({ replace: true, resetScroll: false, search: previous => listSearch({ ...previous, ...patch }) })
+  }, [navigate])
+  return <PlatformOrganizations pagedUrl={{ state, onChange }} admin={account.data?.system_role === 'admin'} activeOrganization={account.data?.organization_id ?? ''} refreshVersion={refreshVersion} refresh={refresh} />
 } })
 const platformOverviewRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -334,8 +387,37 @@ const adminRoute = createRoute({
       refreshVersion={refreshVersion} refresh={() => router.invalidate()} /> : null
   },
 })
-const platformOrganizationDetailRoute = createRoute({ getParentRoute: () => rootRoute, path: '/platform/organizations/$organizationId', component: function Detail() { const { organizationId } = platformOrganizationDetailRoute.useParams(); const { account } = rootRoute.useLoaderData(); const version = useContext(WorkspaceRefresh); const refresh = useContext(WorkspaceReload); return account.data ? <PlatformOrganizationDetail key={organizationId} organizationId={organizationId} identity={account.data} refreshVersion={version} refresh={refresh} /> : null } })
-const activityRoute = createRoute({ getParentRoute: () => rootRoute, path: '/activity', validateSearch: (search: Record<string, unknown>) => ({ user_id: typeof search.user_id === 'string' ? search.user_id : undefined }), component: function Activity() { const { account } = rootRoute.useLoaderData(); const version = useContext(WorkspaceRefresh); const { user_id } = activityRoute.useSearch(); return account.data ? <ActivityPage key={`${account.data.organization_id}:${user_id}`} initialUserId={user_id} identity={account.data} refreshVersion={version} /> : null } })
+const organizationDetailSearch = (input: Record<string, unknown>) => organizationSearch(input, ['overview', 'members', 'invitations', 'activity'])
+const platformOrganizationDetailRoute = createRoute({
+  getParentRoute: () => rootRoute, path: '/platform/organizations/$organizationId', validateSearch: organizationDetailSearch,
+  component: function Detail() {
+    const { organizationId } = platformOrganizationDetailRoute.useParams()
+    const { account } = rootRoute.useLoaderData()
+    const refreshVersion = useContext(WorkspaceRefresh)
+    const refresh = useContext(WorkspaceReload)
+    const state = platformOrganizationDetailRoute.useSearch()
+    const navigate = platformOrganizationDetailRoute.useNavigate()
+    const onChange = useCallback((patch: OrganizationSearch) => {
+      void navigate({ replace: true, resetScroll: false, search: previous => organizationDetailSearch({ ...previous, ...patch }) })
+    }, [navigate])
+    return account.data ? <PlatformOrganizationDetail key={organizationId} organizationId={organizationId} identity={account.data} refreshVersion={refreshVersion} refresh={refresh} url={{ state, onChange, onTabChange: tab => { void navigate({ search: organizationDetailSearch({ tab }), resetScroll: false }) } }} /> : null
+  },
+})
+const activityRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/activity',
+  validateSearch: activitySearch,
+  component: function Activity() {
+    const { account } = rootRoute.useLoaderData()
+    const refreshVersion = useContext(WorkspaceRefresh)
+    const urlState = activityRoute.useSearch()
+    const navigate = activityRoute.useNavigate()
+    const onUrlChange = useCallback((patch: ActivitySearch) => {
+      void navigate({ replace: true, resetScroll: false, search: previous => activitySearch({ ...previous, ...patch }) })
+    }, [navigate])
+    return account.data ? <ActivityPage key={account.data.organization_id} identity={account.data} refreshVersion={refreshVersion} urlState={urlState} onUrlChange={onUrlChange} /> : null
+  },
+})
 const router = createRouter({ routeTree: rootRoute.addChildren([platformOverviewRoute, platformOrganizationDetailRoute, activityRoute, landingRoute, loginRoute, signupRoute, homeRoute, projectsRoute, projectRoute, applicationRoute, serviceRoute, monitoringRoute, containersRoute, profileRoute, securityRoute, teamRoute, organizationMembersRoute, organizationInvitationsRoute, organizationSettingsRoute, platformSettingsRoute, platformOrganizationsRoute, apiKeysRoute, adminRoute]), defaultPendingComponent: Pending, defaultPendingMs: 150, defaultPendingMinMs: 200 })
 declare module '@tanstack/react-router' { interface Register { router: typeof router } }
 

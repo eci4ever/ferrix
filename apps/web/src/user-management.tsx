@@ -1,3 +1,4 @@
+import type { OrganizationUrl } from '@/lib/list-search'
 import type { UsersTableState } from '@/lib/users-search'
 import { DataTableFilter } from '@/components/data-table-filter'
 import { X } from 'lucide-react'
@@ -120,10 +121,13 @@ export function AdminPage({ identity, refresh, refreshVersion, tableState, onTab
   </div>
 }
 
-export function TeamPage({ identity, refresh, refreshVersion, view = 'all' }: { view?: 'all' | 'team' | 'settings' | 'invitations'; identity: Identity; refresh: Refresh; refreshVersion: number }) {
+export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' }: { view?: 'all' | 'team' | 'settings' | 'invitations'; url?: OrganizationUrl; identity: Identity; refresh: Refresh; refreshVersion: number }) {
   const manager = identity.role === 'owner' || identity.role === 'admin'
-  const [tab, setTab] = useState(view === 'team' ? 'members' : view === 'invitations' ? 'invitations' : 'general')
-  useEffect(() => { if (!manager && tab === 'invitations') setTab('members') }, [manager, tab])
+  const defaultTab = view === 'team' ? 'members' : view === 'invitations' ? 'invitations' : 'general'
+  const [localTab, setLocalTab] = useState(defaultTab)
+  const requestedTab = url ? url.state.tab ?? defaultTab : localTab
+  const tab = !manager && requestedTab === 'invitations' ? 'members' : requestedTab
+  const setTab = url?.onTabChange ?? setLocalTab
   const [profile, setProfile] = useState<OrgProfile | null>(null); const [profileError, setProfileError] = useState(''); const [version, setVersion] = useState(0)
   const [token, setToken] = useState(''); const [invitationRole, setInvitationRole] = useState('member'); const [transferTo, setTransferTo] = useState('')
   const [ownerSearch, setOwnerSearch] = useState(''), [members, setMembers] = useState<Member[]>([]), [ownerError, setOwnerError] = useState('')
@@ -170,14 +174,14 @@ export function TeamPage({ identity, refresh, refreshVersion, view = 'all' }: { 
     </Section>
     {manager ? <OrganizationPolicy path="/auth/organizations/policy" canEdit={identity.role === 'owner'} refreshVersion={refreshVersion + version} /> : null}
       </TabsContent>
-      <TabsContent value="members" forceMount className={tab === 'members' ? 'min-w-0' : 'hidden'}>
-    <Section title="Members" description="Manage membership and organization roles. Platform roles are managed in Users."><PagedTable<Member> label="Members" path="/auth/members/search" roles refreshVersion={refreshVersion + version} columns={[
+      <TabsContent value="members" className={tab === 'members' ? 'min-w-0' : 'hidden'}>
+    <Section title="Members" description="Manage membership and organization roles. Platform roles are managed in Users."><PagedTable<Member> pagedUrl={url} label="Members" path="/auth/members/search" roles refreshVersion={refreshVersion + version} columns={[
       { id: 'name', label: 'Member', value: member => `${member.name} ${member.email}`, cell: member => <div><p>{member.name}{member.id === identity.user_id ? ' (you)' : ''}</p><p className="text-xs text-muted-foreground">{member.email}</p></div> },
       { id: 'role', label: 'Role', value: member => member.role },
       ...(manager ? [{ id: 'actions', label: 'Actions', cell: (member: Member) => <div className="flex flex-wrap gap-2">{identity.role === 'owner' ? ['owner', 'admin', 'member'].filter(role => role !== member.role).map(role => <Button key={role} variant="outline" disabled={busy} onClick={() => open({ title: `Change ${member.name} to ${role}?`, description: 'The last owner is protected. Platform access is unchanged.', path: `members/${member.id}/role`, kind: 'confirm', body: { role } })}>Make {role}</Button>) : null}{member.id !== identity.user_id && (identity.role === 'owner' || member.role === 'member') ? <Button variant="outline" disabled={busy} onClick={() => open({ title: `Remove ${member.name}?`, description: 'Removes membership and sessions active in this organization. Other memberships remain.', path: `members/${member.id}/remove`, kind: 'confirm' })}>Remove</Button> : null}</div> }] : []),
     ]} /></Section>
       </TabsContent>
-      {manager ? <TabsContent value="invitations" forceMount className={tab === 'invitations' ? 'min-w-0' : 'hidden'}>
+      {manager ? <TabsContent value="invitations" className={tab === 'invitations' ? 'min-w-0' : 'hidden'}>
     <Section title="Invitations" description="Invitations expire after two days. Ferrix sends an email when a provider is configured in Platform Settings; the token is also available for private sharing.">
       <FormDialog open={inviting} onOpenChange={open => { setInviting(open); setMessage(''); if (open) setInvitationRole('member') }} title={invitationToken ? 'Save invitation token' : 'Invite member'} description={invitationToken ? invitationDelivery : 'Invite a member to this organization. Ferrix will attempt to email the invitation using Platform Settings.'} busy={busy || !!invitationToken} trigger={<Button className="self-start" disabled={busy}>Invite member</Button>}>
         <Notice message={message} />
@@ -187,7 +191,7 @@ export function TeamPage({ identity, refresh, refreshVersion, view = 'all' }: { 
         </form>}
       </FormDialog>
       {token ? <Alert><AlertTitle>Invitation token</AlertTitle><AlertDescription><p>{delivery}</p><code className="break-all select-all">{token}</code><Button type="button" variant="outline" onClick={() => setToken('')}>Dismiss token</Button></AlertDescription></Alert> : null}
-      <PagedTable<Invitation> label="Invitations" path="/auth/invitations/search" roles statuses refreshVersion={refreshVersion + version} columns={[
+      <PagedTable<Invitation> pagedUrl={url} label="Invitations" path="/auth/invitations/search" roles statuses refreshVersion={refreshVersion + version} columns={[
         { id: 'email', label: 'Email', value: invite => invite.email }, { id: 'status', label: 'Status', value: invite => invite.status ?? 'pending' }, { id: 'inviter', label: 'Invited by', value: invite => invite.inviter_name ?? 'Unknown' }, { id: 'delivery', label: 'Email delivery', value: invite => invite.delivery_status ?? 'unknown' }, { id: 'role', label: 'Role', value: invite => invite.role }, { id: 'expires', label: 'Expires', value: invite => invite.expires_at, cell: invite => <time dateTime={invite.expires_at}>{new Date(invite.expires_at).toLocaleString()}</time> },
         { id: 'actions', label: 'Actions', cell: invite => <div className="flex flex-wrap gap-2">{invite.role === 'member' || identity.role === 'owner' ? <Button variant="outline" disabled={busy || !['pending', 'expired'].includes(invite.status ?? 'pending')} onClick={() => open({ title: `Regenerate invitation for ${invite.email}?`, description: 'Invalidates the old token, creates a new token valid for two days and attempts to email it.', path: `invitations/${invite.id}/renew`, kind: 'confirm' })}>Regenerate</Button> : null}<Button variant="outline" disabled={busy || (invite.status ?? 'pending') !== 'pending' || (invite.role === 'admin' && identity.role !== 'owner')} onClick={() => open({ title: `Cancel invitation for ${invite.email}?`, description: 'The invitation token will stop working.', path: `invitations/${invite.id}/revoke`, kind: 'confirm' })}>Cancel invitation</Button></div> },
       ]} />
