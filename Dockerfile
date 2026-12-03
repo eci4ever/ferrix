@@ -7,8 +7,20 @@ RUN npm ci
 COPY apps/web/ ./
 RUN npm run build
 
-FROM rust:1.98-bookworm AS api
+FROM rust:1.98-bookworm AS chef
+RUN cargo install cargo-chef --version 0.1.78 --locked
 WORKDIR /build
+
+FROM chef AS planner
+COPY Cargo.toml Cargo.lock ./
+COPY apps/api/ apps/api/
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS api
+COPY --from=planner /build/recipe.json recipe.json
+# Keep compiled dependencies in an ordinary layer: the release GHA cache exports
+# layers, whereas mutable cache mounts are not included in that cache exporter.
+RUN cargo chef cook --locked --release --recipe-path recipe.json -p ferrix-api
 COPY Cargo.toml Cargo.lock ./
 COPY apps/api/ apps/api/
 COPY docs/api-keys.md docs/api-keys.md

@@ -611,3 +611,32 @@ renewal and acceptance check capacity while holding the shared administrative
 transaction lock; failed acceptance leaves no new account or membership. Existing
 members can accept without consuming another membership. Required MFA is deferred;
 this change does not introduce an organization MFA requirement.
+
+### Production build cache and release promotion
+
+The Dockerfile pins cargo-chef 0.1.78 on the same Rust toolchain for planning,
+dependency compilation and the final API build. The recipe layer contains the
+manifests/dependency structure, so ordinary Rust source changes can reuse compiled
+release dependencies. Compiled dependency artifacts stay in normal image layers
+exported by the release BuildKit GHA cache (`release-amd64`, `mode=max`), rather
+than mutable target cache mounts that this exporter does not persist. The first
+build and dependency/toolchain/profile changes still need a cold compilation.
+Builder cache uses disk/cache storage and is excluded from the runtime image.
+
+The workspace release profile strips symbols. This reduces shipped binary
+metadata; it does not promise lower runtime RAM or enable LTO.
+
+Release verification builds the amd64 image once with labels, SBOM and provenance,
+and uploads it to GHCR by digest without assigning release tags. Tests pull that
+exact digest and run the installer, updater and production HTTPS/authentication
+smoke checks. Only after verification and full release CI succeed does the image
+job promote the same manifest/index to the version and source-commit tags, plus
+`latest` for stable releases. Promotion does not rebuild or discard attestations.
+A failed verification can leave an untagged registry artifact, but never advances
+release tags. Existing releases/tags are not changed by editing the workflow.
+
+Promotion tests run with the other CI helpers:
+
+```sh
+python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+```
