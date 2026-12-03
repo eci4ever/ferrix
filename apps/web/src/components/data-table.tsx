@@ -14,23 +14,41 @@ import { Skeleton } from '@/components/ui/skeleton'
 const features = tableFeatures({ rowSortingFeature, rowPaginationFeature, columnFilteringFeature, globalFilteringFeature, columnVisibilityFeature, sortedRowModel: createSortedRowModel(), paginatedRowModel: createPaginatedRowModel(), filteredRowModel: createFilteredRowModel(), filterFns: { includesString: filterFn_includesString }, sortFns: { text: sortFn_text, basic: sortFn_basic } })
 export type DataColumn<T> = { id: string; label: string; value?: (row: T) => string | number | null; cell?: (row: T) => ReactNode; numeric?: boolean }
 export type ServerTable = { total: number; pageIndex: number; pageSize: number; search: string; onSearchChange: (value: string) => void; onPageChange: (page: number) => void; onPageSizeChange?: (size: number) => void }
-export function DataTable<T extends { id: string }>({ data, columns, label, caption, initialSorting = [], server, loading = false, searchable = true, paginated = true, toolbar, filterKey }: { data: T[]; columns: DataColumn<T>[]; label: string; caption?: string; initialSorting?: SortingState; server?: ServerTable; loading?: boolean; searchable?: boolean; paginated?: boolean; toolbar?: ReactNode; filterKey?: string }) {
+type ClientTable = {
+  search: string
+  pagination: PaginationState
+  onSearchChange: (value: string) => void
+  onPaginationChange: (pagination: PaginationState) => void
+}
+
+export function DataTable<T extends { id: string }>({ data, columns, label, caption, initialSorting = [], server, loading = false, searchable = true, paginated = true, toolbar, client }: { data: T[]; columns: DataColumn<T>[]; label: string; caption?: string; initialSorting?: SortingState; server?: ServerTable; loading?: boolean; searchable?: boolean; paginated?: boolean; toolbar?: ReactNode; client?: ClientTable }) {
   const sizeId = useId()
   const [sorting, setSorting] = useState<SortingState>(initialSorting)
-  const [globalFilter, setGlobalFilter] = useState('')
+  const [localSearch, setGlobalFilter] = useState('')
   const [columnVisibility, setColumnVisibility] = useState<Record<string, boolean>>({})
   const [localPagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 10 })
-  const pagination = server ? { pageIndex: server.pageIndex, pageSize: server.pageSize } : paginated ? localPagination : { pageIndex: 0, pageSize: Math.max(1, data.length) }
+  const globalFilter = client?.search ?? localSearch
+  const pagination = server ? { pageIndex: server.pageIndex, pageSize: server.pageSize } : paginated ? client?.pagination ?? localPagination : { pageIndex: 0, pageSize: Math.max(1, data.length) }
   const definitions = useMemo<ColumnDef<typeof features, T>[]>(() => columns.map((column, index) => ({ id: column.id, accessorFn: column.value, header: column.label, cell: context => column.cell ? column.cell(context.row.original) : column.value?.(context.row.original), enableSorting: !server && !!column.value, enableGlobalFilter: !!column.value, enableHiding: index > 0 && column.id !== 'actions', sortFn: column.numeric ? 'basic' : 'text' })), [columns, !!server])
-  const table = useTable({ features, data, columns: definitions, getRowId: row => row.id, globalFilterFn: 'includesString', autoResetPageIndex: false, manualPagination: !!server, manualFiltering: !!server, pageCount: server ? Math.ceil(server.total / server.pageSize) : undefined, state: { sorting, globalFilter, pagination, columnVisibility }, onSortingChange: setSorting, onColumnVisibilityChange: setColumnVisibility, onGlobalFilterChange: setGlobalFilter, onPaginationChange: updater => { if (server) { const next = typeof updater === 'function' ? updater(pagination) : updater; server.onPageChange(next.pageIndex) } else setPagination(updater) } })
-  useEffect(() => { setPagination(current => ({ ...current, pageIndex: 0 })) }, [filterKey])
+  function changePagination(next: PaginationState) {
+    if (server) server.onPageChange(next.pageIndex)
+    else if (client) client.onPaginationChange(next)
+    else setPagination(next)
+  }
+  const table = useTable({ features, data, columns: definitions, getRowId: row => row.id, globalFilterFn: 'includesString', autoResetPageIndex: false, manualPagination: !!server, manualFiltering: !!server, pageCount: server ? Math.ceil(server.total / server.pageSize) : undefined, state: { sorting, globalFilter, pagination, columnVisibility }, onSortingChange: setSorting, onColumnVisibilityChange: setColumnVisibility, onGlobalFilterChange: setGlobalFilter, onPaginationChange: updater => changePagination(typeof updater === 'function' ? updater(pagination) : updater) })
   const pages = table.getPageCount()
-  useEffect(() => { if (server) return; if (pagination.pageIndex >= Math.max(1, pages)) setPagination(current => ({ ...current, pageIndex: Math.max(0, pages - 1) })) }, [pages, pagination.pageIndex, !!server])
+  const onClientPaginationChange = client?.onPaginationChange
+  useEffect(() => {
+    const lastPage = Math.max(0, pages - 1)
+    if (server || loading || pagination.pageIndex <= lastPage) return
+    if (onClientPaginationChange) onClientPaginationChange({ pageIndex: lastPage, pageSize: pagination.pageSize })
+    else setPagination(current => ({ ...current, pageIndex: lastPage }))
+  }, [pages, pagination.pageIndex, pagination.pageSize, !!server, loading, onClientPaginationChange])
   const pageCount = Math.max(1, pages)
   const pageIndices = [...new Set([0, pagination.pageIndex - 1, pagination.pageIndex, pagination.pageIndex + 1, pageCount - 1].filter(page => page >= 0 && page < pageCount))].sort((a, b) => a - b)
   const total = server?.total ?? table.getFilteredRowModel().rows.length
   const search = server?.search ?? globalFilter
-  function changeSearch(value: string) { if (server) server.onSearchChange(value); else { setGlobalFilter(value); setPagination(current => ({ ...current, pageIndex: 0 })) } }
+  function changeSearch(value: string) { if (server) server.onSearchChange(value); else if (client) client.onSearchChange(value); else { setGlobalFilter(value); setPagination(current => ({ ...current, pageIndex: 0 })) } }
   const visibleCount = table.getVisibleLeafColumns().length
   return <div className="flex min-w-0 flex-col gap-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -48,7 +66,7 @@ export function DataTable<T extends { id: string }>({ data, columns, label, capt
       </div>
     </div>
     {paginated ? <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><p role="status" className="text-xs text-muted-foreground tabular-nums">{total ? pagination.pageIndex * pagination.pageSize + 1 : 0}–{Math.min((pagination.pageIndex + 1) * pagination.pageSize, total)} of {total}</p><div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-      {!server || server.onPageSizeChange ? <div className="flex items-center gap-2"><label htmlFor={sizeId} className="text-xs font-medium">Rows per page</label><NativeSelect id={sizeId} className="h-8 w-18" value={pagination.pageSize} disabled={loading} onChange={event => { const size = Number(event.target.value); if (server?.onPageSizeChange) server.onPageSizeChange(size); else setPagination({ pageIndex: 0, pageSize: size }) }}>{[10, 20, 30, 50].map(size => <NativeSelectOption key={size} value={size}>{size}</NativeSelectOption>)}</NativeSelect></div> : null}
+      {!server || server.onPageSizeChange ? <div className="flex items-center gap-2"><label htmlFor={sizeId} className="text-xs font-medium">Rows per page</label><NativeSelect id={sizeId} className="h-8 w-18" value={pagination.pageSize} disabled={loading} onChange={event => { const size = Number(event.target.value); if (server?.onPageSizeChange) server.onPageSizeChange(size); else changePagination({ pageIndex: 0, pageSize: size }) }}>{[10, 20, 30, 50].map(size => <NativeSelectOption key={size} value={size}>{size}</NativeSelectOption>)}</NativeSelect></div> : null}
       <span className="text-xs font-medium tabular-nums">Page {Math.min(pagination.pageIndex + 1, Math.max(1, pages))} of {Math.max(1, pages)}</span>
       <Pagination aria-label={`${label} pagination`} className="mx-0 w-auto max-w-full"><PaginationContent className="flex-wrap gap-1">
         <PaginationItem><Button variant="outline" size="icon-sm" aria-label={`First ${label} page`} disabled={loading || !table.getCanPreviousPage()} onClick={() => table.setPageIndex(0)}><ChevronsLeft aria-hidden="true" /></Button></PaginationItem>

@@ -1,3 +1,4 @@
+import { containersTableState, validateContainersSearch, type ContainersTableState } from '@/lib/containers-search'
 import { usersTableState, validateUsersSearch, type UsersTableState } from '@/lib/users-search'
 import { overviewTableState, validateOverviewSearch } from '@/lib/platform-overview-search'
 import type { PagedTableState } from '@/components/paged-table'
@@ -212,7 +213,25 @@ const projectRoute = createRoute({ getParentRoute: () => rootRoute, path: '/proj
 const applicationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects/$projectId/applications/$applicationId', component: function ApplicationDetail() { const { projectId, applicationId } = applicationRoute.useParams(); const { account } = rootRoute.useLoaderData(); return <ServiceWorkspace key={`${account.data?.organization_id}:${applicationId}`} projectId={projectId} serviceId={applicationId} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} /> } })
 const serviceRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects/$projectId/services/$serviceId', component: function ServiceDetail() { const { projectId, serviceId } = serviceRoute.useParams(); const { account } = rootRoute.useLoaderData(); return <ServiceWorkspace key={`${account.data?.organization_id}:${serviceId}`} projectId={projectId} serviceId={serviceId} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} /> } })
 const monitoringRoute = createRoute({ getParentRoute: () => rootRoute, path: '/monitoring', component: function Monitoring() { const { account } = rootRoute.useLoaderData(); return <MonitoringPage admin={account.data?.system_role === 'admin'} /> } })
-const containersRoute = createRoute({ getParentRoute: () => rootRoute, path: '/containers', component: function Docker() { const { account } = rootRoute.useLoaderData(); const refreshVersion = useContext(WorkspaceRefresh); if (account.data?.system_role !== 'admin') return <p role="alert">Platform administrator access required.</p>; return <DockerPage admin refreshVersion={refreshVersion} /> } })
+const containersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/containers',
+  validateSearch: validateContainersSearch,
+  component: function Docker() {
+    const { account } = rootRoute.useLoaderData()
+    const refreshVersion = useContext(WorkspaceRefresh)
+    const search = containersRoute.useSearch()
+    const navigate = containersRoute.useNavigate()
+    const updateTable = useCallback((patch: Partial<ContainersTableState>) => {
+      void navigate({ replace: true, resetScroll: false, search: previous => {
+        const next = { ...containersTableState(previous), ...patch }
+        return validateContainersSearch({ q: next.search, status: next.status, page: next.page + 1, size: next.pageSize })
+      } })
+    }, [navigate])
+    if (account.data?.system_role !== 'admin') return <p role="alert">Platform administrator access required.</p>
+    return <DockerPage admin refreshVersion={refreshVersion} tableState={containersTableState(search)} onTableChange={updateTable} />
+  },
+})
 const profileRoute = createRoute({
   getParentRoute: () => rootRoute, path: '/profile',
   loader: () => load<Profile>('/auth/profile'),
