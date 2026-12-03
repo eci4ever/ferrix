@@ -1,3 +1,4 @@
+import { monitoringSearch, type MonitoringSearch } from '@/lib/monitoring-search'
 import { serviceTabSearch } from '@/lib/service-tab'
 import { activitySearch, listSearch, organizationSearch, serviceListSearch, type OrganizationSearch, type OrganizationUrl, type ActivitySearch, type ServiceListSearch } from '@/lib/list-search'
 import { projectsListState, validateProjectsSearch, type ProjectsListState } from '@/lib/projects-search'
@@ -268,7 +269,21 @@ const serviceRoute = createRoute({
     return <ServiceWorkspace key={`${account.data?.organization_id}:${serviceId}`} projectId={projectId} serviceId={serviceId} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} refreshVersion={refreshVersion} tab={tab ?? 'general'} setTab={setTab} />
   },
 })
-const monitoringRoute = createRoute({ getParentRoute: () => rootRoute, path: '/monitoring', component: function Monitoring() { const { account } = rootRoute.useLoaderData(); return <MonitoringPage admin={account.data?.system_role === 'admin'} /> } })
+const monitoringRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/monitoring',
+  validateSearch: monitoringSearch,
+  component: function Monitoring() {
+    const { account } = rootRoute.useLoaderData()
+    const refreshVersion = useContext(WorkspaceRefresh)
+    const search = monitoringRoute.useSearch()
+    const navigate = monitoringRoute.useNavigate()
+    const onSearchChange = useCallback((next: MonitoringSearch) => {
+      void navigate({ replace: true, resetScroll: false, search: monitoringSearch(next) })
+    }, [navigate])
+    return <MonitoringPage admin={account.data?.system_role === 'admin'} organizationId={account.data?.organization_id ?? ''} search={search} onSearchChange={onSearchChange} refreshVersion={refreshVersion} />
+  },
+})
 const containersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/containers',
