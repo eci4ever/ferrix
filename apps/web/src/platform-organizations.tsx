@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import type { FormEvent } from 'react'
 import { request } from '@/lib/api'
-import { PagedTable } from '@/components/paged-table'
+import { PagedTable, type PagedUrl } from '@/components/paged-table'
 import { FormDialog } from '@/components/form-dialog'
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -13,7 +13,7 @@ import { DialogFooter } from '@/components/ui/dialog'
 
 type Organization = { id: string; name: string; logo_url: string | null; is_default: boolean; member_count: number; project_count: number }
 type Operation = { kind: 'create' } | { kind: 'edit' | 'delete'; org: Organization }
-export function PlatformOrganizations({ admin, activeOrganization, refreshVersion, refresh }: { admin: boolean; activeOrganization: string; refreshVersion: number; refresh: () => Promise<void> }) {
+export function PlatformOrganizations({ admin, activeOrganization, refreshVersion, refresh, pagedUrl }: { admin: boolean; activeOrganization: string; refreshVersion: number; pagedUrl: PagedUrl; refresh: () => Promise<void> }) {
   const [version,setVersion] = useState(0)
   const [dialogError,setDialogError] = useState(''), [message,setMessage] = useState('')
   const [operation,setOperation] = useState<Operation | null>(null), [busy,setBusy] = useState(false)
@@ -34,7 +34,7 @@ export function PlatformOrganizations({ admin, activeOrganization, refreshVersio
   return <div className="flex min-w-0 flex-col gap-6">
     <div className="flex flex-wrap items-start justify-between gap-3"><div className="space-y-1"><h1 className="text-2xl font-semibold">Organizations</h1><p className="text-sm text-muted-foreground">Manage every organization on this Ferrix installation.</p></div><Button disabled={busy} onClick={() => open({ kind: 'create' })}>Create organization</Button></div>
     {message ? <Alert role="status"><AlertTitle>{message}</AlertTitle></Alert> : null}
-    <PagedTable<Organization> label="Platform organizations" path="/auth/admin/organizations/search" refreshVersion={refreshVersion + version} columns={[
+    <PagedTable<Organization> pagedUrl={pagedUrl} label="Platform organizations" path="/auth/admin/organizations/search" refreshVersion={refreshVersion + version} columns={[
       { id: 'name', label: 'Organization', value: org => org.name, cell: org => <div className="flex flex-wrap items-center gap-2"><Link className="break-words font-medium underline underline-offset-4" to="/platform/organizations/$organizationId" params={{ organizationId: org.id }}>{org.name}</Link>{org.is_default ? <Badge variant="secondary">Default</Badge> : null}{org.id === activeOrganization ? <Badge variant="outline">Current</Badge> : null}</div> },
       { id: 'members', label: 'Members', cell: org => org.member_count },
       { id: 'projects', label: 'Projects', cell: org => org.project_count },
