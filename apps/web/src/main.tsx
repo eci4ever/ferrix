@@ -1,3 +1,4 @@
+import { serviceTabSearch } from '@/lib/service-tab'
 import { activitySearch, listSearch, organizationSearch, serviceListSearch, type OrganizationSearch, type OrganizationUrl, type ActivitySearch, type ServiceListSearch } from '@/lib/list-search'
 import { projectsListState, validateProjectsSearch, type ProjectsListState } from '@/lib/projects-search'
 import { containersTableState, validateContainersSearch, type ContainersTableState } from '@/lib/containers-search'
@@ -235,8 +236,38 @@ const projectRoute = createRoute({
     return <ProjectServices key={`${account.data?.organization_id}:${projectId}`} projectId={projectId} refreshVersion={refreshVersion} urlState={urlState} onUrlChange={onUrlChange} canAdmin={account.data?.system_role === 'admin'} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} />
   },
 })
-const applicationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects/$projectId/applications/$applicationId', component: function ApplicationDetail() { const { projectId, applicationId } = applicationRoute.useParams(); const { account } = rootRoute.useLoaderData(); return <ServiceWorkspace key={`${account.data?.organization_id}:${applicationId}`} projectId={projectId} serviceId={applicationId} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} /> } })
-const serviceRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects/$projectId/services/$serviceId', component: function ServiceDetail() { const { projectId, serviceId } = serviceRoute.useParams(); const { account } = rootRoute.useLoaderData(); return <ServiceWorkspace key={`${account.data?.organization_id}:${serviceId}`} projectId={projectId} serviceId={serviceId} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} /> } })
+const applicationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/$projectId/applications/$applicationId',
+  validateSearch: serviceTabSearch,
+  component: function ApplicationDetail() {
+    const { projectId, applicationId } = applicationRoute.useParams()
+    const { account } = rootRoute.useLoaderData()
+    const refreshVersion = useContext(WorkspaceRefresh)
+    const { tab } = applicationRoute.useSearch()
+    const navigate = applicationRoute.useNavigate()
+    const setTab = useCallback((tab: string) => {
+      void navigate({ replace: true, resetScroll: false, search: serviceTabSearch({ tab }) })
+    }, [navigate])
+    return <ServiceWorkspace key={`${account.data?.organization_id}:${applicationId}`} projectId={projectId} serviceId={applicationId} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} refreshVersion={refreshVersion} tab={tab ?? 'general'} setTab={setTab} />
+  },
+})
+const serviceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/$projectId/services/$serviceId',
+  validateSearch: serviceTabSearch,
+  component: function ServiceDetail() {
+    const { projectId, serviceId } = serviceRoute.useParams()
+    const { account } = rootRoute.useLoaderData()
+    const refreshVersion = useContext(WorkspaceRefresh)
+    const { tab } = serviceRoute.useSearch()
+    const navigate = serviceRoute.useNavigate()
+    const setTab = useCallback((tab: string) => {
+      void navigate({ replace: true, resetScroll: false, search: serviceTabSearch({ tab }) })
+    }, [navigate])
+    return <ServiceWorkspace key={`${account.data?.organization_id}:${serviceId}`} projectId={projectId} serviceId={serviceId} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} refreshVersion={refreshVersion} tab={tab ?? 'general'} setTab={setTab} />
+  },
+})
 const monitoringRoute = createRoute({ getParentRoute: () => rootRoute, path: '/monitoring', component: function Monitoring() { const { account } = rootRoute.useLoaderData(); return <MonitoringPage admin={account.data?.system_role === 'admin'} /> } })
 const containersRoute = createRoute({
   getParentRoute: () => rootRoute,
