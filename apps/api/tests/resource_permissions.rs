@@ -208,8 +208,10 @@ async fn scenario(app: &axum::Router, pool: &sqlx::PgPool) {
         if section == "services" {
             assert_eq!(body["total"], 2);
             assert_eq!(body["items"][0]["project"], "Class");
+            assert_eq!(body["items"][0]["service_project_id"], project_id);
         } else {
             assert!(body["total"].as_u64().unwrap() > 0);
+            assert!(body["items"][0].get("service_project_id").is_none());
         }
     }
     let (_, rows, _) = get(

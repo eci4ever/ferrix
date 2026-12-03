@@ -76,7 +76,10 @@ pub(crate) async fn get(
         WITH resources AS (
             SELECT r.id, r.status, r.created_at, r.detail, a.name AS service,
                    e.name AS environment, p.name AS project, o.name AS organization, o.id AS organization_id,
-                   p.id AS project_id, e.id AS environment_id, a.active_container_id
+                   p.id AS project_id, e.id AS environment_id, a.active_container_id,
+                   CASE WHEN $6 AND o.id = $7
+                        AND ferrix_service_permission($8, $7, a.id) IS NOT NULL
+                        THEN p.id END AS service_project_id
             FROM ({source}) r
             JOIN applications a ON a.id = r.service_id
             JOIN environments e ON e.id = a.environment_id
@@ -105,6 +108,9 @@ pub(crate) async fn get(
         .bind(filters.organization)
         .bind(filters.status)
         .bind(runtime_filter.is_none().then_some(PAGE_SIZE as i64))
+        .bind(section == "services")
+        .bind(identity.organization_id)
+        .bind(identity.user_id)
         .fetch_one(&state.pool)
         .await?;
     let mut runtime_total = None;
@@ -130,6 +136,9 @@ pub(crate) async fn get(
         }
         for item in items {
             if let Some(fields) = item.as_object_mut() {
+                if fields.get("service_project_id").is_some_and(Value::is_null) {
+                    fields.remove("service_project_id");
+                }
                 for field in [
                     "organization_id",
                     "project_id",
