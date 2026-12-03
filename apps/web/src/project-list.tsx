@@ -1,3 +1,4 @@
+import { projectSorts, type ProjectsListState } from '@/lib/projects-search'
 import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card'
 import { useEffect, useState } from 'react'
 import { Link, useRouter } from '@tanstack/react-router'
@@ -17,10 +18,14 @@ import { DeleteProjectDialog } from './delete-project-dialog'
 import { ActionNotice } from '@/components/action-notice'
 import type { ProjectRuntime } from './project-status-summary'
 
-const sorts = { newest: 'Newest first', oldest: 'Oldest first', name: 'Name (A–Z)' }
 const date = (value: string) => new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 
-export function ProjectList({ projects, canManage = false }: { projects: Project[]; canManage?: boolean }) {
+export function ProjectList({ projects, canManage = false, listState, onListChange }: {
+  projects: Project[]
+  canManage?: boolean
+  listState: ProjectsListState
+  onListChange: (patch: Partial<ProjectsListState>) => void
+}) {
   const router = useRouter()
   const [deleting, setDeleting] = useState<Project | null>(null)
   const [removed, setRemoved] = useState<string[]>([])
@@ -50,25 +55,33 @@ export function ProjectList({ projects, canManage = false }: { projects: Project
     void poll()
     return () => { stopped = true; clearTimeout(timer); controller?.abort() }
   }, [projectIds])
-  const [view, setView] = useState<'cards' | 'table'>(() => { try { return localStorage.getItem('ferrix-project-view') === 'table' ? 'table' : 'cards' } catch { return 'cards' } })
-  const [filter, setFilter] = useState('')
-  const [sort, setSort] = useState<keyof typeof sorts>('newest')
-  function choose(value: 'cards' | 'table') { setView(value); try { localStorage.setItem('ferrix-project-view', value) } catch { /* Storage may be unavailable. */ } }
+  const { filter, sort, view, page, pageSize } = listState
+  const defaults = { filter: '', sort: 'newest', view: 'cards', page: 0, pageSize: 10 } as const
+  const setFilter = (filter: string) => onListChange({ filter, page: 0 })
   const available = projects.filter(p => !removed.includes(p.id))
   const visible = available.filter(p => `${p.name} ${p.description}`.toLowerCase().includes(filter.toLowerCase())).sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name) || a.id.localeCompare(b.id) : (sort === 'oldest' ? 1 : -1) * (Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id)))
+  useEffect(() => {
+    if (page > 0 && visible.length === 0) onListChange({ page: 0 })
+  }, [page, visible.length, onListChange])
   return <section aria-label="Project list" className="grid min-w-0 gap-5">
     <ActionNotice message={notice} onDismiss={() => setNotice('')} />
     {deleting && <DeleteProjectDialog key={deleting.id} project={deleting} onClose={() => setDeleting(null)} onDeleted={deleted} />}
     <div className="flex flex-wrap items-center gap-3">
       <div className="relative min-w-0 basis-full sm:flex-1 sm:basis-0"><Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Filter projects" placeholder="Filter projects…" className="ps-9 pe-10" value={filter} onChange={event => setFilter(event.target.value)} />{filter ? <Button variant="ghost" size="icon" className="absolute end-0 top-0" aria-label="Clear project search" onClick={() => setFilter('')}><X /></Button> : null}</div>
-      <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline">{sorts[sort]}<ChevronDown aria-hidden="true" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end">{(Object.keys(sorts) as (keyof typeof sorts)[]).map(value => <DropdownMenuItem key={value} onSelect={() => setSort(value)}>{sorts[value]}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
-      <ToggleGroup type="single" value={view} onValueChange={value => { if (value === 'cards' || value === 'table') choose(value) }} aria-label="Project view" variant="outline" spacing={0}>{([{ value: 'cards', label: 'Card view', icon: LayoutGrid }, { value: 'table', label: 'Table view', icon: List }] as const).map(({ value, label, icon: Icon }) => <Tooltip key={value}><TooltipTrigger asChild><ToggleGroupItem value={value} aria-label={label} className="size-9"><Icon aria-hidden="true" /></ToggleGroupItem></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>)}</ToggleGroup>
+      <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline">{projectSorts[sort]}<ChevronDown aria-hidden="true" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end">{(Object.keys(projectSorts) as (keyof typeof projectSorts)[]).map(value => <DropdownMenuItem key={value} onSelect={() => onListChange({ sort: value, page: 0 })}>{projectSorts[value]}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
+      <ToggleGroup type="single" value={view} onValueChange={value => { if (value === 'cards' || value === 'table') onListChange({ view: value, page: 0 }) }} aria-label="Project view" variant="outline" spacing={0}>{([{ value: 'cards', label: 'Card view', icon: LayoutGrid }, { value: 'table', label: 'Table view', icon: List }] as const).map(({ value, label, icon: Icon }) => <Tooltip key={value}><TooltipTrigger asChild><ToggleGroupItem value={value} aria-label={label} className="size-9"><Icon aria-hidden="true" /></ToggleGroupItem></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>)}</ToggleGroup>
+      <Button variant="ghost" size="sm" disabled={!filter && sort === defaults.sort && view === defaults.view} onClick={() => onListChange(defaults)}><X aria-hidden="true" />Clear filters</Button>
     </div>
     {!visible.length ? <Card><CardContent><Empty className="min-h-56"><EmptyHeader><EmptyMedia variant="icon"><Search /></EmptyMedia><EmptyTitle>{available.length ? 'No matching projects' : 'No projects yet'}</EmptyTitle><EmptyDescription>{available.length ? 'Try a different project name or description.' : 'Create a project to organize your applications.'}</EmptyDescription></EmptyHeader>{filter ? <Button variant="outline" onClick={() => setFilter('')}>Clear search</Button> : null}</Empty></CardContent></Card> : view === 'cards' ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visible.map(project => <Card key={project.id} className="relative min-w-0 transition-colors duration-150 hover:bg-muted/20 motion-reduce:transition-none">
       <CardHeader className="min-w-0 gap-2"><CardTitle className="min-w-0"><h2 className="flex min-w-0 items-start gap-3"><span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Folder aria-hidden="true" className="size-4" /></span><HoverCard><HoverCardTrigger asChild><Link to="/projects/$projectId" params={{ projectId: project.id }} className="min-w-0 flex-1 self-center break-words after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring">{project.name}</Link></HoverCardTrigger><HoverCardContent align="start" className="max-w-[calc(100vw-2rem)] space-y-3 p-4"><p className="break-words font-medium">{project.name}</p><p className="break-words text-sm text-muted-foreground">{project.description || 'No description added.'}</p><p className="text-xs text-muted-foreground">Created {date(project.created_at)} · {project.service_count} services</p><ProjectStatusSummary summary={runtime[project.id]} failed={runtimeError} /></HoverCardContent></HoverCard></h2></CardTitle><CardDescription className="min-h-10 break-words leading-relaxed">{project.description || 'No description added.'}</CardDescription>{canManage ? <CardAction>{deleteButton(project)}</CardAction> : null}</CardHeader>
       <CardContent className="mt-auto"><ProjectStatusSummary summary={runtime[project.id]} failed={runtimeError} /></CardContent>
       <CardFooter className="flex-wrap justify-between gap-3 text-xs text-muted-foreground"><span>Created <time dateTime={project.created_at}>{date(project.created_at)}</time></span><span className="inline-flex items-center gap-2 font-medium tabular-nums text-foreground"><Layers3 aria-hidden="true" className="size-3.5" />{project.service_count} {project.service_count === 1 ? 'service' : 'services'}<ArrowRight aria-hidden="true" className="size-3.5 text-muted-foreground" /></span></CardFooter>
-    </Card>)}</div> : <DataTable label="Projects" searchable={false} data={visible} caption="Up to 100 most recent projects. Open a project to manage environments and applications." columns={[
+    </Card>)}</div> : <DataTable label="Projects" searchable={false} data={visible} client={{
+      search: '',
+      pagination: { pageIndex: page, pageSize },
+      onSearchChange: setFilter,
+      onPaginationChange: ({ pageIndex, pageSize }) => onListChange({ page: pageIndex, pageSize }),
+    }} caption="Up to 100 most recent projects. Open a project to manage environments and applications." columns={[
       { id: 'name', label: 'Project', value: project => project.name, cell: project => <div className="min-w-48 max-w-sm whitespace-normal"><Link to="/projects/$projectId" params={{ projectId: project.id }} className="break-words font-semibold hover:underline">{project.name}</Link><p className="break-words text-xs text-muted-foreground">{project.description || 'No description'}</p></div> },
       { id: 'created', label: 'Created', value: project => project.created_at, cell: project => <time dateTime={project.created_at}>{date(project.created_at)}</time> },
       { id: 'services', label: 'Services', value: project => project.service_count, numeric: true, cell: project => <span className="tabular-nums">{project.service_count}</span> },
