@@ -1,7 +1,8 @@
 import { insertChartGaps } from '@/lib/monitoring-chart-data'
 import { DataTable } from '@/components/data-table'
 import { formatBytes as bytes } from '@/lib/format-bytes'
-import { TelemetryHistory } from './telemetry-history'
+import { MonitoringHistory } from './monitoring-history'
+import type { MonitoringSearch } from '@/lib/monitoring-search'
 import { TelemetrySettings } from './telemetry-settings'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -50,7 +51,7 @@ function DockerStorage({ storage }: { storage: Storage }) {
     <p className="mt-2 text-xs text-muted-foreground">{storage.at ? `Updated ${time(storage.at)} · cached for 60 seconds` : 'Waiting for Docker storage probe…'}</p>
   </CardContent></Card>
 }
-export function MonitoringPage({ admin }: { admin: boolean }) {
+export function MonitoringPage({ admin, search, onSearchChange, refreshVersion, organizationId }: { admin: boolean; search: MonitoringSearch; onSearchChange: (search: MonitoringSearch) => void; refreshVersion: number; organizationId: string }) {
   const [data, setData] = useState<Snapshot | null>(null)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -70,7 +71,7 @@ export function MonitoringPage({ admin }: { admin: boolean }) {
     }
     void poll()
     return () => { stopped = true; clearTimeout(timer); controller?.abort() }
-  }, [retry])
+  }, [retry, refreshVersion])
 
   const samples = data?.samples ?? []
   const latest = samples.at(-1)
@@ -89,7 +90,7 @@ export function MonitoringPage({ admin }: { admin: boolean }) {
       <Card><CardHeader><CardTitle>Network I/O</CardTitle><CardDescription>In: {rate(latest?.receive_bps)} · Out: {rate(latest?.transmit_bps)}</CardDescription></CardHeader><CardContent><History intervalSeconds={data.interval_seconds} samples={samples} format={rate} series={[{ name: 'Received', key: 'receive_bps', color: colors[0] }, { name: 'Transmitted', key: 'transmit_bps', color: colors[1], dash: '6 4' }]} /><p className="mt-2 text-xs text-muted-foreground">API host · non-loopback interfaces · bytes per second.</p></CardContent></Card>
     </div><p className="text-xs text-muted-foreground">Last 15 minutes · up to 180 samples · history resets when the API restarts</p></> : !error ? <div role="status" aria-label="Loading monitoring" className="grid gap-6 lg:grid-cols-2">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-72 w-full" />)}</div> : null}
     <section aria-label="Monitoring history and settings" className="flex min-w-0 flex-col gap-6">
-      <TelemetryHistory collapsible />
+      <MonitoringHistory key={organizationId} organizationId={organizationId} search={search} onChange={onSearchChange} refreshVersion={refreshVersion} />
       {admin ? <TelemetrySettings collapsible /> : null}
     </section>
   </>

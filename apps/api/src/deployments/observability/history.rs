@@ -29,6 +29,7 @@ pub(super) fn routes(state: AppState) -> Router<AppState> {
         .route("/services/{id}/history", get(history))
         .route("/services/{id}/logs/history", get(log_history))
         .route("/monitoring/history", get(host_history))
+        .route("/monitoring/targets", get(targets))
         .route(
             "/monitoring/settings",
             get(get_settings).post(save_settings),
@@ -96,6 +97,35 @@ async fn history(
     app_access(&s, &id, a).await?;
     points(&s, Some(a), r).await
 }
+#[derive(Serialize, sqlx::FromRow)]
+struct MonitoringTarget {
+    id: Uuid,
+    name: String,
+    project: String,
+    environment: String,
+}
+
+async fn targets(
+    State(state): State<AppState>,
+    identity: Identity,
+) -> Result<Json<Vec<MonitoringTarget>>, ApiError> {
+    let rows = sqlx::query_as(
+        "SELECT a.id, a.name, p.name AS project, e.name AS environment
+         FROM applications a
+         JOIN environments e ON e.id = a.environment_id
+         JOIN projects p ON p.id = e.project_id
+         WHERE p.organization_id = $1
+           AND a.service_kind IN ('application', 'database')
+           AND ferrix_service_permission($2, $1, a.id) IS NOT NULL
+         ORDER BY p.name, e.name, a.name, a.id",
+    )
+    .bind(identity.organization_id)
+    .bind(identity.user_id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
 async fn host_history(
     State(s): State<AppState>,
     _id: Identity,
