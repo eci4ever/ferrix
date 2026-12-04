@@ -67,6 +67,7 @@ async fn outcome_notifications_are_atomic_scoped_and_individually_read() {
     let result = AssertUnwindSafe(async {
         sqlx::migrate!().run(&pool).await.unwrap();
         let app = router(AppState {
+            image_scanner: std::sync::Arc::new(ferrix_api::deployments::DockerImageScanner),
             pool: pool.clone(),
             gateway: Default::default(),
             docker: bollard::Docker::connect_with_local_defaults().unwrap(),

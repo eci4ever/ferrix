@@ -331,6 +331,23 @@ async fn assert_limits(f: &Fixture, deployment: &Value, memory_mib: i64, cpus: f
         Some((cpus * 1_000_000_000.0).round() as i64)
     );
 }
+async fn assert_security(f: &Fixture, deployment: &Value, grace: i64, user: &str, readonly: bool) {
+    let info = f
+        .state
+        .docker
+        .inspect_container(deployment["container_id"].as_str().unwrap(), None)
+        .await
+        .unwrap();
+    assert_eq!(info.config.as_ref().unwrap().stop_timeout, Some(grace));
+    assert_eq!(
+        info.config.as_ref().unwrap().user.as_deref().unwrap_or(""),
+        user
+    );
+    assert_eq!(
+        info.host_config.unwrap().readonly_rootfs.unwrap_or(false),
+        readonly
+    );
+}
 #[tokio::test]
 #[ignore = "requires FERRIX_TEST_DATABASE_URL and Docker"]
 async fn resource_limits_are_snapshotted_redeployed_and_rolled_back() {
@@ -344,7 +361,7 @@ async fn resource_limits_are_snapshotted_redeployed_and_rolled_back() {
         assert_eq!(legacy.body["memory_mib"],512);assert_eq!(legacy.body["cpus"],1.0);
         assert_eq!(request(&f,"POST","/deploy",json!({})).await.status,StatusCode::ACCEPTED);
         let first=wait(&f,"succeeded").await;assert_limits(&f,&first,512,1.0).await;
-        let mut config=json!({"name":"Resource worker","image":"nginx:alpine","worker_mode":true,"command":["sh","-c","trap 'exit 0' TERM INT; while :; do sleep 1 & wait $!; done"],"memory_mib":768,"cpus":0.75});
+        let mut config=json!({"name":"Resource worker","image":"nginx:alpine","worker_mode":true,"command":["sh","-c","trap 'exit 0' TERM INT; while :; do sleep 1 & wait $!; done"],"memory_mib":768,"cpus":0.75,"stop_grace_seconds":3,"non_root_user":"10001:10001","read_only_rootfs":true});
         for invalid in [json!({"memory_mib":0,"cpus":0.75}),json!({"memory_mib":768,"cpus":0.0}),json!({"memory_mib":768,"cpus":0.755})] {
             let mut bad=config.clone();bad["memory_mib"]=invalid["memory_mib"].clone();bad["cpus"]=invalid["cpus"].clone();
             assert_eq!(request(&f,"POST","/configuration",bad).await.status,StatusCode::UNPROCESSABLE_ENTITY);
@@ -355,17 +372,17 @@ async fn resource_limits_are_snapshotted_redeployed_and_rolled_back() {
         sqlx::query("UPDATE auth_members SET role='owner' WHERE user_id=$1 AND organization_id=$2").bind(f.user).bind(f.org).execute(&f.state.pool).await.unwrap();
         assert_eq!(request(&f,"POST","/deploy",json!({})).await.status,StatusCode::ACCEPTED);
         // Change saved settings while the queued snapshot remains 768 MiB/0.75 CPU.
-        config["memory_mib"]=json!(1024);config["cpus"]=json!(0.5);
+        config["memory_mib"]=json!(1024);config["cpus"]=json!(0.5);config["stop_grace_seconds"]=json!(6);config["non_root_user"]=Value::Null;config["read_only_rootfs"]=json!(false);
         assert_eq!(request(&f,"POST","/configuration",config.clone()).await.status,StatusCode::OK);
-        let custom=wait(&f,"succeeded").await;assert_limits(&f,&custom,768,0.75).await;
+        let custom=wait(&f,"succeeded").await;assert_limits(&f,&custom,768,0.75).await;assert_security(&f,&custom,3,"10001:10001",true).await;
         for _ in 0..2 {
             assert_eq!(request(&f,"POST","/deploy",json!({})).await.status,StatusCode::ACCEPTED);
-            let deployment=wait(&f,"succeeded").await;assert_limits(&f,&deployment,1024,0.5).await;
+            let deployment=wait(&f,"succeeded").await;assert_limits(&f,&deployment,1024,0.5).await;assert_security(&f,&deployment,6,"",false).await;
         }
         config["memory_mib"]=json!(1536);config["cpus"]=json!(0.25);
         assert_eq!(request(&f,"POST","/configuration",config).await.status,StatusCode::OK);
         assert_eq!(request(&f,"POST","/rollback",json!({"deployment_id":custom["id"]})).await.status,StatusCode::ACCEPTED);
-        let rolled=wait(&f,"succeeded").await;assert_limits(&f,&rolled,768,0.75).await;
+        let rolled=wait(&f,"succeeded").await;assert_limits(&f,&rolled,768,0.75).await;assert_security(&f,&rolled,3,"10001:10001",true).await;
         let saved=request(&f,"GET","/configuration",Value::Null).await.body;
         assert_eq!(saved["memory_mib"],1536);assert_eq!(saved["cpus"],0.25);
         assert_eq!(request(&f,"POST","/deploy",json!({})).await.status,StatusCode::ACCEPTED);

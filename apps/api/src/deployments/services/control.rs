@@ -1,7 +1,5 @@
 use super::*;
-use bollard::query_parameters::{
-    ListContainersOptionsBuilder, RestartContainerOptionsBuilder, StopContainerOptionsBuilder,
-};
+use bollard::query_parameters::ListContainersOptionsBuilder;
 use futures_util::{StreamExt, TryStreamExt};
 use std::time::Duration;
 
@@ -90,7 +88,7 @@ pub(super) async fn change(
                                 .docker
                                 .stop_container(
                                     &container,
-                                    Some(StopContainerOptionsBuilder::default().t(10).build()),
+                                    None::<bollard::query_parameters::StopContainerOptions>,
                                 )
                                 .await
                         }
@@ -99,7 +97,7 @@ pub(super) async fn change(
                                 .docker
                                 .restart_container(
                                     &container,
-                                    Some(RestartContainerOptionsBuilder::default().t(10).build()),
+                                    None::<bollard::query_parameters::RestartContainerOptions>,
                                 )
                                 .await
                         }

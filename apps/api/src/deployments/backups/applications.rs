@@ -2,7 +2,7 @@ use super::*;
 use crate::deployments::application_runtime::{self, RuntimeConfig};
 use bollard::{
     models::{RestartPolicy, RestartPolicyNameEnum},
-    query_parameters::{CreateImageOptionsBuilder, StopContainerOptionsBuilder},
+    query_parameters::CreateImageOptionsBuilder,
 };
 
 const IMAGE: &str = "python:3.13-slim";
@@ -105,7 +105,7 @@ async fn pause(state: &AppState, conn: &mut PgConnection, job: &Job) -> Result<(
         .docker
         .stop_container(
             &container,
-            Some(StopContainerOptionsBuilder::default().t(30).build()),
+            None::<bollard::query_parameters::StopContainerOptions>,
         )
         .await
     {
@@ -151,7 +151,7 @@ pub(super) async fn resume(
             .docker
             .stop_container(
                 &container,
-                Some(StopContainerOptionsBuilder::default().t(30).build()),
+                None::<bollard::query_parameters::StopContainerOptions>,
             )
             .await
         {

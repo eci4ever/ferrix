@@ -169,3 +169,17 @@ References: [OWASP REST security](https://cheatsheetseries.owasp.org/cheatsheets
 Backup schedules and S3 credentials are managed through owner/admin browser settings. API keys cannot access `/services/{id}/backup-policy` or its connection test; existing backup requests use the saved destination without exposing credentials.
 
 Application source editing requires an organization manager or an assigned application developer. Webhook-secret generation remains manager-only. A deploy-scoped key can deploy the saved GitHub source through the normal service deploy endpoint; source settings endpoints remain unavailable to keys. The image-agent script rejects GitHub-source applications instead of changing their source implicitly.
+
+### Image scan reports and runtime security
+
+Read-scoped keys can fetch
+`GET /api/v1/services/{service_id}/deployments/{deployment_id}/scan` within their
+organization/project scope. Deployment History includes `scan_status` and
+`scan_summary`; the detail endpoint returns the bounded findings report and scan
+error/timestamps. Reports are subject to the same service access checks.
+
+Application and Database configuration support `stop_grace_seconds` (1–60),
+`non_root_user` (null or a positive numeric UID, optionally UID:GID), and
+`read_only_rootfs` (boolean). These settings take effect on deploy and are retained
+in deployment snapshots. A fixable HIGH/CRITICAL scan finding or scanner error
+blocks deployment, including deployments initiated by API keys.

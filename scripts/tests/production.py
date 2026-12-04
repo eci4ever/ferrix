@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import secrets
 import ssl
+import socket
 import subprocess
 import sys
 import tempfile
@@ -30,8 +31,14 @@ with tempfile.TemporaryDirectory(prefix='ferrix-production-') as directory:
     (fixture / '.env').chmod(0o600)
     caddyfile = (root / 'deploy/Caddyfile').read_text()
     (fixture / 'Caddyfile').write_text(caddyfile.replace('{\n', '{\n    local_certs\n', 1))
+    with (fixture / 'shutdown-test.bin').open('wb') as large:
+        large.truncate(64 * 1024 * 1024)
     (fixture / 'override.yaml').write_text(f'''services:
   ferrix:
+    volumes:
+      - {fixture}/shutdown-test.bin:/opt/ferrix/web/shutdown-test.bin:ro
+    ports:
+      - '127.0.0.1::8080'
     environment:
       FERRIX_AUTH_ORIGIN: {origin}
   proxy:
@@ -110,7 +117,10 @@ with tempfile.TemporaryDirectory(prefix='ferrix-production-') as directory:
                 raise AssertionError('Retired service type was accepted')
             except urllib.error.HTTPError as error:
                 assert error.code == 422
-        subprocess.run(compose + ['restart', 'ferrix'], check=True)
+        ferrix_container = subprocess.check_output(compose + ['ps', '-q', 'ferrix'], text=True).strip()
+        subprocess.run(compose + ['stop', 'ferrix'], check=True)
+        assert subprocess.check_output(['docker', 'inspect', '-f', '{{.State.ExitCode}}', ferrix_container], text=True).strip() == '0', 'Normal shutdown did not exit cleanly'
+        subprocess.run(compose + ['start', 'ferrix'], check=True)
         for attempt in range(20):
             try:
                 with request('/api/v1/projects') as response:
@@ -124,6 +134,23 @@ with tempfile.TemporaryDirectory(prefix='ferrix-production-') as directory:
             assert response.status in (200, 204)
         with request('/api/v1/auth/sign-in', {'email': registration['email'], 'password': registration['password']}) as response:
             assert response.status == 200
-        print('Production smoke passed: HTTPS, SPA routes/assets, migrations, secure cookies, first admin, origin checks, clock, service-type rejection, restart persistence and login.')
+        # Keep an actual response in flight by not reading a large static body.
+        # A tiny receive buffer prevents the server finishing into socket buffers.
+        host, port = subprocess.check_output(compose + ['port', 'ferrix', '8080'], text=True).strip().rsplit(':', 1)
+        with socket.create_connection((host, int(port)), timeout=3) as slow:
+            slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
+            slow.sendall(b'GET /shutdown-test.bin HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+            first = slow.recv(512)
+            assert b'200 OK' in first, 'Static shutdown fixture is unavailable'
+            time.sleep(1)
+            started = time.monotonic()
+            subprocess.run(compose + ['stop', 'ferrix'], check=True, timeout=40)
+            elapsed = time.monotonic() - started
+        exit_code = subprocess.check_output(['docker', 'inspect', '-f', '{{.State.ExitCode}}', ferrix_container], text=True).strip()
+        assert exit_code == '1', f'Expected deadline exit 1, got {exit_code}'
+        assert 24 <= elapsed < 35, f'Shutdown exceeded its bounded drain window: {elapsed:.1f}s'
+        logs = subprocess.check_output(compose + ['logs', '--no-color', 'ferrix'], text=True)
+        assert 'Graceful shutdown deadline exceeded' in logs
+        print('Production smoke passed: HTTPS, SPA routes/assets, migrations, secure cookies, first admin, origin checks, clock, service-type rejection, restart persistence, login, clean SIGTERM and bounded in-flight HTTP shutdown.')
     finally:
         subprocess.run(compose + ['down', '-v', '--remove-orphans'], check=True)

@@ -323,7 +323,7 @@ mod database_tests {
             .unwrap();
         let result=AssertUnwindSafe(async{
    sqlx::migrate!().run(&pool).await.unwrap();
-   let state=AppState{pool:pool.clone(),gateway:Default::default(),docker:bollard::Docker::connect_with_local_defaults().unwrap(),auth:Arc::new(crate::auth::AuthConfig{origin:"http://localhost:5173".into(),secure:false,cookie_name:"policy_test".into(),key:[42;32]})};
+   let state=AppState{image_scanner:std::sync::Arc::new(crate::deployments::DockerImageScanner),pool:pool.clone(),gateway:Default::default(),docker:bollard::Docker::connect_with_local_defaults().unwrap(),auth:Arc::new(crate::auth::AuthConfig{origin:"http://localhost:5173".into(),secure:false,cookie_name:"policy_test".into(),key:[42;32]})};
    let user=Uuid::new_v4();let org=Uuid::new_v4();let project=Uuid::new_v4();let environment=Uuid::new_v4();let service=Uuid::new_v4();let deployment=Uuid::new_v4();
    sqlx::query("INSERT INTO auth_users(id,name,email,password_hash) VALUES($1,'Schedule owner','schedule@example.com','not-a-login-password')").bind(user).execute(&pool).await.unwrap();
    sqlx::query("INSERT INTO auth_organizations(id,name) VALUES($1,'Schedule organization')").bind(org).execute(&pool).await.unwrap();
@@ -355,7 +355,7 @@ mod database_tests {
    // identity and retention. This also verifies the migration on an existing policy.
    sqlx::query("UPDATE database_jobs SET status='succeeded' WHERE application_id=$1").bind(service).execute(&pool).await.unwrap();
    sqlx::query("UPDATE auth_members SET role='owner' WHERE user_id=$1").bind(user).execute(&pool).await.unwrap();
-   let config=DatabaseConfig{engine:DatabaseEngine::Mariadb,root_password:Some("fixture-root".into()),database_name:"configured".into(),username:"fixture".into(),password:"fixture-password".into()};
+   let config=DatabaseConfig{security:Default::default(),engine:DatabaseEngine::Mariadb,root_password:Some("fixture-root".into()),database_name:"configured".into(),username:"fixture".into(),password:"fixture-password".into()};
    let config_cipher=services::seal(&state,service,&config).unwrap();
    sqlx::query("UPDATE applications SET image='mariadb:11.4' WHERE id=$1").bind(service).execute(&pool).await.unwrap();
    sqlx::query("UPDATE deployments SET image='mariadb:11.4',service_cipher=$2 WHERE id=$1").bind(deployment).bind(config_cipher).execute(&pool).await.unwrap();

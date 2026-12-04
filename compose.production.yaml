@@ -1,7 +1,7 @@
 name: ferrix
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     restart: unless-stopped
     environment:
       POSTGRES_USER: ferrix
@@ -18,6 +18,7 @@ services:
     image: ${FERRIX_IMAGE:?Missing FERRIX_IMAGE}
     restart: unless-stopped
     init: true
+    stop_grace_period: 35s
     environment:
       FERRIX_SELF_UPDATE: ${FERRIX_SELF_UPDATE:-true}
       FERRIX_WEBSITE_BIND: 0.0.0.0:8081
@@ -52,7 +53,7 @@ services:
       postgres:
         condition: service_healthy
   proxy:
-    image: caddy:2-alpine
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     environment:
       FERRIX_DOMAIN: ${FERRIX_DOMAIN:?Missing FERRIX_DOMAIN}

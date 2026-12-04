@@ -107,6 +107,7 @@ async fn scoped_agent_keys_lifecycle_permissions_and_security() {
     let result = AssertUnwindSafe(async {
         sqlx::migrate!().run(&pool).await.unwrap();
         let app = router(AppState {
+            image_scanner: std::sync::Arc::new(ferrix_api::deployments::DockerImageScanner),
             pool: pool.clone(),
             gateway: Default::default(),
             docker: bollard::Docker::connect_with_local_defaults().unwrap(),
@@ -375,6 +376,34 @@ async fn check(app: &Router, pool: &PgPool) {
     assert_eq!(application.status, StatusCode::CREATED);
     let service = application.body["id"].as_str().unwrap();
     transfer_checks(app, cookie, pool, (service, pid, env, &read)).await;
+    let scanned = Uuid::new_v4();
+    sqlx::query("INSERT INTO deployments(id,application_id,image,container_port,status,scan_status,scan_summary,scan_report) SELECT $1,id,image,container_port,'failed','blocked','{\"fixable_high_critical\":1}'::jsonb,'[]'::jsonb FROM applications WHERE id=$2")
+        .bind(scanned).bind(Uuid::parse_str(service).unwrap()).execute(pool).await.unwrap();
+    let scan_path = format!("/api/v1/services/{service}/deployments/{scanned}/scan");
+    let scan = key(app, "GET", &scan_path, Value::Null, &read).await;
+    assert_eq!(scan.status, StatusCode::OK);
+    assert_eq!(scan.body["status"], "blocked");
+    assert_eq!(scan.body["summary"]["fixable_high_critical"], 1);
+    assert_eq!(
+        key(
+            app,
+            "GET",
+            &format!(
+                "/api/v1/services/{service}/deployments/{}/scan",
+                Uuid::new_v4()
+            ),
+            Value::Null,
+            &read
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    sqlx::query("DELETE FROM deployments WHERE id=$1")
+        .bind(scanned)
+        .execute(pool)
+        .await
+        .unwrap();
     let notes_path = format!("/api/v1/services/{service}/notes");
     let notes = key(app, "GET", &notes_path, Value::Null, &read).await;
     assert_eq!(notes.body, json!({"notes":"", "revision":0}));

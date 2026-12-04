@@ -27,6 +27,7 @@ use tower_http::trace::TraceLayer;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub image_scanner: std::sync::Arc<dyn deployments::ImageScanner>,
     pub gateway: std::sync::Arc<gateway::GatewayConfig>,
     pub pool: PgPool,
     pub docker: Docker,

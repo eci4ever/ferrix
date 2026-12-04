@@ -93,6 +93,7 @@ impl Fixture {
             .unwrap();
         sqlx::migrate!().run(&pool).await.unwrap();
         let state = AppState {
+            image_scanner: std::sync::Arc::new(FixtureScanner),
             pool,
             gateway: Default::default(),
             docker: bollard::Docker::connect_with_defaults().unwrap(),
@@ -191,5 +192,22 @@ impl Fixture {
             .execute(format!("DROP SCHEMA {} CASCADE", self.schema).as_str())
             .await
             .unwrap();
+    }
+}
+
+// Deterministic scanner dependency for lifecycle tests. Production's binary uses
+// the real Docker scanner; real scanner enforcement is exercised separately.
+struct FixtureScanner;
+impl crate::deployments::ImageScanner for FixtureScanner {
+    fn inspect<'a>(
+        &'a self,
+        _state: &'a AppState,
+        request: &'a crate::deployments::ScanRequest,
+    ) -> futures_util::future::BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            Ok(
+                json!({"SchemaVersion":2,"ArtifactType":"container_image","Metadata":{"ImageID":request.image_id},"Results":[]}),
+            )
+        })
     }
 }

@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub(super) struct RuntimeConfig {
+    #[serde(flatten)]
+    pub security: super::container_security::Security,
     #[serde(default = "default_memory_mib")]
     pub memory_mib: i64,
     #[serde(default = "default_cpus")]
@@ -24,6 +26,7 @@ fn default_cpus() -> f64 {
 impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
+            security: Default::default(),
             memory_mib: default_memory_mib(),
             cpus: default_cpus(),
             worker_mode: false,
@@ -40,6 +43,7 @@ pub(super) struct Storage {
 }
 impl RuntimeConfig {
     pub(super) fn validate(&self) -> Result<(), ApiError> {
+        self.security.validate()?;
         if !(6..=1_048_576).contains(&self.memory_mib) {
             return Err(invalid(
                 "Memory limit must be a whole number from 6 to 1048576 MiB. Unlimited memory is not supported.",
@@ -118,6 +122,7 @@ pub(super) async fn configure(
     let runtime = decode(state, job.application_id, job.service_cipher.as_deref())
         .map_err(|_| "Could not decrypt Application runtime settings.")?;
     runtime.validate().map_err(|e| e.1.to_owned())?;
+    runtime.security.apply(config);
     let host = config
         .host_config
         .as_mut()

@@ -502,6 +502,7 @@ async fn docker_deployment_flow_and_isolation() {
         .unwrap();
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
     let state = AppState {
+        image_scanner: std::sync::Arc::new(FixtureScanner),
         gateway: Default::default(),
         pool: pool.clone(),
         docker: bollard::Docker::connect_with_defaults().unwrap(),
@@ -917,5 +918,22 @@ async fn docker_deployment_flow_and_isolation() {
     admin.close().await;
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
+    }
+}
+
+// Deterministic scanner dependency for lifecycle tests. Production's binary uses
+// the real Docker scanner; real scanner enforcement is exercised separately.
+struct FixtureScanner;
+impl ferrix_api::deployments::ImageScanner for FixtureScanner {
+    fn inspect<'a>(
+        &'a self,
+        _state: &'a AppState,
+        request: &'a ferrix_api::deployments::ScanRequest,
+    ) -> futures_util::future::BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            Ok(
+                json!({"SchemaVersion":2,"ArtifactType":"container_image","Metadata":{"ImageID":request.image_id},"Results":[]}),
+            )
+        })
     }
 }

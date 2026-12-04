@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:24-bookworm-slim AS web
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS web
 WORKDIR /build/apps/web
 COPY apps/web/package*.json ./
 COPY apps/web/vendor/ ./vendor/
@@ -7,7 +7,7 @@ RUN npm ci
 COPY apps/web/ ./
 RUN npm run build
 
-FROM rust:1.98-bookworm AS chef
+FROM rust:1.98-bookworm@sha256:93ce27a88655056a51dbdd8f5f2d7ddc071c7b0070fb288a37b5a285fc83971e AS chef
 RUN cargo install cargo-chef --version 0.1.78 --locked
 WORKDIR /build
 
@@ -26,10 +26,11 @@ COPY apps/api/ apps/api/
 COPY docs/api-keys.md docs/api-keys.md
 RUN cargo build --locked --release -p ferrix-api
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
 COPY LICENSE /usr/share/licenses/ferrix/LICENSE
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tzdata \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends ca-certificates curl tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 ferrix && useradd --uid 10001 --gid ferrix --no-create-home ferrix
 COPY --from=api /build/target/release/ferrix-api /usr/local/bin/ferrix-api

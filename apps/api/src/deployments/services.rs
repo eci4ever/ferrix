@@ -18,6 +18,10 @@ pub(super) fn routes(state: AppState) -> Router<AppState> {
         .route("/services/{id}/runtime", get(super::runtime))
         .route("/services/{id}/notes", get(notes::read))
         .route("/services/{id}/deployments", get(history))
+        .route(
+            "/services/{id}/deployments/{deployment_id}/scan",
+            get(super::image_scan::details),
+        )
         .route("/services/{id}/logs", get(super::logs))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -94,6 +98,8 @@ pub(super) fn random_password() -> String {
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub(super) struct DatabaseConfig {
+    #[serde(flatten)]
+    pub security: super::container_security::Security,
     #[serde(default)]
     pub engine: DatabaseEngine,
     #[serde(default)]
@@ -104,6 +110,7 @@ pub(super) struct DatabaseConfig {
 }
 impl DatabaseConfig {
     pub(super) fn validate(&self) -> Result<(), ApiError> {
+        self.security.validate()?;
         if self.engine == DatabaseEngine::Redis {
             if self.database_name != "0" || self.username != "default" {
                 return Err(invalid(
@@ -210,6 +217,12 @@ enum NewService {
     Database {
         name: String,
         #[serde(default)]
+        stop_grace_seconds: Option<i64>,
+        #[serde(default)]
+        non_root_user: Option<String>,
+        #[serde(default)]
+        read_only_rootfs: bool,
+        #[serde(default)]
         engine: DatabaseEngine,
         #[serde(default = "default_database")]
         database_name: String,
@@ -245,11 +258,19 @@ async fn create(
         }
         NewService::Database {
             name: label,
+            stop_grace_seconds,
+            non_root_user,
+            read_only_rootfs,
             engine,
             database_name,
             username,
         } => {
             let config = DatabaseConfig {
+                security: super::container_security::Security {
+                    stop_grace_seconds: stop_grace_seconds.unwrap_or(30),
+                    non_root_user,
+                    read_only_rootfs,
+                },
                 engine,
                 database_name: if engine == DatabaseEngine::Redis {
                     "0".into()
@@ -326,7 +347,7 @@ async fn configuration(
                 url.query_pairs_mut().append_pair("authSource", "admin");
             }
             Ok(Json(
-                json!({"kind":"database","name":app.name,"engine":config.engine,"root_password":config.root_password,"database_name":config.database_name,"username":config.username,"password":config.password,"connection_uri":url.as_str(),"credentials_locked":locked}),
+                json!({"stop_grace_seconds":config.security.stop_grace_seconds,"non_root_user":config.security.non_root_user,"read_only_rootfs":config.security.read_only_rootfs,"kind":"database","name":app.name,"engine":config.engine,"root_password":config.root_password,"database_name":config.database_name,"username":config.username,"password":config.password,"connection_uri":url.as_str(),"credentials_locked":locked}),
             ))
         }
         _ => Err(missing()),
@@ -376,7 +397,9 @@ async fn save(
             .bind(service)
             .fetch_one(&mut *tx)
             .await?;
-            let previous = open::<DatabaseConfig>(&state, service, &old)?;
+            let mut previous = open::<DatabaseConfig>(&state, service, &old)?;
+            // Runtime security remains editable; initialization credentials stay locked.
+            previous.security = edit.config.security.clone();
             if previous.engine != edit.config.engine {
                 return Err(invalid(
                     "Database engine cannot be changed. Create a new service instead.",

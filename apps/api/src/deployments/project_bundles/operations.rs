@@ -505,7 +505,7 @@ async fn stop(state: &AppState, container: &str) -> Result<(), String> {
         .docker
         .stop_container(
             container,
-            Some(StopContainerOptionsBuilder::default().t(30).build()),
+            None::<bollard::query_parameters::StopContainerOptions>,
         )
         .await
     {

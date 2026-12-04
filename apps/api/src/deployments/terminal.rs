@@ -393,6 +393,7 @@ mod tests {
                 .await
                 .unwrap();
             let state = AppState {
+                image_scanner: std::sync::Arc::new(crate::deployments::DockerImageScanner),
                 docker: docker.clone(),
                 pool: sqlx::postgres::PgPoolOptions::new()
                     .connect_lazy("postgres://ferrix@127.0.0.1/unused")
