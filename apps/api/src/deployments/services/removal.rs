@@ -1,7 +1,7 @@
 use super::*;
 use bollard::query_parameters::{
     ListContainersOptionsBuilder, ListNetworksOptionsBuilder, ListVolumesOptionsBuilder,
-    RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
+    RemoveContainerOptionsBuilder,
 };
 use std::time::Duration;
 
@@ -118,7 +118,7 @@ async fn remove_listed_container(
         .docker
         .stop_container(
             container,
-            Some(StopContainerOptionsBuilder::default().t(30).build()),
+            None::<bollard::query_parameters::StopContainerOptions>,
         )
         .await
     {
@@ -190,6 +190,9 @@ async fn cleanup(state: &AppState, service: Uuid, remove_data: bool) -> Result<(
                 .await,
         )?;
     }
+    super::super::image_scan::cleanup_service(state, service)
+        .await
+        .map_err(|_| failure())?;
     // Environment networks are shared by sibling services and deliberately retained.
     if remove_data {
         let volumes = state

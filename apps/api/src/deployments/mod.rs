@@ -1,6 +1,9 @@
 mod application_runtime;
 mod backups;
+mod container_security;
 mod github;
+mod image_scan;
+pub use image_scan::{DockerImageScanner, ImageScanner, ScanRequest};
 pub(crate) mod project_bundles;
 mod quotas;
 #[cfg(test)]
@@ -157,6 +160,8 @@ pub(crate) struct Application {
 }
 #[derive(Serialize, sqlx::FromRow)]
 struct Deployment {
+    scan_status: String,
+    scan_summary: Option<Value>,
     id: Uuid,
     application_id: Uuid,
     image: String,
@@ -437,7 +442,7 @@ async fn configuration(
             .await?;
     let runtime = application_runtime::load(&state, app).await?;
     Ok(Json(
-        json!({"memory_mib":runtime.memory_mib,"cpus":runtime.cpus,"worker_mode":runtime.worker_mode,"command":runtime.command,"storage":runtime.storage,"storage_volume":runtime.storage.as_ref().map(|_|application_runtime::volume(app)),"name":row.name,"image":row.image,"container_port":row.container_port,"environment":decrypt(&state,app,cipher.as_deref())?.join("\n")}),
+        json!({"stop_grace_seconds":runtime.security.stop_grace_seconds,"non_root_user":runtime.security.non_root_user,"read_only_rootfs":runtime.security.read_only_rootfs,"memory_mib":runtime.memory_mib,"cpus":runtime.cpus,"worker_mode":runtime.worker_mode,"command":runtime.command,"storage":runtime.storage,"storage_volume":runtime.storage.as_ref().map(|_|application_runtime::volume(app)),"name":row.name,"image":row.image,"container_port":row.container_port,"environment":decrypt(&state,app,cipher.as_deref())?.join("\n")}),
     ))
 }
 async fn save_configuration(
@@ -566,7 +571,7 @@ async fn history(
     Path(app): Path<Uuid>,
 ) -> Result<Json<Vec<Deployment>>, ApiError> {
     app_access(&state, &id, app).await?;
-    Ok(Json(sqlx::query_as("SELECT id,application_id,image,container_port,status,logs,container_id,image_id,rollback_of,source_repository,source_branch,git_commit,source_archive_sha256,trigger_kind,trigger_sender,requested_by,requested_by_name,requested_by_key_id,requested_by_key_name,created_at,started_at,finished_at FROM deployments WHERE application_id=$1 ORDER BY created_at DESC,id DESC LIMIT 30").bind(app).fetch_all(&state.pool).await?))
+    Ok(Json(sqlx::query_as("SELECT scan_status,scan_summary,id,application_id,image,container_port,status,logs,container_id,image_id,rollback_of,source_repository,source_branch,git_commit,source_archive_sha256,trigger_kind,trigger_sender,requested_by,requested_by_name,requested_by_key_id,requested_by_key_name,created_at,started_at,finished_at FROM deployments WHERE application_id=$1 ORDER BY created_at DESC,id DESC LIMIT 30").bind(app).fetch_all(&state.pool).await?))
 }
 async fn runtime(
     State(state): State<AppState>,
@@ -607,6 +612,7 @@ mod encryption_tests {
     #[tokio::test]
     async fn environment_cipher_is_bound_to_the_application() {
         let mut state = AppState {
+            image_scanner: std::sync::Arc::new(crate::deployments::DockerImageScanner),
             gateway: Default::default(),
             pool: sqlx::postgres::PgPoolOptions::new()
                 .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")

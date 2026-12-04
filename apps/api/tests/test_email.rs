@@ -67,6 +67,7 @@ async fn test_email_requires_admin_fresh_identity_and_valid_saved_settings() {
     let result = AssertUnwindSafe(async {
         sqlx::migrate!().run(&pool).await.unwrap();
         let app = router(AppState {
+            image_scanner: std::sync::Arc::new(ferrix_api::deployments::DockerImageScanner),
             pool: pool.clone(),
             gateway: Default::default(),
             docker: bollard::Docker::connect_with_local_defaults().unwrap(),

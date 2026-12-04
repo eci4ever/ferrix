@@ -214,11 +214,17 @@ fn prepare(bytes: &[u8], context: &str, dockerfile: &str) -> Result<Prepared, St
         if archive.len() > 20_000 {
             return Err("Too many ZIP entries.".into());
         }
+        archive
+            .validate_header_consistency()
+            .map_err(|_| "ZIP headers are inconsistent.")?;
         for n in 0..archive.len() {
             let mut entry = archive
                 .by_index(n)
                 .map_err(|_| "Invalid or encrypted ZIP entry.")?;
-            let name = entry.name().to_owned();
+            let name = entry
+                .name()
+                .map_err(|_| "Invalid ZIP entry name.")?
+                .into_owned();
             let dir = entry.is_dir();
             let mode = entry
                 .unix_mode()
@@ -417,6 +423,38 @@ mod tests {
             .is_err()
         );
     }
+    fn zip_dockerfile() -> Vec<u8> {
+        let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        archive.start_file("Dockerfile", options).unwrap();
+        archive.write_all(b"FROM scratch").unwrap();
+        archive.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn zip_import_accepts_valid_deflate_and_rejects_conflicting_headers() {
+        let mut bytes = zip_dockerfile();
+        let preview = prepare(&bytes, ".", "Dockerfile").unwrap();
+        assert!(preview.preview.files.contains(&"Dockerfile".to_owned()));
+        assert_eq!(&bytes[..4], b"PK\x03\x04");
+        // ZIP local and central names must not disagree (ZIP cloaking).
+        bytes[30..40].copy_from_slice(b"../badfile");
+        assert!(prepare(&bytes, ".", "Dockerfile").is_err());
+    }
+
+    #[test]
+    fn zip_import_rejects_agreeing_traversal_headers() {
+        let mut bytes = zip_dockerfile();
+        let central = bytes
+            .windows(4)
+            .position(|window| window == b"PK\x01\x02")
+            .unwrap();
+        bytes[30..40].copy_from_slice(b"../badfile");
+        bytes[central + 46..central + 56].copy_from_slice(b"../badfile");
+        assert!(prepare(&bytes, ".", "Dockerfile").is_err());
+    }
+
     #[test]
     fn rejects_links() {
         let mut b = tar::Builder::new(Vec::new());

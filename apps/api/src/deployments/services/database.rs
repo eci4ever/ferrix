@@ -78,6 +78,8 @@ pub(in crate::deployments) async fn configure(
             .ok_or("Database configuration is missing.")?,
     )
     .map_err(|_| "Could not decrypt database configuration.")?;
+    database.security.validate().map_err(|e| e.1.to_owned())?;
+    database.security.apply(config);
     let name = format!("ferrix-db-{}", job.application_id.simple());
     let info = match state.docker.inspect_volume(&name).await {
         Ok(info) => info,

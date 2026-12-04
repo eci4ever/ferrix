@@ -659,6 +659,7 @@ mod tests {
     #[tokio::test]
     async fn endpoint_and_credentials_are_validated_without_exposing_secrets() {
         let state = AppState {
+            image_scanner: std::sync::Arc::new(crate::deployments::DockerImageScanner),
             pool: sqlx::postgres::PgPoolOptions::new()
                 .connect_lazy("postgres://ferrix@127.0.0.1/unused")
                 .unwrap(),

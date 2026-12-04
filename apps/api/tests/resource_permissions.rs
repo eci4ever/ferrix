@@ -91,6 +91,7 @@ async fn classroom_assignments_enforce_live_resource_boundaries() {
     let result = AssertUnwindSafe(async {
         sqlx::migrate!().run(&pool).await.unwrap();
         let app = router(AppState {
+            image_scanner: std::sync::Arc::new(ferrix_api::deployments::DockerImageScanner),
             pool: pool.clone(),
             docker: bollard::Docker::connect_with_local_defaults().unwrap(),
             gateway: Default::default(),

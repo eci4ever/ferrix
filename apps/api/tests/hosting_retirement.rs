@@ -80,7 +80,7 @@ async fn retirement_then_cleanup_preserves_docker_accounts_and_services() {
         let kept:i64=sqlx::query_scalar("SELECT count(*) FROM applications").fetch_one(&pool).await.unwrap();assert_eq!(kept,2);
         let removed:bool=sqlx::query_scalar("SELECT to_regclass(current_schema() || '.static_websites') IS NULL AND to_regclass(current_schema() || '.student_hostings') IS NULL").fetch_one(&pool).await.unwrap();assert!(removed);
         let gone:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM auth_users WHERE id=$1)").bind(tokens[2].0).fetch_one(&pool).await.unwrap();assert!(gone);
-        let app=router(AppState { pool:pool.clone(),gateway:Default::default(),docker:bollard::Docker::connect_with_local_defaults().unwrap(),auth:Arc::new(AuthConfig { origin:"http://127.0.0.1:5173".into(),secure:false,cookie_name:"test_session".into(),key:[42;32] }) });
+        let app=router(AppState { image_scanner:std::sync::Arc::new(ferrix_api::deployments::DockerImageScanner), pool:pool.clone(),gateway:Default::default(),docker:bollard::Docker::connect_with_local_defaults().unwrap(),auth:Arc::new(AuthConfig { origin:"http://127.0.0.1:5173".into(),secure:false,cookie_name:"test_session".into(),key:[42;32] }) });
         for (index,(_,token)) in tokens.iter().enumerate() {
             let response=app.clone().oneshot(Request::builder().uri("/api/v1/projects").header("cookie",format!("test_session={token}")).body(Body::empty()).unwrap()).await.unwrap();
             assert_eq!(response.status(),if index==2 { StatusCode::UNAUTHORIZED } else { StatusCode::OK });

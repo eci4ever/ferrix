@@ -640,3 +640,59 @@ Promotion tests run with the other CI helpers:
 ```sh
 python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
 ```
+
+
+### Production image maintenance and shutdown
+
+Production Dockerfile base images and PostgreSQL/Caddy Compose references use
+multi-platform manifest digests. `.github/dependabot.yml` requests weekly Docker,
+Compose and GitHub Actions update PRs; updates are never merged automatically.
+PostgreSQL major-version updates are excluded because they need a data migration
+plan. Runtime packages are upgraded from the configured Debian repositories during
+build, before installing the minimal runtime tools. Release builds bypass only
+the runtime stage cache so APT security updates are refreshed without rebuilding
+unchanged Rust/web layers. Digest pinning fixes the base
+image identity; it does not freeze APT repository contents.
+
+The production build context allows only manifests/lockfiles, API source and
+migrations/templates, frontend source/assets/vendor/configuration, the license and
+embedded API documentation. Tests, backups, development files, credentials and
+logs are excluded. Add new required build inputs explicitly. The release runs
+`scripts/tests/build-context.py`, which verifies actual Docker COPY behavior with
+harmless required/excluded sentinel files.
+
+Release verification runs pinned Trivy 0.77.0 against the immutable image digest
+and the source lockfile inventories. The second scan is needed because stripped
+Rust binaries and bundled JavaScript do not expose their dependency inventories
+in an image scan. Scanner or report errors fail verification. Fixable HIGH and
+CRITICAL findings block promotion; findings without a published fixed version
+remain visible in the full JSON reports and scan summary. Reports are retained
+as workflow artifacts for 30 days. A passing gate is not a claim of zero CVEs.
+
+SIGTERM/Ctrl+C signals both listeners and all background workers. Requests,
+worker cleanup and database-pool shutdown share one 25-second drain budget,
+starting at the signal. Completion exits normally; exceeding the deadline logs
+an error and exits with code 1, including if blocking work would otherwise delay
+Tokio runtime destruction. Existing durable worker recovery reconciles interrupted
+jobs on restart. Production Compose gives Ferrix 35 seconds before Docker's kill
+deadline. Production smoke checks a clean exit plus a deliberately stalled static
+HTTP response that must hit the bounded application deadline rather than SIGKILL.
+
+The hardening update also moves hickory-resolver to the fixed 0.26 series and ZIP
+to the fixed 9.x series. Source ZIP imports explicitly validate local/central
+header consistency before extracting any entries, in addition to existing path,
+link, duplicate and expansion limits. Regression tests cover valid deflate ZIP,
+conflicting headers and traversal, and the DNS fixture checks both address
+families plus chunked TXT ownership proof using the upgraded resolver API.
+
+### Service scanner verification
+
+Migration 0042 stores bounded scan summaries and details in deployment history.
+The production binary always constructs `DockerImageScanner`; there is no runtime
+setting or environment variable to bypass the blocking policy. Lifecycle test
+fixtures inject deterministic scanner reports so unrelated container tests do not
+change behavior when the upstream vulnerability database changes. Report parsing,
+identity checks and enforcement have separate unit tests. Verify the real backend
+with isolated Docker services using a patched image, an image with known fixable
+severe findings, and an interrupted scanner: only the patched image should activate,
+and blocked/error attempts must preserve the previously active container.

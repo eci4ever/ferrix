@@ -251,7 +251,9 @@ async fn dns(host: &str, token: &str, expected: IpAddr, local: bool) -> Result<(
     }
     let mut builder = TokioResolver::builder_tokio().map_err(|_| "DNS resolver is unavailable.")?;
     builder.options_mut().ip_strategy = hickory_resolver::config::LookupIpStrategy::Ipv4AndIpv6;
-    let resolver = builder.build();
+    let resolver = builder
+        .build()
+        .map_err(|_| "DNS resolver is unavailable.")?;
     dns_lookup(&resolver, host, token, expected).await
 }
 async fn dns_lookup(
@@ -275,8 +277,8 @@ async fn dns_lookup(
         .await
         .map_err(|_| "Add the TXT ownership record and wait for DNS propagation.")?;
     if !proof
-        .iter()
-        .any(|record| record.txt_data().concat() == token.as_bytes())
+        .answers().iter()
+        .any(|record| matches!(&record.data, hickory_resolver::proto::rr::RData::TXT(txt) if txt.txt_data.concat() == token.as_bytes()))
     {
         return Err("TXT ownership record does not match this application's verification token.");
     }
@@ -426,10 +428,10 @@ mod tests {
     #[tokio::test]
     async fn dns_checks_both_address_families_and_chunked_ownership_proof() {
         use hickory_resolver::{
-            config::{LookupIpStrategy, NameServerConfigGroup, ResolverConfig},
-            name_server::TokioConnectionProvider,
+            config::{LookupIpStrategy, NameServerConfig, ResolverConfig},
+            net::runtime::TokioRuntimeProvider,
             proto::{
-                op::{Message, MessageType},
+                op::{Message, MessageType, OpCode},
                 rr::{
                     RData, Record, RecordType,
                     rdata::{A, AAAA, TXT},
@@ -443,27 +445,25 @@ mod tests {
             loop {
                 let (len, peer) = socket.recv_from(&mut buffer).await.unwrap();
                 let query = Message::from_vec(&buffer[..len]).unwrap();
-                let mut reply = Message::new();
-                reply
-                    .set_id(query.id())
-                    .set_message_type(MessageType::Response)
-                    .set_recursion_desired(true)
-                    .set_recursion_available(true);
-                for question in query.queries() {
+                let mut reply = Message::new(query.id, MessageType::Response, OpCode::Query);
+                reply.metadata.recursion_desired = true;
+                reply.metadata.recursion_available = true;
+                for question in &query.queries {
                     reply.add_query(question.clone());
-                    let host = question.name().to_utf8();
-                    let value = match question.query_type() {
+                    let host = question.name.to_utf8();
+                    let value = match question.query_type {
                         RecordType::A => Some(RData::A(A("203.0.113.10".parse().unwrap()))),
                         RecordType::AAAA if host == "mixed.example.com." => {
                             Some(RData::AAAA(AAAA("::1".parse().unwrap())))
                         }
-                        RecordType::TXT => {
-                            Some(RData::TXT(TXT::new(vec!["proof-".into(), "token".into()])))
-                        }
+                        RecordType::TXT => Some(RData::TXT(
+                            TXT::try_new([b"proof-".as_slice(), b"token".as_slice()].into_iter())
+                                .unwrap(),
+                        )),
                         _ => None,
                     };
                     if let Some(value) = value {
-                        reply.add_answer(Record::from_rdata(question.name().clone(), 60, value));
+                        reply.add_answer(Record::from_rdata(question.name.clone(), 60, value));
                     }
                 }
                 socket
@@ -472,15 +472,13 @@ mod tests {
                     .unwrap();
             }
         });
-        let config = ResolverConfig::from_parts(
-            None,
-            vec![],
-            NameServerConfigGroup::from_ips_clear(&["127.0.0.1".parse().unwrap()], port, true),
-        );
+        let mut name_server = NameServerConfig::udp("127.0.0.1".parse().unwrap());
+        name_server.connections[0].port = port;
+        let config = ResolverConfig::from_parts(None, vec![], vec![name_server]);
         let mut builder =
-            TokioResolver::builder_with_config(config, TokioConnectionProvider::default());
+            TokioResolver::builder_with_config(config, TokioRuntimeProvider::default());
         builder.options_mut().ip_strategy = LookupIpStrategy::Ipv4AndIpv6;
-        let resolver = builder.build();
+        let resolver = builder.build().unwrap();
         let expected = "203.0.113.10".parse().unwrap();
         assert!(
             dns_lookup(&resolver, "valid.example.com", "proof-token", expected)

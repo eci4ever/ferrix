@@ -6,7 +6,6 @@ use axum::{
     response::IntoResponse,
 };
 use bollard::models::{ContainerUpdateBody, RestartPolicy, RestartPolicyNameEnum};
-use bollard::query_parameters::StopContainerOptionsBuilder;
 use sqlx::{Acquire, PgConnection};
 mod format;
 mod operations;

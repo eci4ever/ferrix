@@ -159,3 +159,46 @@ changes, update `FERRIX_PUBLIC_IP` and restart Ferrix; generated URLs will chang
 
 References: [Caddy forward authentication](https://caddyserver.com/docs/caddyfile/directives/forward_auth)
 and [sslip.io DNS and TLS](https://sslip.io/).
+
+
+### Pinned infrastructure and shutdown settings
+
+New production configurations pin PostgreSQL and Caddy to manifest digests and
+set `stop_grace_period: 35s` for Ferrix. Existing installations must apply the new
+Compose configuration to receive these settings; replacing only the Ferrix image
+from the UI does not update Compose or infrastructure images. Keep PostgreSQL and
+Caddy volumes intact. The command updater deliberately rejects infrastructure
+configuration changes, including the initial transition from tags to pinned
+references: use the documented manual upgrade procedure for that transition.
+Future digest update PRs also require reviewing infrastructure rollout and backups.
+
+## Service image scans and container security
+
+Ferrix scans the immutable image for each Application or Database deployment,
+including rollback, before creating a candidate or stopping the active instance.
+Trivy scans operating-system and supported language packages. Fixable HIGH or
+CRITICAL findings block activation; scanner failures also block activation. The
+previous instance remains active. Update the base image/packages and redeploy.
+Findings without an available fix remain visible but do not block deployment.
+Deployment History shows scan status and opens a bounded findings report. Older
+history is marked Not scanned. A Limited scan means package inventory was absent;
+it is not a guarantee that the image is free of vulnerabilities.
+
+The pinned scanner helper receives an exported image, not a Docker socket,
+host directory, service environment or credentials. It has a read-only rootfs,
+dropped capabilities, a 512 MiB memory limit and one CPU. Allow extra RAM and disk
+for scanning: image exports are limited to 2 GiB and each scan to five minutes.
+A per-installation vulnerability database cache is retained for later scans;
+per-deployment image exports and helpers are removed after completion or recovery.
+The first scan requires downloading the scanner image and vulnerability database.
+This scan does not replace reviewing application code or updating dependencies.
+
+Application and Database Configuration expose Stop grace period (1–60 seconds),
+Run as non-root (a positive numeric UID, optionally UID:GID), and Read-only root
+filesystem. Defaults preserve the image's user and writable rootfs; new Application
+services use 10 seconds and Database services use 30 seconds. Enable restrictions
+only when the image supports them and its persistent data paths use writable
+volumes. Read-only services retain a bounded, non-executable writable `/tmp`.
+Settings apply on the next deploy. Lifecycle controls honor the grace period of
+the deployed container; rollback restores the security settings in that deployment's
+snapshot and performs a fresh image scan.

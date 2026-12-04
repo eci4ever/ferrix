@@ -31,14 +31,14 @@ async fn ownership(
 ) -> Result<Vec<IpAddr>, &'static str> {
     let mut builder = TokioResolver::builder_tokio().map_err(|_| "DNS resolver unavailable.")?;
     builder.options_mut().ip_strategy = hickory_resolver::config::LookupIpStrategy::Ipv4AndIpv6;
-    let resolver = builder.build();
+    let resolver = builder.build().map_err(|_| "DNS resolver unavailable.")?;
     let proof = resolver
         .txt_lookup(format!("_ferrix-challenge.{host}."))
         .await
         .map_err(|_| "Publish the TXT ownership record in the DNS resolver used by Ferrix.")?;
     if !proof
-        .iter()
-        .any(|r| r.txt_data().concat() == token.as_bytes())
+        .answers().iter()
+        .any(|record| matches!(&record.data, hickory_resolver::proto::rr::RData::TXT(txt) if txt.txt_data.concat() == token.as_bytes()))
     {
         return Err("TXT ownership record does not match.");
     }

@@ -1,3 +1,4 @@
+mod shutdown;
 use ferrix_api::{AppState, router};
 use sqlx::postgres::PgPoolOptions;
 use std::{net::SocketAddr, time::Duration};
@@ -39,6 +40,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!(address = %listener.local_addr()?, "Ferrix API ready");
     let state = AppState {
+        image_scanner: std::sync::Arc::new(ferrix_api::deployments::DockerImageScanner),
         gateway: std::sync::Arc::new(ferrix_api::gateway::GatewayConfig::from_env()?),
         pool: pool.clone(),
         docker,
@@ -67,6 +69,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let (worker_shutdown, receiver) = tokio::sync::watch::channel(false);
     let state_shutdown = receiver.clone();
+    let deadline_shutdown = receiver.clone();
     let updater = tokio::spawn(ferrix_api::self_update::run_worker(
         state.clone(),
         receiver.clone(),
@@ -102,26 +105,44 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
+    let drained = shutdown::bounded(
+        async {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move {
+                shutdown().await;
+                tracing::info!(
+                    "Graceful shutdown requested; draining HTTP requests and background workers"
+                );
+                let _ = worker_shutdown.send(true);
+            })
+            .await?;
+            if let Some(public) = public {
+                public.await??;
+            }
+            worker.await?;
+            housekeeping.await?;
+            notifications.await?;
+            quotas.await?;
+            terminals.await?;
+            updater.await?;
+            pool.close().await;
+            tracing::info!("Graceful shutdown complete");
+            Ok::<(), Box<dyn std::error::Error>>(())
+        },
+        deadline_shutdown,
+        Duration::from_secs(25),
     )
-    .with_graceful_shutdown(async move {
-        shutdown().await;
-        let _ = worker_shutdown.send(true);
-    })
-    .await?;
-    if let Some(public) = public {
-        public.await??;
+    .await;
+    match drained {
+        Ok(result) => result,
+        // Tokio runtime teardown can otherwise wait indefinitely for blocking
+        // tasks. At the deadline, exit nonzero and let durable worker recovery
+        // reconcile interrupted jobs on the next start.
+        Err(_) => std::process::exit(1),
     }
-    worker.await?;
-    housekeeping.await?;
-    notifications.await?;
-    quotas.await?;
-    terminals.await?;
-    updater.await?;
-    pool.close().await;
-    Ok(())
 }
 
 async fn shutdown() {

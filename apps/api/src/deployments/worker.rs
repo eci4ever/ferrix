@@ -162,12 +162,14 @@ pub(super) async fn execute(
         .execute(&mut *conn)
         .await
         .map_err(|_| "Could not persist image ID.")?;
+    super::image_scan::scan(state, conn, job, &image_id, &image).await?;
     phase(conn, job.id, "Creating an isolated container…").await?;
     let env = decrypt(state, job.application_id, job.env_cipher.as_deref())
         .map_err(|_| "Could not decrypt environment variables. Check the Ferrix auth key.")?;
     let port_key = format!("{}/tcp", job.container_port);
     let labels = HashMap::from([
         ("io.ferrix.managed".into(), "true".into()),
+        ("io.ferrix.scan".into(), "none".into()),
         (
             "io.ferrix.application".into(),
             job.application_id.to_string(),
@@ -367,6 +369,7 @@ use sqlx::Connection;
 // Only containers with matching Ferrix labels AND an existing terminal deployment in this database
 // are eligible for cleanup. Other users' containers and the application's active container stay intact.
 async fn cleanup(state: &AppState, conn: &mut PgConnection) -> Result<(), String> {
+    super::image_scan::reap(state, conn).await?;
     let options = ListContainersOptionsBuilder::default()
         .all(true)
         .filters(&HashMap::from([(
@@ -403,6 +406,24 @@ async fn cleanup(state: &AppState, conn: &mut PgConnection) -> Result<(), String
         let removable:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM deployments d JOIN applications a ON a.id=d.application_id WHERE d.id=$1 AND a.id=$2 AND a.service_kind IN ('application','database') AND d.status IN ('succeeded','failed') AND a.active_container_id IS DISTINCT FROM $3)")
             .bind(deployment).bind(app).bind(&container_id).fetch_one(&mut *conn).await.map_err(|_|"Could not verify cleanup ownership.")?;
         if removable && labels_match(Some(&labels), app) {
+            let stopped = tokio::time::timeout(
+                Duration::from_secs(65),
+                state.docker.stop_container(&container_id, None),
+            )
+            .await;
+            match stopped {
+                Ok(Ok(()))
+                | Ok(Err(bollard::errors::Error::DockerResponseServerError {
+                    status_code: 304 | 404,
+                    ..
+                })) => {}
+                _ => {
+                    return Err(
+                        "Could not gracefully stop the retired container. Cleanup will retry."
+                            .into(),
+                    );
+                }
+            }
             // Capture the final bounded log tail before a previous deployment's container disappears.
             let _ = super::observability::history::capture_retired_logs(
                 state,
@@ -445,7 +466,7 @@ async fn cycle(
     shutdown: &mut watch::Receiver<bool>,
 ) -> Result<bool, String> {
     // The exclusive session lock guarantees that no other live worker owns these running jobs.
-    sqlx::query("UPDATE deployments SET status='failed',finished_at=now(),logs=logs || E'Deployment interrupted by worker restart. Redeploy to try again.\\n' WHERE status='running'")
+    sqlx::query("UPDATE deployments SET scan_status=CASE WHEN scan_status IN ('pending','running') THEN 'error' ELSE scan_status END,scan_error=CASE WHEN scan_status IN ('pending','running') THEN 'Scan interrupted by worker restart.' ELSE scan_error END,status='failed',finished_at=now(),logs=logs || E'Deployment interrupted by worker restart. Redeploy to try again.\\n' WHERE status='running'")
         .execute(&mut *conn).await.map_err(|_|"Could not recover interrupted deployments.")?;
     if super::project_bundles::cycle(state, conn, shutdown).await? {
         return Ok(true);
@@ -463,14 +484,14 @@ async fn cycle(
             .bind(job.id).bind(job.organization_id).fetch_one(&mut *conn).await.map_err(|_|"Could not verify deployment authorization.")?;
         let result = if authorized {
             tokio::select! {
-                result=tokio::time::timeout(Duration::from_secs(if (job.source_cipher.is_some() || job.source_upload_id.is_some()) && job.pinned_image_id.is_none(){1200}else{300}),execute(state,conn,&job))=>result.unwrap_or_else(|_|Err("Deployment timed out. GitHub builds have a twenty-minute limit; image deploys have five minutes. The previous deployment is preserved.".into())),
+                result=tokio::time::timeout(Duration::from_secs(if (job.source_cipher.is_some() || job.source_upload_id.is_some()) && job.pinned_image_id.is_none(){1200}else{600}),execute(state,conn,&job))=>result.unwrap_or_else(|_|Err("Deployment timed out. GitHub builds have a twenty-minute limit; image deploys have ten minutes. The previous deployment is preserved.".into())),
                 _=shutdown.changed()=>Err("Deployment interrupted during server shutdown. Redeploy to try again.".into()),
             }
         } else {
             Err("The requesting user no longer has permission to deploy this application.".into())
         };
         if let Err(error) = result {
-            sqlx::query("UPDATE deployments SET status='failed',finished_at=now(),logs=left(logs || $1 || E'\\n',65536) WHERE id=$2 AND status='running'")
+            sqlx::query("UPDATE deployments SET scan_status=CASE WHEN scan_status IN ('pending','running') THEN 'error' ELSE scan_status END,scan_error=CASE WHEN scan_status IN ('pending','running') THEN 'Scan interrupted or deployment failed before scanning completed.' ELSE scan_error END,status='failed',finished_at=now(),logs=left(logs || $1 || E'\\n',65536) WHERE id=$2 AND status='running'")
                 .bind(error).bind(job.id).execute(&mut *conn).await.map_err(|_|"Could not record deployment failure.")?;
         }
         cleanup(state, conn).await?;

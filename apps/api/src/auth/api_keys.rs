@@ -228,6 +228,7 @@ fn scope(method: &str, route: &str) -> Option<&'static str> {
             | "/services/{id}/logs/history"
             | "/services/{id}/logs"
             | "/services/{id}/deployments"
+            | "/services/{id}/deployments/{deployment_id}/scan"
             | "/services/{id}/domains"
             | "/services/{id}/backups",
         ) => Some("read"),

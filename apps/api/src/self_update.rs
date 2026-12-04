@@ -569,6 +569,7 @@ mod tests {
     }
     fn state() -> AppState {
         AppState {
+            image_scanner: std::sync::Arc::new(crate::deployments::DockerImageScanner),
             gateway: Default::default(),
             pool: sqlx::postgres::PgPoolOptions::new()
                 .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")
