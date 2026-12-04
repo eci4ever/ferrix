@@ -28,6 +28,15 @@ class ImageScanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(data)
 
+    def test_git_checkout_report_requires_repository_type_and_keeps_gate(self):
+        data = {'SchemaVersion': 2, 'ArtifactType': 'repository', 'Results': [{'Target': 'Cargo.lock', 'Vulnerabilities': [{'Severity': 'HIGH', 'FixedVersion': '2'}]}]}
+        self.assertEqual(len(check(data, 'repository')[0]), 1)
+        for wrong_type in ['container_image', 'filesystem']:
+            with self.assertRaises(ValueError):
+                check(data, wrong_type)
+        data['Results'][0]['Vulnerabilities'] = []
+        self.assertEqual(check(data, 'repository'), ([], 0))
+
     def test_missing_or_invalid_report_fails_closed(self):
         for malformed in [None, {}, [], {'SchemaVersion': 1}, {'SchemaVersion': 2, 'ArtifactType': 'filesystem', 'Results': []}, {'SchemaVersion': 2, 'ArtifactType': 'container_image', 'Results': ['bad']}, report('bad')]:
             with self.subTest(report=malformed):

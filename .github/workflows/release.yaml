@@ -126,7 +126,7 @@ jobs:
       - name: Require no fixable high or critical vulnerabilities
         run: |
           python3 scripts/ci/check_image_scan.py trivy-image.json
-          python3 scripts/ci/check_image_scan.py trivy-dependencies.json --artifact-type filesystem
+          python3 scripts/ci/check_image_scan.py trivy-dependencies.json --artifact-type repository
       - name: Retain image vulnerability report
         if: always() && steps.scan.outcome != 'skipped'
         uses: actions/upload-artifact@v4
