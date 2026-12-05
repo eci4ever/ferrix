@@ -13,7 +13,7 @@ import { Field, FieldLabel, FieldDescription } from '@/components/ui/field'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
+import { Tabs, ScrollableTabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 
 type Section = 'timezone' | 'email' | 'social'
 type Values = Record<string, string | number | boolean>
@@ -27,6 +27,7 @@ const secrets: Record<'email' | 'social', [string, string][]> = {
 }
 export function PlatformSettings({ admin, refreshVersion, refresh }: { admin: boolean; refreshVersion: number; refresh: () => Promise<void> }) {
   const testPending = useRef(false)
+  const [activeTab, setActiveTab] = useState('timezone')
   const [testing, setTesting] = useState(false)
   const [emailProvider, setEmailProvider] = useState('smtp')
   const [settings, setSettings] = useState<Snapshot | null>(null)
@@ -73,8 +74,8 @@ export function PlatformSettings({ admin, refreshVersion, refresh }: { admin: bo
     <p className="text-sm text-muted-foreground">Saving requires recent identity verification. <Link className="text-foreground underline underline-offset-4" to="/security">Verify your identity in Security</Link>.</p>
     {message ? <Alert role="status"><AlertTitle>{message}</AlertTitle></Alert> : null}
     {error ? <Alert variant="destructive"><AlertTitle>Settings need attention</AlertTitle><AlertDescription>{error}<Button variant="outline" disabled={busy} onClick={() => setRetry(value => value + 1)}>Reload settings</Button></AlertDescription></Alert> : null}
-    {!settings ? <p role="status">Loading platform settings…</p> : <Tabs defaultValue="timezone" className="min-w-0 gap-6">
-      <div className="overflow-x-auto pb-1"><TabsList aria-label="Platform settings sections" className="h-auto min-h-10"><TabsTrigger value="timezone" className="min-h-9 px-3">General</TabsTrigger><TabsTrigger value="email" className="min-h-9 px-3">Email</TabsTrigger><TabsTrigger value="social" className="min-h-9 px-3">Social Login</TabsTrigger><TabsTrigger value="ingress">Domains & Tunnel</TabsTrigger><TabsTrigger value="recovery">Backup & recovery</TabsTrigger></TabsList></div>
+    {!settings ? <p role="status">Loading platform settings…</p> : <Tabs value={activeTab} onValueChange={setActiveTab} className="min-w-0 gap-6">
+      <ScrollableTabsList activeValue={activeTab} aria-label="Platform settings sections" className="h-auto min-h-10"><TabsTrigger value="timezone" className="min-h-9 px-3">General</TabsTrigger><TabsTrigger value="email" className="min-h-9 px-3">Email</TabsTrigger><TabsTrigger value="social" className="min-h-9 px-3">Social Login</TabsTrigger><TabsTrigger value="ingress">Domains & Tunnel</TabsTrigger><TabsTrigger value="recovery">Backup & recovery</TabsTrigger></ScrollableTabsList>
       <TabsContent value="ingress"><IngressSettings refreshVersion={refreshVersion} refresh={refresh}/></TabsContent>
       <TabsContent value="recovery"><PlatformBackup/></TabsContent>
       <TabsContent value="timezone"><DiskAlert/><Card><CardHeader><CardTitle><h2>Platform timezone</h2></CardTitle><CardDescription>Controls the server clock shown throughout Ferrix. Scheduled backups retain their own timezone.</CardDescription></CardHeader><CardContent>
