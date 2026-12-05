@@ -35,7 +35,7 @@ async fn save(
         ));
     }
     if input.enabled {
-        let has_secret:bool=sqlx::query_scalar("SELECT webhook_cipher IS NOT NULL FROM application_git_sources WHERE application_id=$1").bind(app).fetch_one(&mut *tx).await?;
+        let has_secret:bool=sqlx::query_scalar("SELECT (webhook_cipher IS NOT NULL OR connection_id IS NOT NULL) FROM application_git_sources WHERE application_id=$1").bind(app).fetch_one(&mut *tx).await?;
         if !has_secret {
             return Err(invalid("Generate a GitHub webhook secret first."));
         }
@@ -301,7 +301,7 @@ async fn process(
     backups::ensure_restored(&mut tx, app).await?;
     let cipher = seal(state, app, "source", &source)?;
     let revision = Uuid::new_v4();
-    sqlx::query("INSERT INTO application_git_sources(application_id,repository,branch,config_cipher,revision,configured_by) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(application_id) DO UPDATE SET enabled=true,repository=EXCLUDED.repository,branch=EXCLUDED.branch,config_cipher=EXCLUDED.config_cipher,revision=EXCLUDED.revision,auto_deploy=false,pending_delivery=NULL,configured_by=EXCLUDED.configured_by").bind(app).bind(&source.repository).bind(sha).bind(cipher).bind(revision).bind(id.user_id).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO application_git_sources(application_id,repository,branch,config_cipher,revision,configured_by,connection_id) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(application_id) DO UPDATE SET enabled=true,repository=EXCLUDED.repository,branch=EXCLUDED.branch,config_cipher=EXCLUDED.config_cipher,revision=EXCLUDED.revision,auto_deploy=false,pending_delivery=NULL,configured_by=EXCLUDED.configured_by,connection_id=EXCLUDED.connection_id").bind(app).bind(&source.repository).bind(sha).bind(cipher).bind(revision).bind(id.user_id).bind(source.connection_id).execute(&mut *tx).await?;
     let deployment = Uuid::new_v4();
     sqlx::query("INSERT INTO deployments(id,application_id,requested_by,requested_by_name,image,container_port,env_cipher,service_kind,worker_mode,service_cipher,trigger_kind,trigger_sender) SELECT $1,id,$2,$3,image,container_port,env_cipher,service_kind,worker_mode,service_cipher,'webhook','PR preview' FROM applications WHERE id=$4").bind(deployment).bind(id.user_id).bind(id.name).bind(app).execute(&mut *tx).await?;
     snapshot(&mut tx, app, deployment).await?;
