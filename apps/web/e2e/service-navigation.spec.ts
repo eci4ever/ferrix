@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 
 test('service breadcrumbs, tabs and runtime status remain clear', async ({ page }) => {
-  const service = { id: 'service', project_id: 'project', environment_id: 'staging', kind: 'application', name: 'Web app', image: 'nginx:alpine', deployed: true, created_at: new Date().toISOString() }
+  const service = { id: 'service', project_id: 'project', environment_id: '00000000-0000-4000-8000-000000000002', kind: 'application', name: 'Web app', image: 'nginx:alpine', deployed: true, created_at: new Date().toISOString() }
   await page.route('**/api/v1/**', async route => {
     const path = new URL(route.request().url()).pathname
     const responses: Record<string, unknown> = {
@@ -10,15 +10,15 @@ test('service breadcrumbs, tabs and runtime status remain clear', async ({ page 
       '/api/v1/server-time': { unix_ms: Date.now(), timezone: 'UTC', utc_offset: '+00:00' },
       '/api/v1/projects': [{ id: 'project', name: 'Portal', description: 'Customer portal', created_at: service.created_at, service_count: 3 }],
       '/api/v1/projects/service-status': { checked_at: service.created_at, projects: [{ id: 'project', running: 1, stopped: 1, failed: 1, other: 0, available: true }] },
-      '/api/v1/projects/project/environments': { project_name: 'Portal', environments: [{ id: 'prod', name: 'production' }, { id: 'staging', name: 'staging' }] },
+      '/api/v1/projects/project/environments': { project_name: 'Portal', environments: [{ id: '00000000-0000-4000-8000-000000000001', name: 'production' }, { id: '00000000-0000-4000-8000-000000000002', name: 'staging' }] },
       '/api/v1/services/service': service,
       '/api/v1/services/service/runtime': { state: 'running', health: 'healthy' },
       '/api/v1/services/service/deployments': [{ id: 'release', status: 'succeeded', created_at: service.created_at, logs: 'Done' }],
       '/api/v1/services/service/configuration': { name: 'Web app', image: 'nginx:alpine', container_port: 80, environment: '' },
       '/api/v1/services/service/environment': { environment: 'MODE=test' },
       '/api/v1/services/service/logs': { logs: 'Server ready' },
-      '/api/v1/environments/staging/services': [service],
-      '/api/v1/environments/staging/service-status': [{ id: 'service', state: 'running' }],
+      '/api/v1/environments/00000000-0000-4000-8000-000000000002/services': [service],
+      '/api/v1/environments/00000000-0000-4000-8000-000000000002/service-status': [{ id: 'service', state: 'running' }],
     }
     await route.fulfill({ json: responses[path] ?? {} })
   })

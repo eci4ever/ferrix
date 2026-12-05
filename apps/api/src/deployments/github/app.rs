@@ -577,24 +577,35 @@ pub(super) async fn webhook(
         return Ok(Json(json!({"status":"ignored"})));
     }
     let apps: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT application_id FROM application_git_sources WHERE connection_id=$1 AND enabled",
+        "SELECT application_id FROM application_git_sources WHERE connection_id=$1 AND enabled ORDER BY application_id",
     )
     .bind(conn)
     .fetch_all(&state.pool)
     .await?;
     let mut accepted = 0;
+    let mut failure = None;
     for service in apps {
-        let (status, _) = super::receive(
+        let result = super::receive(
             State(state.clone()),
             Path(service),
             headers.clone(),
             body.clone(),
             Some(conn),
         )
-        .await?;
-        if status == StatusCode::ACCEPTED {
-            accepted += 1;
+        .await;
+        match result {
+            Ok((StatusCode::ACCEPTED, _)) => accepted += 1,
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(%service, connection = %conn, status = %error.0, "GitHub App webhook recipient failed");
+                failure = Some(error);
+            }
         }
+    }
+    // Process every recipient before reporting a failure. Redelivery remains safe
+    // because successful recipients retain their own delivery deduplication.
+    if let Some(error) = failure {
+        return Err(error);
     }
     Ok(Json(json!({"accepted":accepted})))
 }

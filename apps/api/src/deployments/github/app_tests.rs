@@ -154,6 +154,18 @@ async fn github_app_webhook_signature_installation_replay_and_queue() {
   assert_eq!(send(&f,&path,&body,delivery,"wrong").await.status,StatusCode::UNAUTHORIZED);
   body["installation"]["id"]=json!(43);assert_eq!(send(&f,&path,&body,delivery,SECRET).await.status,StatusCode::UNAUTHORIZED);
   body["installation"]["id"]=json!(42);body["ref"]=json!("refs/heads/other");assert_eq!(send(&f,&path,&body,delivery,SECRET).await.body["accepted"],0);
+  // An earlier corrupt recipient must not suppress the healthy service. A retry
+  // after removing it must not duplicate the healthy recipient's delivery.
+  let broken=Uuid::nil();
+  sqlx::query("INSERT INTO applications(id,environment_id,name,image,container_port) SELECT $1,environment_id,'Broken recipient','nginx:alpine',80 FROM applications WHERE id=$2").bind(broken).bind(f.service).execute(&f.state.pool).await.unwrap();
+  sqlx::query("INSERT INTO application_git_sources(application_id,repository,branch,config_cipher,revision,auto_deploy,configured_by,connection_id) VALUES($1,'owner/repository','main',$2,$3,true,$4,$5)").bind(broken).bind(vec![0u8]).bind(Uuid::new_v4()).bind(f.user).bind(conn).execute(&f.state.pool).await.unwrap();
+  body["ref"]=json!("refs/heads/main");
+  assert!(!send(&f,&path,&body,delivery,SECRET).await.status.is_success());
+  let pending:Option<Uuid>=sqlx::query_scalar("SELECT pending_delivery FROM application_git_sources WHERE application_id=$1").bind(f.service).fetch_one(&f.state.pool).await.unwrap();
+  assert_eq!(pending,Some(delivery));
+  sqlx::query("DELETE FROM applications WHERE id=$1").bind(broken).execute(&f.state.pool).await.unwrap();
+  assert_eq!(send(&f,&path,&body,delivery,SECRET).await.body["accepted"],0);
+  let delivery=Uuid::new_v4();body["after"]=json!("b".repeat(40));
   body["ref"]=json!("refs/heads/main");assert_eq!(send(&f,&path,&body,delivery,SECRET).await.body["accepted"],1);
   assert_eq!(send(&f,&path,&body,delivery,SECRET).await.body["accepted"],0);
   let old_path=format!("/api/v1/webhooks/github/{}",f.service);
