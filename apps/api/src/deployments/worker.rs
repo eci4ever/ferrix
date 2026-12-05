@@ -290,53 +290,27 @@ pub(super) async fn execute(
             |_| "Could not start the container. Inspect the image entrypoint and Docker resources.",
         )?;
     }
-    // A running state is required twice. Image-defined healthchecks must also become healthy.
-    let mut ready = 0;
     let host_port = if job.start_stopped {
         None
     } else {
-        loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            let info = inspect_owned(state, job.application_id, &created.id)
-                .await
-                .map_err(|_| "Could not verify container ownership and state.")?;
-            let status = info
-                .state
-                .ok_or("Docker did not return a container state.")?;
-            if status.running != Some(true)
-                || status.restarting == Some(true)
-                || info.restart_count.unwrap_or(0) > 0
-            {
-                return Err(
-                "Container exited during startup. Check its image configuration and runtime logs."
-                    .into(),
-            );
-            }
-            let healthy = status.health.and_then(|h| h.status).map(|s| s.to_string());
-            if healthy.as_deref() == Some("unhealthy") {
-                return Err("Container healthcheck failed.".into());
-            }
-            if healthy.is_none() || healthy.as_deref() == Some("healthy") {
-                ready += 1;
-            } else {
-                ready = 0;
-            }
-            if ready >= 2 {
-                if job.service_kind == "database" || runtime.worker_mode {
-                    break None;
-                }
-                let port = info
-                    .network_settings
-                    .and_then(|n| n.ports)
-                    .and_then(|mut p| p.remove(&port_key))
-                    .flatten()
-                    .and_then(|p| p.into_iter().next())
-                    .and_then(|p| p.host_port)
-                    .and_then(|p| p.parse::<i32>().ok())
-                    .ok_or("Docker did not allocate a host port.")?;
-                break Some(port);
-            }
-        }
+        phase(
+            conn,
+            job.id,
+            &format!(
+                "Waiting for {} readiness ({} second limit)…",
+                runtime.readiness.mode, runtime.readiness.timeout_seconds
+            ),
+        )
+        .await?;
+        super::readiness::wait(
+            state,
+            job.application_id,
+            &created.id,
+            &port_key,
+            &runtime.readiness,
+            job.service_kind == "application" && !runtime.worker_mode,
+        )
+        .await?
     };
     phase(
         conn,
@@ -476,6 +450,7 @@ async fn cycle(
     if super::backups::cycle(state, conn, shutdown).await? {
         return Ok(true);
     }
+    super::github::previews::cycle(state, conn).await?;
     super::github::dispatch(state, conn).await?;
     let job=sqlx::query_as::<_,Job>("WITH next AS (SELECT id FROM deployments WHERE status='queued' ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1), claimed AS (UPDATE deployments d SET status='running',started_at=now() FROM next WHERE d.id=next.id RETURNING d.*) SELECT d.id,d.application_id,d.image,d.pinned_image_id,d.source_cipher,d.source_upload_id,d.start_stopped,d.container_port,d.env_cipher,d.service_kind,d.service_cipher,p.organization_id,p.id AS project_id,e.id AS environment_id FROM claimed d JOIN applications a ON a.id=d.application_id JOIN environments e ON e.id=a.environment_id JOIN projects p ON p.id=e.project_id")
         .fetch_optional(&mut *conn).await.map_err(|_|"Could not claim queued deployment.")?;
@@ -484,7 +459,7 @@ async fn cycle(
             .bind(job.id).bind(job.organization_id).fetch_one(&mut *conn).await.map_err(|_|"Could not verify deployment authorization.")?;
         let result = if authorized {
             tokio::select! {
-                result=tokio::time::timeout(Duration::from_secs(if (job.source_cipher.is_some() || job.source_upload_id.is_some()) && job.pinned_image_id.is_none(){1200}else{600}),execute(state,conn,&job))=>result.unwrap_or_else(|_|Err("Deployment timed out. GitHub builds have a twenty-minute limit; image deploys have ten minutes. The previous deployment is preserved.".into())),
+                result=tokio::time::timeout(Duration::from_secs(1200),execute(state,conn,&job))=>result.unwrap_or_else(|_|Err("Deployment timed out. Deployments have a twenty-minute limit including image scanning and readiness. The previous deployment is preserved.".into())),
                 _=shutdown.changed()=>Err("Deployment interrupted during server shutdown. Redeploy to try again.".into()),
             }
         } else {

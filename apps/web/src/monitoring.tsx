@@ -1,3 +1,4 @@
+import { DiskAlert } from './operations'
 import { ReadingStatus } from '@/components/reading-status'
 import { insertChartGaps } from '@/lib/monitoring-chart-data'
 import { DataTable } from '@/components/data-table'
@@ -85,6 +86,7 @@ export function MonitoringPage({ admin, search, onSearchChange, refreshVersion, 
     : !latest && data ? 'The host collector is waiting for its first sample.' : null
   const fraction = (a: number | null | undefined, b: number | null | undefined) => a != null && b ? a / b * 100 : null
   return <>
+    {admin?<DiskAlert/>:null}
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-semibold tracking-tight">Monitoring</h1><p className="mt-1 text-sm text-muted-foreground">Watch your server’s CPU, memory, storage and I/O.</p></div><Badge variant="outline">Host scope</Badge></div>
     {error ? <Alert variant="destructive"><AlertTitle>Monitoring refresh failed</AlertTitle><AlertDescription>{error} {data ? 'Previous readings remain visible.' : ''}<Button variant="outline" size="sm" onClick={() => setRetry(v => v + 1)}>Retry</Button></AlertDescription></Alert> : null}
     <ReadingStatus sampleAt={latest?.at} stale={late || !!error} loading={!error && !data} reason={reason} />

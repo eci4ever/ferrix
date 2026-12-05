@@ -7,8 +7,8 @@ use axum::{
 use sqlx::{Executor, postgres::PgPoolOptions};
 use std::sync::Arc;
 use tower::ServiceExt;
-pub(super) const ORIGIN: &str = "http://127.0.0.1:5173";
-pub(super) struct Fixture {
+pub(crate) const ORIGIN: &str = "http://127.0.0.1:5173";
+pub(crate) struct Fixture {
     pub state: AppState,
     pub app: Router,
     pub cookie: String,
@@ -18,12 +18,12 @@ pub(super) struct Fixture {
     pub admin: sqlx::PgPool,
     pub schema: String,
 }
-pub(super) struct Reply {
+pub(crate) struct Reply {
     pub status: StatusCode,
     pub body: Value,
     pub headers: HeaderMap,
 }
-pub(super) async fn call(
+pub(crate) async fn call(
     app: &Router,
     method: &str,
     path: &str,
@@ -70,7 +70,7 @@ pub(super) async fn call(
     }
 }
 impl Fixture {
-    pub(super) async fn new() -> Self {
+    pub(crate) async fn new() -> Self {
         let url = std::env::var("FERRIX_TEST_DATABASE_URL").unwrap();
         let admin = PgPoolOptions::new().connect(&url).await.unwrap();
         let schema = format!("github_test_{}", Uuid::new_v4().simple());
@@ -159,7 +159,7 @@ impl Fixture {
             schema,
         }
     }
-    pub(super) async fn request(&self, method: &str, path: &str, body: Value) -> Reply {
+    pub(crate) async fn request(&self, method: &str, path: &str, body: Value) -> Reply {
         call(
             &self.app,
             method,
@@ -171,7 +171,7 @@ impl Fixture {
         )
         .await
     }
-    pub(super) async fn finish(self) {
+    pub(crate) async fn finish(self) {
         let environments: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM environments")
             .fetch_all(&self.state.pool)
             .await

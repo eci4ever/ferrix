@@ -230,7 +230,9 @@ fn scope(method: &str, route: &str) -> Option<&'static str> {
             | "/services/{id}/deployments"
             | "/services/{id}/deployments/{deployment_id}/scan"
             | "/services/{id}/domains"
-            | "/services/{id}/backups",
+            | "/services/{id}/backups"
+            | "/services/{id}/schedule"
+            | "/services/{id}/previews",
         ) => Some("read"),
         (
             "GET",
@@ -267,6 +269,7 @@ fn scope(method: &str, route: &str) -> Option<&'static str> {
             | "/services/{id}/rollback",
         ) => Some("deploy"),
         ("POST", "/services/{id}/backups") => Some("deploy"),
+        ("POST", "/services/{id}/schedule" | "/services/{id}/previews") => Some("manage+deploy"),
         ("POST", "/services/{id}/backups/{backup_id}/restore") => Some("manage+deploy"),
         ("DELETE", "/projects/{id}" | "/services/{id}" | "/services/{id}/domains/{domain_id}") => {
             Some("delete")

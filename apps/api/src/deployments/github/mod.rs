@@ -1,5 +1,6 @@
 //! GitHub credentials stay server-side; jobs snapshot their source and build immutable commits.
 pub(super) mod build;
+pub(super) mod previews;
 use super::*;
 use axum::{
     body::Bytes,
@@ -65,6 +66,7 @@ fn default_context() -> String {
 }
 pub(super) fn routes(state: AppState) -> Router<AppState> {
     Router::new()
+        .merge(previews::routes())
         .route("/services/{id}/source", get(get_source).post(save))
         .route("/services/{id}/source/test", post(test))
         .route("/services/{id}/source/webhook-secret", post(webhook_secret))
@@ -251,6 +253,12 @@ async fn save(
         .bind(app)
         .execute(&mut *tx)
         .await?;
+    let preview_enabled:bool=sqlx::query_scalar("SELECT coalesce((SELECT enabled FROM github_preview_policies WHERE application_id=$1),false)").bind(app).fetch_one(&mut *tx).await?;
+    if preview_enabled {
+        return Err(invalid(
+            "Disable PR previews and wait for cleanup before changing this GitHub source.",
+        ));
+    }
     if edit.mode != "upload" {
         sqlx::query("UPDATE applications SET source_upload_id=NULL WHERE id=$1")
             .bind(app)
@@ -460,6 +468,9 @@ async fn webhook(
         .ok_or_else(|| invalid("Use a valid GitHub delivery ID."))?;
     if event == "ping" {
         return Ok((StatusCode::OK, Json(json!({"status":"ready"}))));
+    }
+    if event == "pull_request" {
+        return previews::receive(&state, app, &row, delivery, &body).await;
     }
     if event != "push" || !row.auto_deploy {
         return Ok((StatusCode::OK, Json(json!({"status":"ignored"}))));

@@ -202,3 +202,42 @@ volumes. Read-only services retain a bounded, non-executable writable `/tmp`.
 Settings apply on the next deploy. Lifecycle controls honor the grace period of
 the deployed container; rollback restores the security settings in that deployment's
 snapshot and performs a fresh image scan.
+
+## Application readiness and failed-deployment recovery
+
+Under **Configuration → Advanced runtime settings**, select a health check and a
+readiness timeout (5–300 seconds, default 120). Settings apply on the next deploy
+and are stored in deployment snapshots, including rollback:
+
+- **Image default:** wait for the image's Docker HEALTHCHECK to become healthy.
+  If the image has no health check, require a stable running process.
+- **HTTP:** require HTTP 2xx from the candidate's allocated loopback port and the
+  configured relative path, for example `/health`. Redirects are not followed.
+- **TCP:** require a connection to that candidate's allocated loopback port.
+- **Command:** run a JSON argument array inside the container using Docker's
+  health check, for example `["test", "-f", "/tmp/ready"]`. There is no implicit
+  shell. The check runs as the container's configured user, with a 3-second check
+  timeout and 1-second interval. Image/command checks continue through Docker
+  after activation; HTTP/TCP checks are deployment readiness probes only.
+
+Workers support image or command checks. Two consecutive successful observations
+are required before activation. Readiness time starts after container startup,
+separately from pulling, building and scanning. The overall deployment limit is
+20 minutes. Deployment progress and failure reasons appear in Deployment History.
+
+A failed candidate does not replace the active deployment. Stateless applications
+keep the old container serving traffic. Workers and writable-volume services stop
+the previous instance before replacement to prevent simultaneous writers. If the
+candidate fails, Ferrix removes it before restarting the previous instance using
+its existing image, settings and data volume. Recovery also retries after worker
+restart or Docker recovery. A service that was stopped stays stopped. A failed
+first deployment has no previous instance to restore. This restores the runtime,
+not database/file changes: incompatible schema/data migrations still require a
+separate backup/recovery plan. No automatic rollback is triggered for failures
+that occur after a deployment has already been activated.
+
+## Additional operations
+
+See [Operational features](operations.md) for encrypted platform configuration
+backup/offline recovery, disk capacity alerts, organization notification webhooks,
+isolated GitHub PR previews and timezone-aware service schedules.
