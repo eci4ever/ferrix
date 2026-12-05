@@ -58,7 +58,7 @@ type Service = { cutover_pending?: boolean; traffic_enabled?:boolean; restore_bl
 type DockerService = Omit<Service, 'kind'> & { kind: DockerKind }
 type Environment = { id: string; name: string }
 type EnvironmentList = { project_name: string; environments: Environment[] }
-type Settings = ContainerSecurity & { readiness?:Readiness; memory_mib?: number; cpus?: number; worker_mode?: boolean; command?: string[]; storage?: {target:string;read_only:boolean}|null; storage_volume?: string|null; engine?: DatabaseEngine; root_password?: string | null; name: string; image?: string; container_port?: number; database_name?: string; username?: string; password?: string; connection_uri?: string; credentials_locked?: boolean; environment?: string }
+type Settings = ContainerSecurity & { readiness?:Readiness; memory_mib?: number; cpus?: number; worker_mode?: boolean; command?: string[]; storage?: {target:string;read_only:boolean}|null; storage_volume?: string|null; engine?: DatabaseEngine; image_id?: string | null; root_password?: string | null; name: string; image?: string; container_port?: number; database_name?: string; username?: string; password?: string; connection_uri?: string; credentials_locked?: boolean; environment?: string }
 type Runtime = { state: string; health?: string; host_port?: number; container_id?: string; internal_host?: string; internal_port?: number }
 type Deployment = { scan_status?: string; scan_summary?: ScanSummary|null; source_archive_sha256?: string | null; source_repository?: string | null; source_branch?: string | null; git_commit?: string | null; trigger_kind?: string; trigger_sender?: string | null; requested_by?: string | null; requested_by_name?: string | null; requested_by_key_id?: string | null; requested_by_key_name?: string | null; rollback_of?: string | null; image: string; image_id?: string | null; id: string; status: string; logs: string; created_at: string }
 const types = { application: { label: 'Application', icon: Globe }, database: { label: 'Database', icon: Database } }
@@ -71,6 +71,11 @@ function ServiceFields({ settings, busy, engine = settings?.engine ?? 'postgres'
     <Field><FieldLabel htmlFor="service-name">Service name</FieldLabel><Input id="service-name" name="name" required maxLength={80} autoFocus disabled={busy} defaultValue={settings?.name ?? ''} placeholder={`e.g. ${databaseTypes[engine].label}`} /></Field>
     <>
       <input type="hidden" name="engine" value={engine} />
+      {engine === 'mariadb' ? <Field>
+        <FieldLabel htmlFor="database-image-id">MariaDB image ID</FieldLabel>
+        <Input id="database-image-id" name="image_id" defaultValue={settings?.image_id ?? ''} disabled={busy} maxLength={71} placeholder="Default: mariadb:11.4" spellCheck={false} />
+        <FieldDescription>Leave blank for the default image, or enter the immutable SHA-256 ID of a compatible MariaDB image already loaded into Docker. Ferrix scans the selected image before activation.</FieldDescription>
+      </Field> : null}
       {engine !== 'redis' ? <>
       <Field><FieldLabel htmlFor="database-name">Database name</FieldLabel><Input id="database-name" name="database_name" required maxLength={63} defaultValue={settings?.database_name ?? 'ferrix'} readOnly={settings?.credentials_locked} disabled={busy} /></Field>
       <Field><FieldLabel htmlFor="database-user">Username</FieldLabel><Input id="database-user" name="username" required maxLength={engine === 'mariadb' ? 32 : 63} defaultValue={settings?.username ?? 'ferrix'} readOnly={settings?.credentials_locked} disabled={busy} /></Field>
@@ -86,7 +91,7 @@ function ServiceFields({ settings, busy, engine = settings?.engine ?? 'postgres'
 }
 function serviceForm(form: HTMLFormElement) {
   const data = new FormData(form)
-  return { ...securityFrom(data,30), engine: String(data.get('engine') ?? 'postgres'), root_password: data.has('root_password') ? String(data.get('root_password')) : null, name: String(data.get('name')), database_name: String(data.get('database_name')), username: String(data.get('username')), ...(data.has('password') ? { password: String(data.get('password')) } : {}) }
+  return { ...securityFrom(data,30), engine: String(data.get('engine') ?? 'postgres'), root_password: data.has('root_password') ? String(data.get('root_password')) : null, name: String(data.get('name')), database_name: String(data.get('database_name')), username: String(data.get('username')), ...(data.has('image_id') ? { image_id: String(data.get('image_id')).trim() || null } : {}), ...(data.has('password') ? { password: String(data.get('password')) } : {}) }
 }
 
 export function ProjectServices({ projectId, canManage, canAdmin=false, refreshVersion, urlState, onUrlChange }: { projectId: string; canManage: boolean; canAdmin?:boolean; refreshVersion: number; urlState: ServiceListSearch; onUrlChange: (patch: ServiceListSearch) => void }) {
