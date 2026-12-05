@@ -48,11 +48,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(address = %listener.local_addr()?, "Ferrix API ready");
     let state = AppState {
         image_scanner: std::sync::Arc::new(ferrix_api::deployments::DockerImageScanner),
-        gateway: std::sync::Arc::new(ferrix_api::gateway::GatewayConfig::from_env()?),
+        gateway: ferrix_api::gateway::GatewayConfig::from_env()?.into(),
         pool: pool.clone(),
         docker,
         auth,
     };
+    ferrix_api::auth::initialize_ingress(&state).await?;
     ferrix_api::self_update::initialize(&state).await;
     let mut app = router(state.clone());
     if let Ok(directory) = std::env::var("FERRIX_STATIC_DIR") {
@@ -77,6 +78,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (worker_shutdown, receiver) = tokio::sync::watch::channel(false);
     let state_shutdown = receiver.clone();
     let deadline_shutdown = receiver.clone();
+    let ingress = tokio::spawn(ferrix_api::auth::run_ingress_worker(
+        state.clone(),
+        receiver.clone(),
+    ));
     let updater = tokio::spawn(ferrix_api::self_update::run_worker(
         state.clone(),
         receiver.clone(),
@@ -135,6 +140,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             quotas.await?;
             terminals.await?;
             updater.await?;
+            ingress.await?;
             pool.close().await;
             tracing::info!("Graceful shutdown complete");
             Ok::<(), Box<dyn std::error::Error>>(())

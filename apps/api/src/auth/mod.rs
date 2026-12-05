@@ -17,12 +17,16 @@ use axum::{
     extract::DefaultBodyLimit,
     routing::{get, post},
 };
+pub use platform_settings::ingress::{
+    initialize as initialize_ingress, run_worker as run_ingress_worker,
+};
 use rand::RngCore;
 pub use sessions::{AuthConfig, Identity};
 use sha2::{Digest, Sha256};
 
 pub fn routes(state: AppState) -> Router<AppState> {
     Router::new()
+        .route("/ingress", get(platform_settings::ingress::get))
         .route("/platform-settings", get(platform_settings::get))
         .route(
             "/platform-settings/email/test",
