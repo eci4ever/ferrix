@@ -52,6 +52,46 @@ function TabsList({
   )
 }
 
+function ScrollableTabsList({
+  activeValue,
+  ...props
+}: React.ComponentProps<typeof TabsList> & { activeValue: string }) {
+  const viewport = React.useRef<HTMLDivElement>(null)
+  const list = React.useRef<HTMLDivElement>(null)
+  const [overflowing, setOverflowing] = React.useState(false)
+
+  React.useLayoutEffect(() => {
+    const container = viewport.current
+    const tabs = list.current
+    if (!container || !tabs) return
+
+    const update = () => {
+      setOverflowing(container.scrollWidth > container.clientWidth)
+      const active = tabs.querySelector('[role="tab"][aria-selected="true"]')
+      if (!active) return
+      const bounds = container.getBoundingClientRect()
+      const tab = active.getBoundingClientRect()
+      const inset = 4
+      if (tab.left < bounds.left + inset) container.scrollLeft += tab.left - bounds.left - inset
+      else if (tab.right > bounds.right - inset) container.scrollLeft += tab.right - bounds.right + inset
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(container)
+    observer.observe(tabs)
+    return () => observer.disconnect()
+  }, [activeValue])
+
+  return (
+    <div className="min-w-0">
+      {overflowing && <p className="px-1 text-xs text-muted-foreground">Scroll sideways to see all tabs.</p>}
+      <div ref={viewport} className="overflow-x-auto p-1">
+        <TabsList ref={list} {...props} />
+      </div>
+    </div>
+  )
+}
+
 function TabsTrigger({
   className,
   ...props
@@ -84,4 +124,4 @@ function TabsContent({
   )
 }
 
-export { Tabs, TabsList, TabsTrigger, TabsContent, tabsListVariants }
+export { Tabs, TabsList, ScrollableTabsList, TabsTrigger, TabsContent, tabsListVariants }

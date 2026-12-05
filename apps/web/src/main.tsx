@@ -65,10 +65,20 @@ function ErrorNotice({ message }: { message: string }) {
 const WorkspaceRefresh = createContext(0)
 const WorkspaceReload = createContext<() => Promise<void>>(async () => {})
 
+const pageNames: Record<string, string> = { '/activity': 'Activity', '/dashboard': 'Home', '/monitoring': 'Monitoring', '/projects': 'Projects', '/containers': 'Docker', '/profile': 'Profile', '/security': 'Security', '/api-keys': 'API keys', '/organization': 'Organization', '/admin': 'Users', '/platform/settings': 'Platform Settings', '/platform/overview': 'Platform Overview', '/organization/members': 'Members', '/organization/invitations': 'Invitations', '/organization/settings': 'General', '/platform/organizations': 'Organizations' }
+
 function Shell() {
   const { status, account, setup, organizations } = rootRoute.useLoaderData()
   const router = useRouter()
   const pathname = useRouterState({ select: state => state.location.pathname })
+  const pageName = pageNames[pathname] ?? (pathname.startsWith('/platform/organizations/') ? 'Organization detail' : pathname.startsWith('/projects/') ? 'Projects' : 'Page not found')
+  const title = pathname === '/' ? 'Ferrix — Deployment workspace'
+    : pathname === '/login' ? 'Sign in · Ferrix'
+    : pathname === '/signup' ? 'Sign up · Ferrix'
+    : /^\/projects\/[^/]+\/(services|applications)\//.test(pathname) ? 'Service details · Ferrix'
+    : /^\/projects\/[^/]+\/?$/.test(pathname) ? 'Project details · Ferrix'
+    : `${pageName} · Ferrix`
+  useEffect(() => { document.title = title }, [title])
   const [refreshing, setRefreshing] = useState(false)
   const [refreshVersion, setRefreshVersion] = useState(0)
   const [accountBusy, setAccountBusy] = useState(false)
@@ -103,13 +113,12 @@ function Shell() {
     return <LoginPage key={pathname} setupRequired={pathname === '/signup' && setup.data.setup_required} initialMode={pathname === '/signup' ? 'signup' : 'login'} refresh={() => router.invalidate()} />
   }
   if (!account.data) return <Navigate to="/login" replace />
-  const pageNames: Record<string, string> = { '/activity': 'Activity', '/dashboard': 'Home', '/monitoring': 'Monitoring', '/projects': 'Projects', '/containers': 'Docker', '/profile': 'Profile', '/security': 'Security', '/api-keys': 'API keys', '/organization': 'Organization', '/admin': 'Users', '/platform/settings': 'Platform Settings', '/platform/overview': 'Platform Overview', '/organization/members': 'Members', '/organization/invitations': 'Invitations', '/organization/settings': 'General', '/platform/organizations': 'Organizations' }
   return <TooltipProvider><SidebarProvider>
     <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:bg-background focus:p-4">Skip to content</a>
     <AppSidebar identity={account.data} organizations={organizations.data ?? []} theme={theme} busy={accountBusy} onSwitch={id => accountAction('organizations/switch', { organization_id: id })} onSignOut={() => accountAction('sign-out')} onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} version={status.data?.version} />
     <SidebarInset id="main" tabIndex={-1} className="min-w-0">
       <header className="flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2 sm:flex-nowrap transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 motion-reduce:transition-none">
-        <div className="flex min-w-0 max-w-full items-center gap-2"><SidebarTrigger className="-ml-1" /><Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" /><Breadcrumb><BreadcrumbList className="min-w-0 flex-wrap"><BreadcrumbItem className="hidden md:block"><BreadcrumbLink asChild><Link to="/organization">{account.data.organization_name}</Link></BreadcrumbLink></BreadcrumbItem><BreadcrumbSeparator className="hidden md:block" /><BreadcrumbItem><BreadcrumbPage className="max-w-40 truncate sm:max-w-none">{pageNames[pathname] ?? (pathname.startsWith('/platform/organizations/') ? 'Organization detail' : pathname.startsWith('/projects/') ? 'Projects' : 'Page not found')}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb></div>
+        <div className="flex min-w-0 max-w-full items-center gap-2"><SidebarTrigger className="-ml-1" /><Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" /><Breadcrumb><BreadcrumbList className="min-w-0 flex-wrap"><BreadcrumbItem className="hidden md:block"><BreadcrumbLink asChild><Link to="/organization">{account.data.organization_name}</Link></BreadcrumbLink></BreadcrumbItem><BreadcrumbSeparator className="hidden md:block" /><BreadcrumbItem><BreadcrumbPage className="max-w-40 truncate sm:max-w-none">{pageName}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb></div>
         <div className="ml-auto flex shrink-0 items-center gap-2"><Suspense fallback={null}><WorkspaceCommand key={`command:${account.data.organization_id}`} identity={account.data} />{account.data.system_role==='admin'?<DiskWarning/>:null}</Suspense><ServerClock refreshVersion={refreshVersion} /><Notifications key={account.data.organization_id} manager={['owner','admin'].includes(account.data.role)} /><Tooltip><TooltipTrigger asChild><Button variant="outline" size="icon" onClick={refresh} disabled={refreshing} aria-label="Refresh workspace" aria-busy={refreshing}><RefreshCw aria-hidden="true" className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} /></Button></TooltipTrigger><TooltipContent side="bottom">{refreshing ? 'Refreshing workspace data…' : 'Refresh current page data'}</TooltipContent></Tooltip></div>
       </header>
       <div className="flex min-w-0 flex-1 flex-col gap-6 p-4 pt-2 md:p-6 md:pt-2">

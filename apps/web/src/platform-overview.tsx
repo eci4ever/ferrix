@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { PagedTable, type PagedTableState } from '@/components/paged-table'
 import type { DataColumn } from '@/components/data-table'
 import { Badge } from '@/components/ui/badge'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, ScrollableTabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import type { OverviewTab } from '@/lib/platform-overview-search'
 
@@ -54,11 +54,9 @@ export function PlatformOverview({ refreshVersion, tab, onTabChange, tableState,
       <p className="text-sm text-muted-foreground">Services, backup jobs, domains and deployments across all organizations. Switch to a service’s organization to open its details.</p>
     </div>
     <Tabs value={tab} onValueChange={value => { const section = sections.find(section => section.id === value); if (section) onTabChange(section.id) }} className="min-w-0">
-      <div className="overflow-x-auto pb-1">
-        <TabsList aria-label="Platform overview sections">
-          {sections.map(section => <TabsTrigger key={section.id} value={section.id}>{section.title}</TabsTrigger>)}
-        </TabsList>
-      </div>
+      <ScrollableTabsList activeValue={tab} aria-label="Platform overview sections">
+        {sections.map(section => <TabsTrigger key={section.id} value={section.id}>{section.title}</TabsTrigger>)}
+      </ScrollableTabsList>
       {sections.filter(section => section.id === tab).map(section => {
         const columns: DataColumn<OverviewRow>[] = [
           { id: 'service', label: 'Service', value: row => row.service, cell: row => section.id === 'services' ? <ServiceLink row={row} /> : row.service },
