@@ -241,3 +241,63 @@ that occur after a deployment has already been activated.
 See [Operational features](operations.md) for encrypted platform configuration
 backup/offline recovery, disk capacity alerts, organization notification webhooks,
 isolated GitHub PR previews and timezone-aware service schedules.
+
+## Configure domains and Cloudflare Tunnel in the UI
+
+Platform administrators can use **Platform Settings → Domains & Tunnel** after
+installing the matching release's Compose and Caddyfile. Saving requires recent
+password verification and an explicit review. Settings are encrypted in
+PostgreSQL and override the initial environment configuration. They apply to
+new deployments immediately and survive restart; existing applications need one
+redeploy to join ingress. Changing the suffix changes automatic application URLs.
+The dashboard's canonical origin and custom-domain mappings are not rewritten.
+
+- **Public VPS · sslip.io:** enter the public IPv4. Caddy uses public certificates;
+  ports 80 and 443 must be reachable. The normal installer already provides this
+  initial configuration.
+- **Cloudflare Tunnel · your domain:** enter a certificate-covered domain suffix,
+  paste a **dedicated, remotely managed Application tunnel** connector token and
+  enable the connector. Use a dedicated tunnel: an existing dashboard/SSH tunnel
+  with loopback or host-only origins cannot be reused unchanged inside Docker.
+  Ferrix does not need a Cloudflare account API token and does not modify DNS or
+  published application routes in your account.
+- **Private network / local development:** select the existing Caddy listener's
+  transport and published port. Use the matching private or local HTTPS Caddyfile
+  and trust its public root CA on client devices. HTTP remains available for
+  intentionally configured local development listeners.
+
+For Tunnel mode, the UI shows the tunnel-specific proxied wildcard CNAME target
+and a published hostname reference. Configure `*.example.com` once in Cloudflare,
+with service `http://proxy:8082`. Do not override the HTTP Host Header; Caddy
+needs the incoming application hostname. Preserve existing explicit routes and DNS records.
+Use a suffix covered by the Cloudflare edge certificate (Universal SSL normally
+covers one subdomain level). Every deployed web application then uses
+`https://app-<id>.example.com/`; workers and databases receive no website domain.
+
+The release Caddyfiles include port 8082 as a **Docker-network-only HTTP origin**.
+Public browser traffic uses Cloudflare HTTPS. The connector-to-Caddy hop is
+intentionally HTTP on the isolated Docker network, like Caddy-to-application
+traffic. This avoids sharing CA private keys or conflicting public/internal
+catch-all TLS policies. Do not publish that port or Caddy's admin API. Direct
+VPS applications retain Caddy's existing public HTTPS configuration.
+The connector has no Docker socket, host bind mounts or published ports. It runs
+as UID 65532, with a read-only root filesystem, dropped capabilities, a 128 MiB
+memory limit and half a CPU. A labelled, installation-scoped volume contains only
+the connector token (mode 0400); Caddy CA credentials are never mounted. Tokens are not returned through the API or placed in command arguments.
+Docker administrators can access Docker-managed credentials, as with other
+infrastructure secrets. Allow outbound Cloudflare Tunnel connectivity.
+
+The worker reconciles changes within 20 seconds and restores a configured
+connector after API restart. A new replica must log an edge registration before
+older managed replicas are removed. **Running** in Ferrix means the container
+process is running; confirm **Healthy** and correct published hostname routing
+in Cloudflare. A pending connector can indicate image pull, Docker, Caddyfile,
+or token problems. Upgrades from older releases must reload the matching
+Caddyfile before enabling the connector; UI preflight rejects missing prerequisites.
+External, operator-managed cloudflared processes and unrelated routes are never
+modified. Disabling the managed connector removes its labelled containers and
+credential volumes; uninstall/revoke the token in Cloudflare separately when needed.
+
+Ingress UI settings are intentionally reset during platform-backup recovery so
+restoring a backup cannot silently reconnect the original installation's Tunnel.
+Review domain settings and supply the intended connector token after recovery.

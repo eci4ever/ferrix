@@ -1,3 +1,4 @@
+import { IngressSettings } from './ingress-settings'
 import { PlatformBackup, DiskAlert } from './operations'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -73,7 +74,8 @@ export function PlatformSettings({ admin, refreshVersion, refresh }: { admin: bo
     {message ? <Alert role="status"><AlertTitle>{message}</AlertTitle></Alert> : null}
     {error ? <Alert variant="destructive"><AlertTitle>Settings need attention</AlertTitle><AlertDescription>{error}<Button variant="outline" disabled={busy} onClick={() => setRetry(value => value + 1)}>Reload settings</Button></AlertDescription></Alert> : null}
     {!settings ? <p role="status">Loading platform settings…</p> : <Tabs defaultValue="timezone" className="min-w-0 gap-6">
-      <div className="overflow-x-auto pb-1"><TabsList aria-label="Platform settings sections" className="h-auto min-h-10"><TabsTrigger value="timezone" className="min-h-9 px-3">General</TabsTrigger><TabsTrigger value="email" className="min-h-9 px-3">Email</TabsTrigger><TabsTrigger value="social" className="min-h-9 px-3">Social Login</TabsTrigger><TabsTrigger value="recovery">Backup & recovery</TabsTrigger></TabsList></div>
+      <div className="overflow-x-auto pb-1"><TabsList aria-label="Platform settings sections" className="h-auto min-h-10"><TabsTrigger value="timezone" className="min-h-9 px-3">General</TabsTrigger><TabsTrigger value="email" className="min-h-9 px-3">Email</TabsTrigger><TabsTrigger value="social" className="min-h-9 px-3">Social Login</TabsTrigger><TabsTrigger value="ingress">Domains & Tunnel</TabsTrigger><TabsTrigger value="recovery">Backup & recovery</TabsTrigger></TabsList></div>
+      <TabsContent value="ingress"><IngressSettings refreshVersion={refreshVersion} refresh={refresh}/></TabsContent>
       <TabsContent value="recovery"><PlatformBackup/></TabsContent>
       <TabsContent value="timezone"><DiskAlert/><Card><CardHeader><CardTitle><h2>Platform timezone</h2></CardTitle><CardDescription>Controls the server clock shown throughout Ferrix. Scheduled backups retain their own timezone.</CardDescription></CardHeader><CardContent>
         <form key={settings.timezone.revision} className="flex max-w-xl flex-col gap-4" onSubmit={event => void save('timezone', event)}><fieldset disabled={busy}><Field><FieldLabel htmlFor="platform-timezone">Timezone</FieldLabel><NativeSelect id="platform-timezone" name="timezone" defaultValue={String(settings.timezone.timezone)}><NativeSelectOption value="">Server default</NativeSelectOption>{settings.timezones.map(zone => <NativeSelectOption key={zone} value={zone}>{zone}</NativeSelectOption>)}</NativeSelect><FieldDescription>Current effective timezone: {settings.timezone.effective_timezone}</FieldDescription></Field></fieldset><Button disabled={busy} className="self-start">Save timezone</Button></form>
