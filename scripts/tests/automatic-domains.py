@@ -86,6 +86,8 @@ try:
         app = api(f'/environments/{environment}/services', {'kind': 'application', 'name': 'Interactive application', 'image': 'nginx:alpine', 'container_port': 80})
         applications.append(app['id'])
         stable_url = app['automatic_url']
+        assert urllib.parse.urlsplit(stable_url).hostname == 'interactive-application.localhost'
+        legacy_url = stable_url.replace('interactive-application.', 'app-' + app['id'].replace('-', '') + '.', 1)
         api(f'/services/{app["id"]}/deploy', {})
         def wait_deploy():
             for attempt in range(180):
@@ -97,6 +99,8 @@ try:
                 time.sleep(.5)
             raise AssertionError('Deploy timed out')
         first = wait_deploy()
+        with gateway(legacy_url) as response:
+            assert b'Welcome to nginx' in response.read(), 'Previous UUID hostname must remain routable'
         for path, value in files.items():
             subprocess.run(['docker', 'exec', '-i', first, 'sh', '-c', 'mkdir -p /usr/share/nginx/html/assets; cat > /usr/share/nginx/html/' + path], input=value, text=True, env=env, check=True)
         with gateway(stable_url) as response:
@@ -180,7 +184,7 @@ if(errors.length)throw Error(errors.join('\n'));await browser.close();console.lo
             file.write(browser_test)
             browser_file = Path(file.name)
         try:
-            subprocess.run(['node', str(browser_file), stable_url, stable_url + 'deep/client/route/', custom_url], cwd=root / 'apps/web', env=env, check=True)
+            subprocess.run(['node', str(browser_file), legacy_url, stable_url, stable_url + 'deep/client/route/', custom_url], cwd=root / 'apps/web', env=env, check=True)
         finally:
             browser_file.unlink(missing_ok=True)
         saved=api(f'/services/{app["id"]}/configuration')
@@ -257,7 +261,8 @@ if(errors.length)throw Error(errors.join('\n'));await browser.close();console.lo
             # Activate only this disposable record to test production Caddy routing with a test CA.
             sql(f"UPDATE {schema}.application_domains SET verified_at=now(),dns_status='ready' WHERE id='{public_custom['id']}'")
 
-            for address,expected in [(remote_app,b'Welcome to nginx'), ('https://app.example.com/',b'Welcome to nginx')]:
+            remote_legacy=remote_app.replace('interactive-application.', 'app-' + app['id'].replace('-', '') + '.', 1)
+            for address,expected in [(remote_legacy,b'Welcome to nginx'),(remote_app,b'Welcome to nginx'), ('https://app.example.com/',b'Welcome to nginx')]:
                 host=urllib.parse.urlsplit(address).hostname
                 output=subprocess.check_output(['curl','--silent','--show-error','--fail','--cacert',str(fixture/'root.crt'),'--noproxy','*','--resolve',f'{host}:{tls_port}:127.0.0.1',f'https://{host}:{tls_port}/'],env=env)
                 assert expected in output

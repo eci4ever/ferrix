@@ -1,3 +1,4 @@
+mod names;
 use crate::{ApiError, AppState};
 use axum::{
     Router,
@@ -7,6 +8,7 @@ use axum::{
     routing::get,
 };
 use bollard::models::{ContainerCreateBody, EndpointSettings};
+pub use names::initialize_names;
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -44,6 +46,12 @@ impl Gateway {
     }
     pub(crate) fn resource(&self, host: &str) -> Option<Resource> {
         self.snapshot().resource(host)
+    }
+    pub(crate) fn named_url(&self, label: &str) -> Option<String> {
+        self.snapshot().named_url(label)
+    }
+    pub(crate) fn automatic_label(&self, host: &str) -> Option<String> {
+        self.snapshot().automatic_label(host).map(str::to_owned)
     }
     pub(crate) fn domain_target(&self) -> Option<(IpAddr, u16, bool, bool)> {
         self.snapshot().domain_target()
@@ -187,19 +195,27 @@ impl GatewayConfig {
         GatewaySettings::from_env().build()
     }
     pub(crate) fn url(&self, resource: Resource) -> Option<String> {
-        let host = self.hostname(resource)?;
+        Some(self.url_for_host(&self.hostname(resource)?))
+    }
+    fn url_for_host(&self, host: &str) -> String {
         let secure = (!self.local && self.private_ip.is_none()) || self.https;
         let scheme = if secure { "https" } else { "http" };
         let standard_port = if secure { 443 } else { 80 };
-        Some(
-            if (self.local || self.private_ip.is_some()) && self.port != standard_port {
-                format!("{scheme}://{host}:{}/", self.port)
-            } else {
-                format!("{scheme}://{host}/")
-            },
-        )
+        if (self.local || self.private_ip.is_some()) && self.port != standard_port {
+            format!("{scheme}://{host}:{}/", self.port)
+        } else {
+            format!("{scheme}://{host}/")
+        }
     }
 
+    pub(crate) fn named_url(&self, label: &str) -> Option<String> {
+        let host = format!("{label}.{}", self.suffix.as_ref()?);
+        Some(self.url_for_host(&host))
+    }
+    fn automatic_label<'a>(&self, host: &'a str) -> Option<&'a str> {
+        let label = host.strip_suffix(&format!(".{}", self.suffix.as_ref()?))?;
+        (!label.is_empty() && !label.contains('.')).then_some(label)
+    }
     pub(crate) fn domain_target(&self) -> Option<(IpAddr, u16, bool, bool)> {
         let suffix = self.suffix.as_ref()?;
         let ip = if let Some(ip) = self.private_ip {
@@ -302,6 +318,13 @@ async fn resolve_resource(state: &AppState, name: &str) -> Result<Option<Resourc
     }
     if state.gateway.domain_target().is_none() {
         return Ok(None);
+    }
+    if let Some(label) = state.gateway.automatic_label(name) {
+        let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM applications WHERE automatic_domain_label=$1 AND service_kind='application'")
+            .bind(label).fetch_optional(&state.pool).await?;
+        if let Some(id) = id {
+            return Ok(Some(Resource::Application(id)));
+        }
     }
     let id: Option<Uuid> = sqlx::query_scalar("SELECT application_id FROM application_domains WHERE hostname=$1 AND verified_at IS NOT NULL AND dns_status='ready'")
         .bind(name).fetch_optional(&state.pool).await?;

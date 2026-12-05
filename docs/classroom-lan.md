@@ -8,7 +8,7 @@ them with a fresh setup or copy another macOS user's credentials.
 ## Hostnames and ports
 
 Use `ferrix.pi.local` for the dashboard and
-`app-<application-UUID-without-hyphens>.ferrix.pi.local` for each application's
+`<application-name>.ferrix.pi.local` for each application's
 automatic URL. These are different hostnames. The existing mac2 dashboard port is
 5174; private HTTPS ingress uses 9444. Other macOS users' ports remain unchanged.
 
@@ -25,7 +25,7 @@ one shown by Ferrix):
 
 ```text
 192.168.0.2 ferrix.pi.local
-192.168.0.2 app-<application-id>.ferrix.pi.local
+192.168.0.2 <application-name>.ferrix.pi.local
 ```
 
 ## Opt-in mac2 server configuration

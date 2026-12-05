@@ -81,6 +81,7 @@ async fn list(
     let target = state.gateway.domain_target();
     Ok(Json(
         json!({"domains":rows,"automatic_url":application.automatic_url,
+        "legacy_automatic_url":(!application.worker_mode).then(||state.gateway.url(crate::gateway::Resource::Application(app))).flatten(),
         "target_ip":target.map(|t| t.0.to_string()),"https_enabled":target.is_some_and(|t| t.2),
         "private":state.gateway.private_mode(),"local":target.is_some_and(|t| t.3),"port":target.map(|t| t.1),"dashboard_origin":state.auth.origin,"diagnostic_url":application.host_port.map(|p|format!("http://127.0.0.1:{p}/"))}),
     ))
@@ -183,6 +184,21 @@ async fn create(
         return Err(invalid("This hostname is reserved by Ferrix."));
     }
     let mut tx = state.pool.begin().await?;
+    // Serialize with the allocator so concurrent custom and automatic claims cannot overlap.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(current_database() || ':' || current_schema() || ':ferrix-domain-labels',0))").execute(&mut *tx).await?;
+    if let Some(label) = state.gateway.automatic_label(&hostname) {
+        let allocated: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM applications WHERE automatic_domain_label=$1) OR EXISTS(SELECT 1 FROM automatic_domain_reservations WHERE label=$1)",
+        )
+        .bind(label)
+        .fetch_one(&mut *tx)
+        .await?;
+        if allocated {
+            return Err(invalid(
+                "This hostname is reserved for an automatic Application domain.",
+            ));
+        }
+    }
     sqlx::query_scalar::<_, Uuid>("SELECT id FROM applications WHERE id=$1 FOR UPDATE")
         .bind(app)
         .fetch_optional(&mut *tx)

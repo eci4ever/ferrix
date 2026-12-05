@@ -85,7 +85,7 @@ pub(crate) async fn get(
     let (revision, config) = read_config(&state).await?;
     let token_id = config.tunnel_token.as_deref().map(tunnel_id).transpose()?;
     let gateway = config.gateway.build().map_err(|_| internal())?;
-    let example = gateway.url(crate::gateway::Resource::Application(uuid::Uuid::nil()));
+    let example = gateway.named_url("my-app");
     let status=tokio::time::timeout(Duration::from_secs(8),connector::status(&state,&config,revision)).await.unwrap_or_else(|_|json!({"state":"unavailable","message":"Docker status timed out. Refresh before retrying."}));
     let mut value = public(json!(config), revision);
     value["source"] = json!(if revision == 0 {

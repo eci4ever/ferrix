@@ -270,7 +270,7 @@ docker compose --profile websites up -d proxy
 
 Docker Application pages show an **Automatic domain**.
 Use **Open website** to run JavaScript, modules, forms and root-relative assets
-on a separate origin. Local URLs use `app-<uuid>.localhost:<port>`. Port 80 is omitted from nmfairus URLs, so they open as `http://app-<uuid>.localhost/`
+on a separate origin. Local URLs use `<application-name>.localhost:<port>`. Port 80 is omitted from nmfairus URLs, so they open as `http://<application-name>.localhost/`
 Port 80 is reserved for nmfairus; mac2 and
 mac3 retain their separate ports to avoid conflicts.
 UUIDs remain stable across redeploys.
@@ -290,8 +290,8 @@ DNS and ACME issuance require a real VPS.
 ### Local HTTPS
 
 The nmfairus profile uses HTTPS on port 443 and redirects HTTP on port 80.
-Automatic URLs become `https://app-<uuid>.localhost/` and
-`https://app-<uuid>.localhost/`. Other users retain their isolated HTTP ports.
+Automatic URLs become `https://<application-name>.localhost/` and
+`https://<application-name>.localhost/`. Other users retain their isolated HTTP ports.
 `FERRIX_WEBSITE_HTTPS=true`, `FERRIX_WEBSITE_HTTPS_PORT=443` and
 `FERRIX_LOCAL_CADDYFILE=Caddyfile.local-https` select this mode.
 Caddy stores its local certificate authority in the project-scoped

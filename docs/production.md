@@ -139,7 +139,7 @@ address in `/opt/ferrix/.env`. The installer detects the address through
 `https://api.ipify.org` unless explicitly supplied. Leaving `FERRIX_DOMAIN`
 blank generates `ferrix.<ip-with-dashes>.sslip.io` for the dashboard too.
 
-Docker Applications receive `https://app-<uuid>.<ip-with-dashes>.sslip.io/`.
+Docker Applications receive `https://<application-name>.<ip-with-dashes>.sslip.io/`.
 No DNS account or custom domain is required. Open the link on the service page.
 URLs remain stable across redeploys while the configured public IP is unchanged.
 IPv6-only automatic domains are not supported in this version.
@@ -272,7 +272,7 @@ with service `http://proxy:8082`. Do not override the HTTP Host Header; Caddy
 needs the incoming application hostname. Preserve existing explicit routes and DNS records.
 Use a suffix covered by the Cloudflare edge certificate (Universal SSL normally
 covers one subdomain level). Every deployed web application then uses
-`https://app-<id>.example.com/`; workers and databases receive no website domain.
+`https://<application-name>.example.com/`; workers and databases receive no website domain.
 
 The release Caddyfiles include port 8082 as a **Docker-network-only HTTP origin**.
 Public browser traffic uses Cloudflare HTTPS. The connector-to-Caddy hop is
@@ -301,3 +301,25 @@ credential volumes; uninstall/revoke the token in Cloudflare separately when nee
 Ingress UI settings are intentionally reset during platform-backup recovery so
 restoring a backup cannot silently reconnect the original installation's Tunnel.
 Review domain settings and supply the intended connector token after recovery.
+
+### Stable automatic application names
+
+Web Applications receive an installation-wide, DNS-safe label from their name, for example
+`My Web` becomes `my-web.example.com`. A short suffix is added when a label is already
+claimed or reserved. The allocated label is stored permanently: rename, move, restart,
+redeploy and rollback do not change it. Clones receive their own label. Non-ASCII-only
+names use `application`, and long labels are shortened to fit DNS limits.
+
+The previous `app-<uuid>.<suffix>` URL remains a working alias without a redeploy.
+Existing custom preferred domains retain precedence. Workers and databases publish no
+website. Domain names do not confer access to project or deployment management.
+
+Before upgrading or enabling automatic domains on a domain you already use, set
+`FERRIX_RESERVED_SUBDOMAINS` to a comma-separated list of existing DNS labels outside
+Ferrix, such as `blog,coins,exam,cifpec,app`. The dashboard label, common infrastructure
+names, and custom-domain claims recorded in Ferrix are protected automatically. Ferrix
+cannot discover explicit, proxied Cloudflare DNS records from wildcard DNS alone and
+does not use a Cloudflare account API token. Operator reservations are retained in the
+database; a later conflicting reservation fails startup rather than silently changing an
+Application's URL. Configure them before first allocation. No per-application DNS or
+Tunnel changes are needed when the installation wildcard is already configured.

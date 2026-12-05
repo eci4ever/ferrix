@@ -53,6 +53,7 @@ type Domains = {
   diagnostic_url?:string|null
   dashboard_origin?:string
   domains: Domain[]
+  legacy_automatic_url?: string | null
   automatic_url: string | null
   target_ip: string | null
   https_enabled: boolean
@@ -166,7 +167,7 @@ export function ServiceDomains({
                   <h2>Automatic domain</h2>
                 </CardTitle>
                 <CardDescription>
-                  This address follows the active deployment.
+                  The address stays the same when you rename or redeploy this application.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -180,6 +181,17 @@ export function ServiceDomains({
                     <ArrowUpRight data-icon="inline-end" />
                   </a>
                 </Button>
+                {data.legacy_automatic_url && data.legacy_automatic_url !== data.automatic_url ? (
+                  <div className="flex flex-col gap-1">
+                    <p className="text-sm text-muted-foreground">The previous ID-based address remains available.</p>
+                    <Button asChild variant="link" className="max-w-full justify-start">
+                      <a href={data.legacy_automatic_url} target="_blank" rel="noopener noreferrer">
+                        <span className="truncate">{data.legacy_automatic_url}</span>
+                        <ArrowUpRight data-icon="inline-end" />
+                      </a>
+                    </Button>
+                  </div>
+                ) : null}
               </CardContent>
             </Card>
           ) : null}
