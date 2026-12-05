@@ -29,7 +29,8 @@ import type { Identity, Security, Session, Audit, Organization } from './auth'
 import { Notifications } from './notifications'
 import { ServerClock } from '@/components/server-clock'
 import { WorkspaceSkeleton } from '@/components/workspace-skeleton'
-import { WorkspaceCommand } from '@/components/workspace-command'
+const WorkspaceCommand=lazy(()=>import('@/components/workspace-command').then(module=>({default:module.WorkspaceCommand})))
+const DiskWarning=lazy(()=>import('./operations').then(module=>({default:module.DiskWarning})))
 import { AppSidebar } from '@/components/app-sidebar'
 import { SidebarProvider, SidebarInset, SidebarTrigger } from '@/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -109,7 +110,7 @@ function Shell() {
     <SidebarInset id="main" tabIndex={-1} className="min-w-0">
       <header className="flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2 sm:flex-nowrap transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 motion-reduce:transition-none">
         <div className="flex min-w-0 max-w-full items-center gap-2"><SidebarTrigger className="-ml-1" /><Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" /><Breadcrumb><BreadcrumbList className="min-w-0 flex-wrap"><BreadcrumbItem className="hidden md:block"><BreadcrumbLink asChild><Link to="/organization">{account.data.organization_name}</Link></BreadcrumbLink></BreadcrumbItem><BreadcrumbSeparator className="hidden md:block" /><BreadcrumbItem><BreadcrumbPage className="max-w-40 truncate sm:max-w-none">{pageNames[pathname] ?? (pathname.startsWith('/platform/organizations/') ? 'Organization detail' : pathname.startsWith('/projects/') ? 'Projects' : 'Page not found')}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb></div>
-        <div className="ml-auto flex shrink-0 items-center gap-2"><WorkspaceCommand key={`command:${account.data.organization_id}`} identity={account.data} /><ServerClock refreshVersion={refreshVersion} /><Notifications key={account.data.organization_id} /><Tooltip><TooltipTrigger asChild><Button variant="outline" size="icon" onClick={refresh} disabled={refreshing} aria-label="Refresh workspace" aria-busy={refreshing}><RefreshCw aria-hidden="true" className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} /></Button></TooltipTrigger><TooltipContent side="bottom">{refreshing ? 'Refreshing workspace data…' : 'Refresh current page data'}</TooltipContent></Tooltip></div>
+        <div className="ml-auto flex shrink-0 items-center gap-2"><Suspense fallback={null}><WorkspaceCommand key={`command:${account.data.organization_id}`} identity={account.data} />{account.data.system_role==='admin'?<DiskWarning/>:null}</Suspense><ServerClock refreshVersion={refreshVersion} /><Notifications key={account.data.organization_id} manager={['owner','admin'].includes(account.data.role)} /><Tooltip><TooltipTrigger asChild><Button variant="outline" size="icon" onClick={refresh} disabled={refreshing} aria-label="Refresh workspace" aria-busy={refreshing}><RefreshCw aria-hidden="true" className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} /></Button></TooltipTrigger><TooltipContent side="bottom">{refreshing ? 'Refreshing workspace data…' : 'Refresh current page data'}</TooltipContent></Tooltip></div>
       </header>
       <div className="flex min-w-0 flex-1 flex-col gap-6 p-4 pt-2 md:p-6 md:pt-2">
         {refreshError ? <ErrorNotice message={refreshError} /> : null}

@@ -12,7 +12,7 @@ pub(super) enum Operation {
 }
 #[derive(Deserialize)]
 pub(super) struct Control {
-    operation: Operation,
+    pub(super) operation: Operation,
 }
 fn unavailable() -> ApiError {
     ApiError(

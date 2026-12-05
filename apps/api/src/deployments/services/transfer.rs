@@ -80,6 +80,17 @@ pub(super) async fn move_service(
     Json(input): Json<Target>,
 ) -> Result<Json<Application>, ApiError> {
     id.manager()?;
+    let preview: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM github_previews WHERE service_id=$1 AND status<>'closed')",
+    )
+    .bind(service)
+    .fetch_one(&state.pool)
+    .await?;
+    if preview {
+        return Err(conflict(
+            "Preview services cannot be moved while linked to a PR. Merge the PR to deploy the parent application, or clone it as a separate regular service.",
+        ));
+    }
     let mut tx = state.pool.begin().await?;
     let reserved = quotas::reserve(&state, &mut tx).await?;
     let app = locked(&id, service, input.environment_id, &mut tx).await?;

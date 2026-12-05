@@ -228,7 +228,10 @@ pub(crate) async fn record(
     Ok(())
 }
 pub async fn run_worker(state: AppState, stop: tokio::sync::watch::Receiver<bool>) {
-    crate::deployments::observability::history::run_worker(state, stop).await
+    tokio::join!(
+        crate::deployments::observability::history::run_worker(state.clone(), stop.clone()),
+        crate::operations::run(state, stop)
+    );
 }
 
 #[cfg(test)]

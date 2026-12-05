@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+const WebhookSettings=lazy(()=>import('./operations').then(module=>({default:module.WebhookSettings})))
 import { Link } from '@tanstack/react-router'
 import { Bell, CheckCheck, RefreshCw, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -15,7 +16,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 type Notification = { id: string; project_id: string; service_id: string | null; kind: string; title: string; message: string; created_at: string; read: boolean }
 type Inbox = { notifications: Notification[]; unread: number }
-export function Notifications() {
+export function Notifications({manager=false}:{manager?:boolean}) {
   const [open, setOpen] = useState(false)
   const [filter, setFilter] = useState<'all' | 'unread'>('all')
   const [inbox, setInbox] = useState<Inbox | null>(null)
@@ -62,7 +63,7 @@ export function Notifications() {
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild><Button variant="outline" size="icon" className="relative" aria-label={inbox?.unread ? `Notifications, ${inbox.unread} unread` : 'Notifications'}><Bell aria-hidden="true" />{inbox?.unread ? <><span className="sr-only">Unread notifications</span><Badge className="absolute -right-2 -top-2" variant="secondary">{inbox.unread > 99 ? '99+' : inbox.unread}</Badge></> : null}</Button></SheetTrigger>
       <SheetContent className="flex w-full flex-col gap-4 overflow-y-auto sm:max-w-lg">
-        <SheetHeader><SheetTitle>Notifications</SheetTitle><SheetDescription>Deployment, backup and resource alerts for this organization. Latest 100 events, retained for 30 days. Dismiss or clear affects only your inbox. Resource alerts require at least 90% of a configured CPU or RAM limit for one minute.</SheetDescription></SheetHeader>
+        {manager?<Suspense fallback={null}><WebhookSettings/></Suspense>:null}<SheetHeader><SheetTitle>Notifications</SheetTitle><SheetDescription>Deployment, backup and resource alerts for this organization. Latest 100 events, retained for 30 days. Dismiss or clear affects only your inbox. Resource alerts require at least 90% of a configured CPU or RAM limit for one minute.</SheetDescription></SheetHeader>
         <div className="flex flex-col gap-4 px-4 pb-4">
           <ToggleGroup type="single" variant="outline" size="sm" value={filter} onValueChange={value => { if (value === 'all' || value === 'unread') setFilter(value) }} aria-label="Notification filter">
             <ToggleGroupItem value="all" aria-label="All notifications">All</ToggleGroupItem>

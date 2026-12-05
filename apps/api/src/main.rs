@@ -16,6 +16,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", MIGRATOR.iter().map(|m| m.version).max().unwrap_or(0));
             return Ok(());
         }
+        Some("--restore-platform") => {
+            dotenvy::dotenv().ok();
+            let path = std::env::args()
+                .nth(2)
+                .ok_or("Provide a platform backup path")?;
+            return ferrix_api::restore_platform_backup(&path).await;
+        }
         Some(_) => return Err("Unknown argument".into()),
         None => {}
     }

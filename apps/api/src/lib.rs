@@ -6,6 +6,7 @@ mod home;
 pub mod housekeeping;
 mod monitoring;
 pub mod notifications;
+mod operations;
 mod platform_overview;
 mod projects;
 mod releases;
@@ -39,6 +40,7 @@ pub fn router(state: AppState) -> Router {
     let release_cache = releases::start();
     let protected = Router::new()
         .merge(notifications::routes())
+        .merge(operations::routes())
         .route("/api/v1/agent", get(auth::api_keys::agent))
         .route("/api/v1/agent/docs", get(auth::api_keys::documentation))
         .route("/api/v1/monitoring", get(monitoring::get))
@@ -203,4 +205,8 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (self.0, Json(serde_json::json!({"error":self.1}))).into_response()
     }
+}
+
+pub async fn restore_platform_backup(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    operations::platform_backup::restore(path).await
 }

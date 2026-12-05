@@ -3,11 +3,14 @@ mod backups;
 mod container_security;
 mod github;
 mod image_scan;
+mod readiness;
+#[cfg(test)]
+mod readiness_tests;
 pub use image_scan::{DockerImageScanner, ImageScanner, ScanRequest};
 pub(crate) mod project_bundles;
 mod quotas;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 mod uploads;
 pub use github::webhook_routes;
 mod domains;
@@ -442,7 +445,7 @@ async fn configuration(
             .await?;
     let runtime = application_runtime::load(&state, app).await?;
     Ok(Json(
-        json!({"stop_grace_seconds":runtime.security.stop_grace_seconds,"non_root_user":runtime.security.non_root_user,"read_only_rootfs":runtime.security.read_only_rootfs,"memory_mib":runtime.memory_mib,"cpus":runtime.cpus,"worker_mode":runtime.worker_mode,"command":runtime.command,"storage":runtime.storage,"storage_volume":runtime.storage.as_ref().map(|_|application_runtime::volume(app)),"name":row.name,"image":row.image,"container_port":row.container_port,"environment":decrypt(&state,app,cipher.as_deref())?.join("\n")}),
+        json!({"readiness":runtime.readiness,"stop_grace_seconds":runtime.security.stop_grace_seconds,"non_root_user":runtime.security.non_root_user,"read_only_rootfs":runtime.security.read_only_rootfs,"memory_mib":runtime.memory_mib,"cpus":runtime.cpus,"worker_mode":runtime.worker_mode,"command":runtime.command,"storage":runtime.storage,"storage_volume":runtime.storage.as_ref().map(|_|application_runtime::volume(app)),"name":row.name,"image":row.image,"container_port":row.container_port,"environment":decrypt(&state,app,cipher.as_deref())?.join("\n")}),
     ))
 }
 async fn save_configuration(
@@ -644,4 +647,11 @@ pub(crate) async fn inspect_gateway_container(
     container: &str,
 ) -> Result<bollard::models::ContainerInspectResponse, ApiError> {
     worker::inspect_owned(state, app, container).await
+}
+
+pub(crate) async fn run_service_schedule_worker(
+    state: AppState,
+    stop: tokio::sync::watch::Receiver<bool>,
+) {
+    services::schedules::run(state, stop).await
 }

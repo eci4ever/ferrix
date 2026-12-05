@@ -4,12 +4,14 @@ use std::collections::HashMap;
 mod control;
 pub(super) mod database;
 mod notes;
-mod removal;
+pub(super) mod removal;
 pub(super) mod replacement;
+pub(super) mod schedules;
 mod transfer;
 
 pub(super) fn routes(state: AppState) -> Router<AppState> {
     Router::new()
+        .merge(schedules::routes(state.clone()))
         .route("/environments/{id}/services", get(list))
         .route("/environments/{id}/service-status", get(control::statuses))
         .route("/services/{id}/environment", get(control::environment))
