@@ -7,7 +7,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, ScrollableTabsList, TabsTrigger } from '@/components/ui/tabs'
 import { request } from '@/lib/api'
 import { SwarmInventory } from '@/swarm'
 
@@ -101,11 +101,9 @@ export function DockerPage({ admin, refreshVersion, tab, swarm, onTabChange, onS
   return <section className="flex min-w-0 flex-col gap-4">
     <div><h1 className="text-2xl font-semibold tracking-tight">Docker</h1><p className="text-sm text-muted-foreground">Inventory and diagnostics for the connected Docker host.</p></div>
     <Tabs value={tab} onValueChange={onTabChange} className="min-w-0">
-      <div className="overflow-x-auto p-1">
-        <TabsList variant="line" aria-label="Docker sections">
-          {sections.map(section => <TabsTrigger key={section.id} value={section.id}>{section.label}</TabsTrigger>)}
-        </TabsList>
-      </div>
+      <ScrollableTabsList activeValue={tab} variant="line" aria-label="Docker sections">
+        {sections.map(section => <TabsTrigger key={section.id} value={section.id}>{section.label}</TabsTrigger>)}
+      </ScrollableTabsList>
       {sections.map(section => <TabsContent key={section.id} value={section.id} className="min-w-0">
         {section.id === 'swarm' ? <SwarmInventory refreshVersion={refreshVersion} canManage={admin} view={swarm} onViewChange={onSwarmChange} table={{ tableState, onTableChange }} /> : <Inventory section={section} refreshVersion={refreshVersion} containers={{ tableState, onTableChange }} />}
       </TabsContent>)}
