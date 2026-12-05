@@ -54,6 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         auth,
     };
     ferrix_api::auth::initialize_ingress(&state).await?;
+    ferrix_api::gateway::initialize_names(&state).await?;
     ferrix_api::self_update::initialize(&state).await;
     let mut app = router(state.clone());
     if let Ok(directory) = std::env::var("FERRIX_STATIC_DIR") {
