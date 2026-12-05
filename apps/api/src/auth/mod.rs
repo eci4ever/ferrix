@@ -227,3 +227,19 @@ async fn record(
         .await?;
     Ok(())
 }
+
+// Git provider writes share the administrative authorization lock and audit snapshots.
+pub(crate) async fn authorize_git_provider(
+    tx: &mut sqlx::PgConnection,
+    id: &Identity,
+) -> Result<(), ApiError> {
+    management::authorize(tx, id, "manager").await.map(|_| ())
+}
+pub(crate) async fn audit_git_provider(
+    tx: &mut sqlx::PgConnection,
+    id: &Identity,
+    action: &str,
+    target: uuid::Uuid,
+) -> Result<(), ApiError> {
+    log_target(tx, id.user_id, id.organization_id, action, target).await
+}

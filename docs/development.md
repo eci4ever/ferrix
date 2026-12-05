@@ -696,3 +696,59 @@ identity checks and enforcement have separate unit tests. Verify the real backen
 with isolated Docker services using a patched image, an image with known fixable
 severe findings, and an interrupted scanner: only the patched image should activate,
 and blocked/error attempts must preserve the previously active container.
+
+### GitHub App deployment connections
+
+The Application **Source** tab supports **GitHub authentication → GitHub App** in
+addition to existing public-repository/manual-token sources. Connections are scoped
+to the active Ferrix organization and can be created, installed, browsed, bound or
+disconnected by organization owners/admins with recent password verification for
+writes. An assigned developer can deploy an already-bound service, but cannot
+browse the organization's App repositories or rebind its credentials.
+
+Set `FERRIX_AUTH_ORIGIN` to the public HTTPS dashboard origin before connecting.
+GitHub must reach the App webhook; a localhost origin cannot complete this setup.
+No global OAuth client settings or social-login credentials are used. Choose the
+optional GitHub organization name, click **Connect GitHub**, and create the private
+App from the generated manifest. Ferrix returns to Source with the new connection
+selected. Click **Install App**, select the GitHub account and allowed repositories,
+and return to choose repository, branch, build context and Dockerfile. Save source,
+enable auto-deploy if desired, and deploy. Unsaved source edits are not carried
+through GitHub navigation. Reusable connections are listed within the organization.
+
+The manifest requests Contents/Metadata read and Pull requests read for existing
+same-repository preview support. It subscribes to push/PR events; installation
+lifecycle events pause auto-deploy on removal or suspension. Tokens used to access
+source are narrowed to Contents/Metadata read and the selected repository. Only
+App ID, installation/account metadata and encrypted RSA key/webhook secret are
+stored. Installation tokens are minted at access/build time, never returned to the
+browser, persisted in source snapshots, or passed to Dockerfile build steps.
+Existing source archives, immutable-SHA builds, queue/quotas and preview isolation
+remain in place. Installation access is checked again when minting tokens.
+
+The authenticated endpoint family is `/api/v1/services/{id}/github-apps` with
+`/connect`, `/{connection}/install`, `/{connection}/repositories`,
+`/{connection}/branches` and `/{connection}/disconnect`. Repo/branch lists use
+one-based `page` (100 items per page) and return `items`/`has_more`; branches also
+require the `repository` query parameter. Source save accepts nullable
+`connection_id`; App binding rejects simultaneous manual-token input.
+`GET /api/v1/github-app/callback` consumes an opaque state bound to the original
+session, user, organization, service and phase, expiring after 15 minutes. It
+rechecks live authority and validates installation ownership through the GitHub
+API. Callback redirects disable caching/referrers; HTTP trace spans omit query
+strings containing codes. GitHub API endpoints are fixed to api.github.com, bounded,
+and do not follow redirects for App credential operations.
+
+`POST /api/v1/webhooks/github-app/{connection}` verifies HMAC over the original
+request bytes, checks the installation, then reuses per-service branch/repository,
+revision, delivery deduplication and queue permission checks. The manual webhook
+endpoint cannot trigger an App-bound source. Disconnect disables every bound
+source, clears pending pushes and removes the saved key; already running builds
+are not stopped. Uninstall the App separately in GitHub if no longer needed.
+Successful connection, installation, binding, removal and disconnection record
+organization-scoped audit events. Migration 0045 adds connections, expiring
+flows and lifecycle-delivery records without changing previous migrations.
+
+References: [GitHub App manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest),
+[App JWT authentication](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app)
+and [installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app).

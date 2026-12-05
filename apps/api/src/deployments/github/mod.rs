@@ -1,4 +1,5 @@
 //! GitHub credentials stay server-side; jobs snapshot their source and build immutable commits.
+mod app;
 pub(super) mod build;
 pub(super) mod previews;
 use super::*;
@@ -17,6 +18,8 @@ pub(super) struct Source {
     pub dockerfile: String,
     pub context: String,
     pub token: Option<String>,
+    #[serde(default)]
+    pub connection_id: Option<Uuid>,
 }
 #[derive(sqlx::FromRow)]
 struct Saved {
@@ -53,6 +56,8 @@ struct Edit {
     #[serde(default)]
     clear_token: bool,
     #[serde(default)]
+    connection_id: Option<Uuid>,
+    #[serde(default)]
     auto_deploy: bool,
 }
 fn default_branch() -> String {
@@ -67,6 +72,7 @@ fn default_context() -> String {
 pub(super) fn routes(state: AppState) -> Router<AppState> {
     Router::new()
         .merge(previews::routes())
+        .merge(app::routes())
         .route("/services/{id}/source", get(get_source).post(save))
         .route("/services/{id}/source/test", post(test))
         .route("/services/{id}/source/webhook-secret", post(webhook_secret))
@@ -78,6 +84,7 @@ pub(super) fn routes(state: AppState) -> Router<AppState> {
 pub fn webhook_routes(_state: AppState) -> Router<AppState> {
     Router::new()
         .route("/api/v1/webhooks/github/{id}", post(webhook))
+        .route("/api/v1/webhooks/github-app/{id}", post(app::webhook))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
 }
 async fn access(state: &AppState, id: &Identity, service: Uuid) -> Result<(), ApiError> {
@@ -224,17 +231,18 @@ async fn get_source(
             .fetch_optional(&state.pool)
             .await?;
     let url = format!("{}/api/v1/webhooks/github/{app}", state.auth.origin);
-    if let Some(upload) = uploads::current(&state, app).await? {
+    if let Some(mut upload) = uploads::current(&state, app).await? {
+        upload["github_app_manage"] = json!(crate::auth::permissions::manager(&id));
         return Ok(Json(upload));
     }
     if let Some(row) = row {
         let source: Source = open(&state, app, "source", &row.config_cipher)?;
         Ok(Json(
-            json!({"mode":if row.enabled{"github"}else{"image"},"repository":source.repository,"branch":source.branch,"dockerfile":source.dockerfile,"context":source.context,"token_saved":source.token.is_some(),"auto_deploy":row.auto_deploy,"webhook_configured":row.webhook_cipher.is_some(),"webhook_url":url,"pending":row.pending_delivery.is_some(),"pending_commit":row.pending_sha,"last_received_at":row.last_received_at,"last_message":row.last_message}),
+            json!({"github_app_manage":crate::auth::permissions::manager(&id),"connection_id":source.connection_id,"mode":if row.enabled{"github"}else{"image"},"repository":source.repository,"branch":source.branch,"dockerfile":source.dockerfile,"context":source.context,"token_saved":source.token.is_some(),"auto_deploy":row.auto_deploy,"webhook_configured":source.connection_id.is_some() || row.webhook_cipher.is_some(),"webhook_url":source.connection_id.map(|c|format!("{}/api/v1/webhooks/github-app/{c}",state.auth.origin)).unwrap_or(url),"pending":row.pending_delivery.is_some(),"pending_commit":row.pending_sha,"last_received_at":row.last_received_at,"last_message":row.last_message}),
         ))
     } else {
         Ok(Json(
-            json!({"mode":"image","repository":"","branch":"main","dockerfile":"Dockerfile","context":".","token_saved":false,"auto_deploy":false,"webhook_configured":false,"webhook_url":url,"pending":false,"last_received_at":null,"last_message":null}),
+            json!({"github_app_manage":crate::auth::permissions::manager(&id),"connection_id":null,"mode":"image","repository":"","branch":"main","dockerfile":"Dockerfile","context":".","token_saved":false,"auto_deploy":false,"webhook_configured":false,"webhook_url":url,"pending":false,"last_received_at":null,"last_message":null}),
         ))
     }
 }
@@ -244,11 +252,45 @@ async fn save(
     Path(app): Path<Uuid>,
     Json(edit): Json<Edit>,
 ) -> Result<StatusCode, ApiError> {
+    let api = app::GithubApi::new()?;
+    save_with_api(State(state), id, Path(app), Json(edit), &api).await
+}
+async fn save_with_api(
+    State(state): State<AppState>,
+    id: Identity,
+    Path(app): Path<Uuid>,
+    Json(edit): Json<Edit>,
+    api: &app::GithubApi,
+) -> Result<StatusCode, ApiError> {
     access(&state, &id, app).await?;
     if !matches!(edit.mode.as_str(), "image" | "github" | "upload") {
         return Err(invalid("Choose Docker image or GitHub source."));
     }
+    if let Some(connection) = edit.connection_id {
+        if edit.mode != "github" {
+            return Err(invalid(
+                "GitHub App authentication requires a GitHub source.",
+            ));
+        }
+        if edit.token.as_ref().is_some_and(|v| !v.is_empty()) || edit.clear_token {
+            return Err(invalid(
+                "Choose GitHub App authentication or a manual token.",
+            ));
+        }
+        app::validate_binding(
+            &state,
+            &id,
+            app,
+            connection,
+            &repository(&edit.repository)?,
+            api,
+        )
+        .await?;
+    }
     let mut tx = state.pool.begin().await?;
+    if edit.connection_id.is_some() {
+        crate::auth::authorize_git_provider(&mut tx, &id).await?;
+    }
     sqlx::query("SELECT id FROM applications WHERE id=$1 FOR UPDATE")
         .bind(app)
         .execute(&mut *tx)
@@ -312,7 +354,7 @@ async fn save(
             "Provide your own token or clear the saved token when changing repositories.",
         ));
     }
-    let token = if edit.clear_token {
+    let token = if edit.connection_id.is_some() || edit.clear_token {
         None
     } else if let Some(token) = edit.token.filter(|t| !t.is_empty()) {
         if token.len() > 512 || !token.bytes().all(|b| b.is_ascii_graphic()) {
@@ -320,9 +362,12 @@ async fn save(
         }
         Some(token)
     } else {
-        previous.and_then(|s| s.token)
+        previous
+            .filter(|s| s.connection_id.is_none())
+            .and_then(|s| s.token)
     };
     let source = Source {
+        connection_id: edit.connection_id,
         repository: repo.clone(),
         branch: branch.clone(),
         dockerfile,
@@ -330,8 +375,11 @@ async fn save(
         token,
     };
     let cipher = seal(&state, app, "source", &source)?;
-    sqlx::query("INSERT INTO application_git_sources(application_id,repository,branch,config_cipher,revision,auto_deploy,configured_by) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(application_id) DO UPDATE SET enabled=true,repository=EXCLUDED.repository,branch=EXCLUDED.branch,config_cipher=EXCLUDED.config_cipher,revision=EXCLUDED.revision,auto_deploy=EXCLUDED.auto_deploy,configured_by=EXCLUDED.configured_by,pending_delivery=NULL,pending_sha=NULL,pending_sender=NULL,last_message=NULL,updated_at=now()")
- .bind(app).bind(repo).bind(branch).bind(cipher).bind(Uuid::new_v4()).bind(edit.auto_deploy).bind(id.user_id).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO application_git_sources(application_id,repository,branch,config_cipher,revision,auto_deploy,configured_by,connection_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(application_id) DO UPDATE SET enabled=true,repository=EXCLUDED.repository,branch=EXCLUDED.branch,config_cipher=EXCLUDED.config_cipher,revision=EXCLUDED.revision,auto_deploy=EXCLUDED.auto_deploy,configured_by=EXCLUDED.configured_by,connection_id=EXCLUDED.connection_id,pending_delivery=NULL,pending_sha=NULL,pending_sender=NULL,last_message=NULL,updated_at=now()")
+ .bind(app).bind(repo).bind(branch).bind(cipher).bind(Uuid::new_v4()).bind(edit.auto_deploy).bind(id.user_id).bind(edit.connection_id).execute(&mut *tx).await?;
+    if edit.connection_id.is_some() {
+        crate::auth::audit_git_provider(&mut tx, &id, "github_app.source_bound", app).await?;
+    }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -351,6 +399,7 @@ async fn test(
     .await?
     .ok_or_else(|| invalid("Save a GitHub source first."))?;
     let source: Source = open(&state, app, "source", &cipher)?;
+    let source = app::authorize_source(&state, app, source).await?;
     let commit=build::resolve(&source).await.map_err(|_|invalid("Could not access this GitHub repository/branch. Check the token's Contents read permission."))?;
     Ok(Json(
         json!({"message":"Repository and branch are accessible.","commit":commit}),
@@ -362,6 +411,12 @@ async fn webhook_secret(
     Path(app): Path<Uuid>,
 ) -> Result<Json<Value>, ApiError> {
     access(&state, &id, app).await?;
+    let bound:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM application_git_sources WHERE application_id=$1 AND connection_id IS NOT NULL AND enabled)").bind(app).fetch_one(&state.pool).await?;
+    if bound {
+        return Err(invalid(
+            "GitHub App webhooks are managed by the connection.",
+        ));
+    }
     id.fresh()?;
     let secret = crate::auth::token();
     let cipher = seal(&state, app, "webhook", &secret)?;
@@ -440,21 +495,42 @@ async fn webhook(
             "Use the GitHub webhook signature.",
         ));
     }
+    receive(State(state), Path(app), headers, body, None).await
+}
+async fn receive(
+    State(state): State<AppState>,
+    Path(app): Path<Uuid>,
+    headers: HeaderMap,
+    body: Bytes,
+    expected: Option<Uuid>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     let row: Option<Saved> =
         sqlx::query_as("SELECT * FROM application_git_sources WHERE application_id=$1 AND enabled")
             .bind(app)
             .fetch_optional(&state.pool)
             .await?;
     let row = row.ok_or_else(missing)?;
-    let secret: String = open(
-        &state,
-        app,
-        "webhook",
-        row.webhook_cipher.as_deref().ok_or(ApiError(
-            StatusCode::UNAUTHORIZED,
-            "Webhook signature required.",
-        ))?,
-    )?;
+    let source: Source = open(&state, app, "source", &row.config_cipher)?;
+    let secret = match (source.connection_id, expected) {
+        (Some(connection), Some(expected)) if connection == expected => {
+            app::webhook_secret(&state, connection).await?
+        }
+        (None, None) => open::<String>(
+            &state,
+            app,
+            "webhook",
+            row.webhook_cipher.as_deref().ok_or(ApiError(
+                StatusCode::UNAUTHORIZED,
+                "Webhook signature required.",
+            ))?,
+        )?,
+        _ => {
+            return Err(ApiError(
+                StatusCode::UNAUTHORIZED,
+                "Use the configured GitHub App webhook.",
+            ));
+        }
+    };
     if !header_one(&headers, "x-hub-signature-256").is_some_and(|sig| verify(&secret, sig, &body)) {
         return Err(ApiError(
             StatusCode::UNAUTHORIZED,
@@ -608,8 +684,8 @@ pub(super) async fn clone_source(
     if let Some((enabled, cipher)) = row {
         let config: Source = open(state, source, "source", &cipher)?;
         let cipher = seal(state, target, "source", &config)?;
-        sqlx::query("INSERT INTO application_git_sources(application_id,enabled,repository,branch,config_cipher,revision,configured_by) VALUES($1,$2,$3,$4,$5,$6,$7)")
-            .bind(target).bind(enabled).bind(config.repository).bind(config.branch).bind(cipher).bind(Uuid::new_v4()).bind(user).execute(conn).await?;
+        sqlx::query("INSERT INTO application_git_sources(application_id,enabled,repository,branch,config_cipher,revision,configured_by,connection_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
+            .bind(target).bind(enabled).bind(config.repository).bind(config.branch).bind(cipher).bind(Uuid::new_v4()).bind(user).bind(config.connection_id).execute(conn).await?;
     }
     Ok(())
 }
