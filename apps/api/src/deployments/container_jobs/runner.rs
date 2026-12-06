@@ -17,16 +17,7 @@ struct Run {
 }
 impl Run {
     fn config(&self, state: &AppState) -> Result<Config, ApiError> {
-        decode(
-            state,
-            &Job {
-                id: self.job_id,
-                application_id: self.application_id,
-                revision: self.revision,
-                config_cipher: self.config_cipher.clone(),
-                next_run_at: None,
-            },
-        )
+        decode(state, self.application_id, self.job_id, &self.config_cipher)
     }
 }
 const RUN_COLUMNS: &str =

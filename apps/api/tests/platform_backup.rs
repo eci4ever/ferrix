@@ -85,7 +85,7 @@ async fn platform_backup_restores_records_offline_and_refuses_nonempty_targets()
             key: [77; 32],
         }),
     };
-    let app = router(state);
+    let app = router(state.clone());
     let (code,_,cookie)=call(&app,"POST","/api/v1/auth/setup","",json!({"name":"Backup Owner","email":"backup@example.test","password":"VerySecurePassword123!"})).await;
     assert_eq!(code, 200);
     let (code, project, _) = call(
@@ -121,12 +121,12 @@ async fn platform_backup_restores_records_offline_and_refuses_nonempty_targets()
     .execute(&pool)
     .await
     .unwrap();
-    let command_job = Uuid::new_v4();
-    let revision = Uuid::new_v4();
-    sqlx::query("INSERT INTO container_jobs(id,application_id,name,cron,timezone,enabled,config_cipher,revision,next_run_at) VALUES($1,$2,'Recovered job','* * * * *','UTC',true,$3,$4,now())")
-        .bind(command_job).bind(service).bind(vec![1u8]).bind(revision).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO container_job_runs(id,job_id,application_id,revision,config_cipher,trigger_kind,scheduled_at,status) VALUES($1,$2,$3,$4,$5,'cron',now(),'running')")
-        .bind(Uuid::new_v4()).bind(command_job).bind(service).bind(revision).bind(vec![1u8]).execute(&pool).await.unwrap();
+    let jobs_path = format!("/api/v1/services/{service}/jobs");
+    let (code,job,_) = call(&app,"POST",&jobs_path,&cookie,json!({"name":"Recovered job","command":"echo restored-job","cron":"* * * * *","timezone":"UTC","enabled":true,"timeout_seconds":60,"max_retries":0})).await;
+    assert_eq!(code, 201, "{job}");
+    let command_job: Uuid = serde_json::from_value(job["id"].clone()).unwrap();
+    sqlx::query("INSERT INTO container_job_runs(id,job_id,application_id,revision,config_cipher,trigger_kind,scheduled_at,status) SELECT $1,id,application_id,revision,config_cipher,'cron',now(),'running' FROM container_jobs WHERE id=$2")
+        .bind(Uuid::new_v4()).bind(command_job).execute(&pool).await.unwrap();
     let (code, data, _) = call(&app, "POST", "/api/v1/platform/backup", &cookie, json!({})).await;
     assert_eq!(code, 200, "{data}");
     let directory = tempfile::tempdir().unwrap();
@@ -211,6 +211,38 @@ async fn platform_backup_restores_records_offline_and_refuses_nonempty_targets()
         .await
         .unwrap();
     assert_eq!(sessions, 0);
+    // Verify the real recovery response, not just the SQL flag: the encrypted snapshot was enabled.
+    let restored_pool = PgPoolOptions::new()
+        .max_connections(8)
+        .connect(target_url.as_str())
+        .await
+        .unwrap();
+    let restored_app = router(AppState {
+        pool: restored_pool.clone(),
+        ..state.clone()
+    });
+    let (code, login, restored_cookie) = call(
+        &restored_app,
+        "POST",
+        "/api/v1/auth/sign-in",
+        "",
+        json!({"email":"backup@example.test","password":"VerySecurePassword123!"}),
+    )
+    .await;
+    assert_eq!(code, 200, "{login}");
+    let (code, jobs, _) = call(
+        &restored_app,
+        "GET",
+        &jobs_path,
+        &restored_cookie,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(code, 200, "{jobs}");
+    assert_eq!(jobs["jobs"][0]["config"]["enabled"], false);
+    assert!(jobs["jobs"][0]["next_run_at"].is_null());
+    assert_eq!(jobs["jobs"][0]["config"]["command"], "echo restored-job");
+    restored_pool.close().await;
     let env = std::fs::read_to_string(&output).unwrap();
     assert!(env.contains(&hex::encode([77; 32])));
     use std::os::unix::fs::PermissionsExt;

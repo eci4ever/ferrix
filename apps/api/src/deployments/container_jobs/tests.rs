@@ -237,3 +237,29 @@ async fn owned_container_jobs_execute_retry_timeout_and_recover() {
         std::panic::resume_unwind(e)
     }
 }
+
+#[tokio::test]
+#[ignore = "requires own PostgreSQL; isolated cross-organization job deletion regression"]
+async fn deletion_does_not_reveal_another_services_running_job() {
+    let f = Fixture::new().await;
+    let result = AssertUnwindSafe(async {
+        let (org,project,environment,service,job,run,revision)=(Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4());
+        sqlx::query("INSERT INTO auth_organizations(id,name) VALUES($1,'Foreign org')").bind(org).execute(&f.state.pool).await.unwrap();
+        sqlx::query("INSERT INTO projects(id,name,organization_id) VALUES($1,'Foreign project',$2)").bind(project).bind(org).execute(&f.state.pool).await.unwrap();
+        sqlx::query("INSERT INTO environments(id,project_id,name) VALUES($1,$2,'foreign')").bind(environment).bind(project).execute(&f.state.pool).await.unwrap();
+        sqlx::query("INSERT INTO applications(id,environment_id,name,image,container_port) VALUES($1,$2,'Foreign app','debian:bookworm-slim',80)").bind(service).bind(environment).execute(&f.state.pool).await.unwrap();
+        sqlx::query("INSERT INTO container_jobs(id,application_id,name,cron,timezone,config_cipher,revision) VALUES($1,$2,'Foreign job','* * * * *','UTC',$3,$4)").bind(job).bind(service).bind(vec![1u8]).bind(revision).execute(&f.state.pool).await.unwrap();
+        sqlx::query("INSERT INTO container_job_runs(id,job_id,application_id,revision,config_cipher,trigger_kind,scheduled_at,attempts,started_at) VALUES($1,$2,$3,$4,$5,'manual',now(),1,now())").bind(run).bind(job).bind(service).bind(revision).bind(vec![1u8]).execute(&f.state.pool).await.unwrap();
+        for status in ["queued","running"] {
+            sqlx::query("UPDATE container_job_runs SET status=$2 WHERE id=$1").bind(run).bind(status).execute(&f.state.pool).await.unwrap();
+            let reply=f.request("DELETE",&format!("/api/v1/services/{}/jobs/{job}",f.service),json!({"revision":revision})).await;
+            assert_eq!(reply.status,StatusCode::CONFLICT);
+            assert_eq!(reply.body["error"],"Job changed or was removed. Reload jobs.");
+        }
+        assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM container_jobs WHERE id=$1").bind(job).fetch_one(&f.state.pool).await.unwrap(),1);
+    }).catch_unwind().await;
+    f.finish().await;
+    if let Err(e) = result {
+        std::panic::resume_unwind(e)
+    }
+}

@@ -31,20 +31,17 @@ struct Job {
     revision: Uuid,
     config_cipher: Vec<u8>,
     next_run_at: Option<DateTime<Utc>>,
+    enabled: bool,
 }
 fn purpose(app: Uuid, job: Uuid) -> String {
     format!("container-job:{app}:{job}")
 }
-fn decode(state: &AppState, job: &Job) -> Result<Config, ApiError> {
-    let bytes = crate::operations::crypt(
-        state,
-        &purpose(job.application_id, job.id),
-        &job.config_cipher,
-        false,
-    )?;
+fn decode(state: &AppState, app: Uuid, job: Uuid, cipher: &[u8]) -> Result<Config, ApiError> {
+    let bytes = crate::operations::crypt(state, &purpose(app, job), cipher, false)?;
     serde_json::from_slice(&bytes)
         .map_err(|_| invalid("Could not read scheduled job configuration."))
 }
+
 fn validate(config: &Config) -> Result<DateTime<Utc>, ApiError> {
     if config.name.trim().is_empty()
         || config.name.len() > 80
@@ -92,10 +89,13 @@ async fn list(
     Path(app): Path<Uuid>,
 ) -> Result<Json<Value>, ApiError> {
     authorize(&state, &id, app).await?;
-    let rows: Vec<Job> = sqlx::query_as("SELECT id,application_id,revision,config_cipher,next_run_at FROM container_jobs WHERE application_id=$1 ORDER BY created_at,id").bind(app).fetch_all(&state.pool).await?;
+    let rows: Vec<Job> = sqlx::query_as("SELECT id,application_id,revision,config_cipher,next_run_at,enabled FROM container_jobs WHERE application_id=$1 ORDER BY created_at,id").bind(app).fetch_all(&state.pool).await?;
     let mut jobs = Vec::new();
     for row in rows {
-        jobs.push(json!({"id":row.id,"revision":row.revision,"next_run_at":row.next_run_at,"config":decode(&state,&row)?}));
+        let mut config = decode(&state, row.application_id, row.id, &row.config_cipher)?;
+        // Platform recovery pauses the authoritative policy without rewriting encrypted snapshots.
+        config.enabled = row.enabled;
+        jobs.push(json!({"id":row.id,"revision":row.revision,"next_run_at":row.next_run_at,"config":config}));
     }
     let runs:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',r.id,'job_id',r.job_id,'name',j.name,'status',r.status,'attempts',r.attempts,'scheduled_at',r.scheduled_at,'started_at',r.started_at,'finished_at',r.finished_at,'next_attempt_at',r.next_attempt_at,'exit_code',r.exit_code,'message',r.message,'trigger_kind',r.trigger_kind) FROM container_job_runs r JOIN container_jobs j ON j.id=r.job_id WHERE r.application_id=$1 ORDER BY r.scheduled_at DESC,r.id DESC LIMIT 50").bind(app).fetch_all(&state.pool).await?;
     Ok(Json(json!({"jobs":jobs,"runs":runs})))
@@ -206,9 +206,10 @@ async fn remove(
         .execute(&mut *tx)
         .await?;
     let active: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM container_job_runs WHERE job_id=$1 AND status='running')",
+        "SELECT EXISTS(SELECT 1 FROM container_job_runs WHERE job_id=$1 AND application_id=$2 AND status='running')",
     )
     .bind(job)
+    .bind(app)
     .fetch_one(&mut *tx)
     .await?;
     if active {
