@@ -156,8 +156,7 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
   const [invitationToken, setInvitationToken] = useState('')
   const [invitationDelivery, setInvitationDelivery] = useState('')
   const [delivery, setDelivery] = useState('')
-  const deleteOrganizationTrigger = useRef<HTMLButtonElement>(null)
-  const restoreDeleteOrganizationFocus = useRef(false)
+  const operationTriggerId = useRef<string | null>(null)
   const [operation, setOperation] = useState<Operation | null>(null)
   const { busy, message, setMessage, action } = useActions(async () => { await refresh(); setVersion(value => value + 1) })
   useEffect(() => {
@@ -167,7 +166,11 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
     return () => abort.abort()
   }, [identity.organization_id, version, refreshVersion])
   // A regenerated token is shown only in this browser until explicitly dismissed.
-  const open = (value: Operation) => { setMessage(''); setOperation(value) }
+  const open = (value: Operation, triggerId: string | null = null) => {
+    operationTriggerId.current = triggerId
+    setMessage('')
+    setOperation(value)
+  }
   if (view === 'invitations' && !manager) return <Notice message="Organization owner or admin access is required to manage invitations." />
   return <div className="flex min-w-0 flex-col gap-6">
     <div className="space-y-1"><h1 className="text-2xl font-semibold">{view === 'team' ? 'Members' : view === 'invitations' ? 'Invitations' : view === 'settings' ? 'Overview' : 'Organization'}</h1><p className="text-sm text-muted-foreground">Manage your organization, team and access settings.</p></div>
@@ -195,7 +198,7 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
     <Section title="Members" description="Manage membership and organization roles. Platform roles are managed in Users."><PagedTable<Member> pagedUrl={url} label="Members" path="/auth/members/search" roles refreshVersion={refreshVersion + version} columns={[
       { id: 'name', label: 'Member', value: member => `${member.name} ${member.email}`, cell: member => <div><p>{member.name}{member.id === identity.user_id ? ' (you)' : ''}</p><p className="text-xs text-muted-foreground">{member.email}</p></div> },
       { id: 'role', label: 'Role', value: member => member.role },
-      ...(manager ? [{ id: 'actions', label: 'Actions', cell: (member: Member) => <div className="flex flex-wrap gap-2">{identity.role === 'owner' ? ['owner', 'admin', 'member'].filter(role => role !== member.role).map(role => <Button key={role} variant="outline" disabled={busy} onClick={() => open({ title: `Change ${member.name} to ${role}?`, description: 'The last owner is protected. Platform access is unchanged.', path: `members/${member.id}/role`, kind: 'confirm', body: { role } })}>Make {role}</Button>) : null}{member.id !== identity.user_id && (identity.role === 'owner' || member.role === 'member') ? <Button variant="outline" disabled={busy} onClick={() => open({ title: `Remove ${member.name}?`, description: 'Removes membership and sessions active in this organization. Other memberships remain.', path: `members/${member.id}/remove`, kind: 'confirm' })}>Remove</Button> : null}</div> }] : []),
+      ...(manager ? [{ id: 'actions', label: 'Actions', cell: (member: Member) => <div className="flex flex-wrap gap-2">{identity.role === 'owner' ? ['owner', 'admin', 'member'].filter(role => role !== member.role).map(role => <Button key={role} id={`member-role-${member.id}-${role}`} variant="outline" disabled={busy} onClick={event => open({ title: `Change ${member.name} to ${role}?`, description: 'The last owner is protected. Platform access is unchanged.', path: `members/${member.id}/role`, kind: 'confirm', body: { role } }, event.currentTarget.id)}>Make {role}</Button>) : null}{member.id !== identity.user_id && (identity.role === 'owner' || member.role === 'member') ? <Button variant="outline" disabled={busy} onClick={() => open({ title: `Remove ${member.name}?`, description: 'Removes membership and sessions active in this organization. Other memberships remain.', path: `members/${member.id}/remove`, kind: 'confirm' })}>Remove</Button> : null}</div> }] : []),
     ]} /></Section>
       </TabsContent>
       {manager ? <TabsContent value="invitations" className={tab === 'invitations' ? 'min-w-0' : 'hidden'}>
@@ -210,7 +213,7 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
       {token ? <Alert><AlertTitle>Invitation token</AlertTitle><AlertDescription><p>{delivery}</p><code className="break-all select-all">{token}</code><Button type="button" variant="outline" onClick={() => setToken('')}>Dismiss token</Button></AlertDescription></Alert> : null}
       <PagedTable<Invitation> pagedUrl={url} label="Invitations" path="/auth/invitations/search" roles statuses refreshVersion={refreshVersion + version} columns={[
         { id: 'email', label: 'Email', value: invite => invite.email }, { id: 'status', label: 'Status', value: invite => invite.status ?? 'pending' }, { id: 'inviter', label: 'Invited by', value: invite => invite.inviter_name ?? 'Unknown' }, { id: 'delivery', label: 'Email delivery', value: invite => invite.delivery_status ?? 'unknown' }, { id: 'role', label: 'Role', value: invite => invite.role }, { id: 'expires', label: 'Expires', value: invite => invite.expires_at, cell: invite => <time dateTime={invite.expires_at}>{new Date(invite.expires_at).toLocaleString()}</time> },
-        { id: 'actions', label: 'Actions', cell: invite => <div className="flex flex-wrap gap-2">{invite.role === 'member' || identity.role === 'owner' ? <Button variant="outline" disabled={busy || !['pending', 'expired'].includes(invite.status ?? 'pending')} onClick={() => open({ title: `Regenerate invitation for ${invite.email}?`, description: 'Invalidates the old token, creates a new token valid for two days and attempts to email it.', path: `invitations/${invite.id}/renew`, kind: 'confirm' })}>Regenerate</Button> : null}<Button variant="outline" disabled={busy || (invite.status ?? 'pending') !== 'pending' || (invite.role === 'admin' && identity.role !== 'owner')} onClick={() => open({ title: `Cancel invitation for ${invite.email}?`, description: 'The invitation token will stop working.', path: `invitations/${invite.id}/revoke`, kind: 'confirm' })}>Cancel invitation</Button></div> },
+        { id: 'actions', label: 'Actions', cell: invite => <div className="flex flex-wrap gap-2">{invite.role === 'member' || identity.role === 'owner' ? <Button variant="outline" disabled={busy || !['pending', 'expired'].includes(invite.status ?? 'pending')} onClick={() => open({ title: `Regenerate invitation for ${invite.email}?`, description: 'Invalidates the old token, creates a new token valid for two days and attempts to email it.', path: `invitations/${invite.id}/renew`, kind: 'confirm' })}>Regenerate</Button> : null}<Button id={`cancel-invitation-${invite.id}`} variant="outline" disabled={busy || (invite.status ?? 'pending') !== 'pending' || (invite.role === 'admin' && identity.role !== 'owner')} onClick={event => open({ title: `Cancel invitation for ${invite.email}?`, description: 'The invitation token will stop working.', path: `invitations/${invite.id}/revoke`, kind: 'confirm' }, event.currentTarget.id)}>Cancel invitation</Button></div> },
       ]} />
     </Section>
       </TabsContent> : null}
@@ -223,16 +226,16 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
     </Section> : null}
     <Section title="Organization access" description="After deletion, your current session switches to another organization you belong to, preferring the default. If none remains, you are signed out. Other sessions using the deleted organization are signed out. Leaving still signs out sessions using this organization.">
       <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={() => open({ title: 'Leave organization?', description: 'Removes your membership. A sole owner must transfer ownership first.', path: 'organizations/leave', kind: 'confirm' })}>Leave organization</Button>
-      {identity.role === 'owner' ? <Button ref={deleteOrganizationTrigger} variant="destructive" disabled={busy || !profile || profile.is_default} title={profile?.is_default ? 'The default organization cannot be deleted' : undefined} onClick={() => { restoreDeleteOrganizationFocus.current = true; open({ title: 'Delete organization?', description: 'Permanently deletes this organization, its memberships and invitations. All projects must be deleted first. User accounts are retained. Your session switches to another organization you belong to, preferring the default, or signs out if none remains.', path: 'organizations/delete', kind: 'delete', confirmation: profile?.name }) }}>Delete organization</Button> : null}</div>
+      {identity.role === 'owner' ? <Button id="delete-current-organization" variant="destructive" disabled={busy || !profile || profile.is_default} title={profile?.is_default ? 'The default organization cannot be deleted' : undefined} onClick={event => open({ title: 'Delete organization?', description: 'Permanently deletes this organization, its memberships and invitations. All projects must be deleted first. User accounts are retained. Your session switches to another organization you belong to, preferring the default, or signs out if none remains.', path: 'organizations/delete', kind: 'delete', confirmation: profile?.name }, event.currentTarget.id)}>Delete organization</Button> : null}</div>
       {profile?.is_default ? <p className="text-sm text-muted-foreground">The default organization cannot be deleted.</p> : null}
     </Section>
       </TabsContent>
     </Tabs>
     <OperationDialog onCloseAutoFocus={event => {
-      if (restoreDeleteOrganizationFocus.current) {
+      const triggerId = operationTriggerId.current
+      if (triggerId) {
         event.preventDefault()
-        restoreDeleteOrganizationFocus.current = false
-        deleteOrganizationTrigger.current?.focus()
+        document.getElementById(triggerId)?.focus()
       }
     }} operation={operation} busy={busy} message={message} close={() => setOperation(null)} submit={async body => { if (!operation) return; const result = await action(operation.path, body); if (result) { if (result.token) { setToken(result.token); setDelivery(deliveryMessage(result)) }; setOperation(null) } }} />
   </div>
