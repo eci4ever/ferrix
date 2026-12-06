@@ -1,3 +1,4 @@
+mod ai;
 pub mod auth;
 pub mod deployments;
 mod docker_inventory;
@@ -39,6 +40,7 @@ pub fn router(state: AppState) -> Router {
     let monitor = monitoring::start();
     let release_cache = releases::start();
     let protected = Router::new()
+        .merge(ai::routes())
         .merge(notifications::routes())
         .merge(operations::routes())
         .route("/api/v1/agent", get(auth::api_keys::agent))

@@ -752,3 +752,63 @@ flows and lifecycle-delivery records without changing previous migrations.
 References: [GitHub App manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest),
 [App JWT authentication](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app)
 and [installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app).
+
+### Read-only AI Assistant
+
+Workspace → AI has Assistant and personal History tabs. Users can analyze runtime
+logs or a selected deployment only for services visible under the existing live
+organization/resource permission rules (including assigned viewers). Log viewers
+link to Assistant with a service/deployment ID; no log text or secrets are placed
+in the URL. Refresh workspace reloads metadata/history while retaining the tab.
+
+Platform Settings → AI configures one installation-wide OpenAI-compatible Chat
+Completions provider (base URL, model, key and enabled flag). It is disabled by
+default. Only platform admins with recent verification can save settings, using
+revision conflict detection and the existing administrative lock/audit. The entire
+configuration is encrypted with FERRIX_AUTH_KEY and section-bound authenticated
+encryption. Reads return api_key_configured, never the key. Blank keeps the key;
+explicit removal requires disabling AI. Changing endpoints requires a replacement
+key, to prevent forwarding saved credentials to a different destination.
+
+This first version requires a public HTTPS endpoint on port 443 and a model that
+supports max_completion_tokens. Native Anthropic, private-network/Ollama endpoints,
+streaming, model discovery, tools and autonomous actions are outside this version.
+DNS addresses are checked and pinned per request; private/metadata ranges,
+redirects and environment proxies are blocked. Requests have a 45-second timeout,
+a 128 KiB response cap and a 32 KiB answer cap; output is plain escaped text.
+Provider error bodies are not returned or logged. Each user/organization pair is
+limited to ten analysis attempts per fifteen minutes; provider usage is billed to
+the configured platform account. There is no monetary budget integration.
+
+Consent is bound to the provider settings revision returned by /ai/status; stale
+requests are rejected before DNS/inference, and refreshed revisions clear the UI
+acknowledgement. Assistant requires an explicit sharing acknowledgement before sending a question
+and server-fetched logs to the configured provider. The UI names the provider host.
+Runtime logs reuse Docker ownership checks and a five-second read timeout.
+Deployment IDs are matched to the authorized service. Context uses at most 200
+lines and 64 KiB; truncation is reported. Common sensitive lines/PEM material and
+credential-bearing URLs are omitted, and configured environment values of four
+or more bytes from saved/relevant deployment environments are removed. This is
+best-effort redaction, not proof that logs are secret-free. Do not record secrets
+or include them in questions. No environment configuration or source files are
+otherwise supplied to the model, and no tools/shell/deploy capability exists.
+
+Migration 0048 adds ai_analyses. Question, answer, model and context metadata are
+encrypted with analysis-ID-bound AAD; raw log context is not stored in history.
+History is paginated (25 rows), restricted to the requesting user and active org,
+and rechecks current service permission on list/detail. Losing access hides old
+analyses immediately. User/service/org deletion cascades history; there is no
+automatic retention expiry in this version. Analysis creation adds an audit event
+without prompt, logs, response or provider secrets. Database backups include the
+encrypted history and depend on retaining FERRIX_AUTH_KEY.
+
+Validation uses a local mock provider plus disposable PostgreSQL schemas; no paid
+provider call or production settings change is needed. Run the opt-in integration
+with FERRIX_TEST_DATABASE_URL set to this user's own database:
+
+```sh
+cargo test -p ferrix-api --lib ai::tests -- --include-ignored
+```
+
+The frontend regressions are in apps/web/e2e/ai.spec.ts and exercise consent,
+read-only results, History/Refresh, mobile layout and admin-only provider forms.
