@@ -662,3 +662,52 @@ pub(crate) async fn run_service_schedule_worker(
 ) {
     services::schedules::run(state, stop).await
 }
+
+/// AI reuses the same service and container ownership checks as the log viewer.
+pub(crate) async fn ai_logs(
+    state: &AppState,
+    id: &Identity,
+    service: Uuid,
+    deployment: Option<Uuid>,
+) -> Result<String, ApiError> {
+    let row = app_access(state, id, service).await?;
+    if let Some(deployment) = deployment {
+        return sqlx::query_scalar(
+            "SELECT right(logs,65536) FROM deployments WHERE id=$1 AND application_id=$2",
+        )
+        .bind(deployment)
+        .bind(service)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(missing);
+    }
+    let query = serde_json::from_value(serde_json::json!({"tail":200,"timestamps":true}))
+        .map_err(|_| internal())?;
+    let value = observability::logs(state, &row, query).await?;
+    Ok(value["logs"].as_str().unwrap_or("").to_owned())
+}
+
+pub(crate) async fn ai_redact_environment(
+    state: &AppState,
+    service: Uuid,
+    deployment: Option<Uuid>,
+    text: &str,
+) -> Result<String, ApiError> {
+    let ciphers: Vec<Option<Vec<u8>>> = sqlx::query_scalar("SELECT env_cipher FROM applications WHERE id=$1 UNION ALL SELECT env_cipher FROM deployments WHERE application_id=$1 AND (id=$2 OR ($2 IS NULL AND id=(SELECT active_deployment_id FROM applications WHERE id=$1)))")
+        .bind(service).bind(deployment).fetch_all(&state.pool).await?;
+    let mut text = text.to_owned();
+    let mut values = Vec::new();
+    for cipher in ciphers {
+        values.extend(
+            decrypt(state, service, cipher.as_deref())?
+                .into_iter()
+                .filter_map(|s| s.split_once('=').map(|(_, v)| v.to_owned()))
+                .filter(|s| s.len() >= 4),
+        );
+    }
+    values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    for value in values {
+        text = text.replace(&value, "[redacted]");
+    }
+    Ok(text)
+}

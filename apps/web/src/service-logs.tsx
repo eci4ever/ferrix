@@ -1,3 +1,4 @@
+import { AnalyzeWithAI } from '@/components/analyze-with-ai'
 import { useEffect, useRef, useState } from 'react'
 import { RefreshCw, Search } from 'lucide-react'
 import { ApiRequestError, request } from '@/lib/api'
@@ -137,6 +138,7 @@ export function ServiceLogs({
           secrets. Search applies to this visible buffer.
         </CardDescription>
         <CardAction>
+          <AnalyzeWithAI serviceId={serviceId} />
           <Button variant="ghost" onClick={onClose}>
             Close
           </Button>
