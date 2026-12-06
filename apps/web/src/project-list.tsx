@@ -31,7 +31,7 @@ export function ProjectList({ projects, canManage = false, listState, onListChan
   const [removed, setRemoved] = useState<string[]>([])
   const [notice, setNotice] = useState('')
   function deleted() { if (!deleting) return; setRemoved(ids => [...ids, deleting.id]); setNotice(`Project “${deleting.name}” deleted.`); setDeleting(null); void router.invalidate().catch(() => setNotice('Project deleted. Refresh to reload the project list.')) }
-  function deleteButton(project: Project) { return canManage ? <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" className="relative z-10 shrink-0" aria-label={`Delete ${project.name}`} onClick={() => setDeleting(project)}><Trash2 /></Button></TooltipTrigger><TooltipContent>Delete project</TooltipContent></Tooltip> : null }
+  function deleteButton(project: Project) { return canManage ? <Tooltip><TooltipTrigger asChild><Button id={`delete-project-${project.id}`} type="button" variant="ghost" size="icon" className="relative z-10 shrink-0" aria-label={`Delete ${project.name}`} onClick={() => setDeleting(project)}><Trash2 /></Button></TooltipTrigger><TooltipContent>Delete project</TooltipContent></Tooltip> : null }
   const [runtime, setRuntime] = useState<Record<string, ProjectRuntime>>({})
   const [runtimeError, setRuntimeError] = useState(false)
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
@@ -65,7 +65,10 @@ export function ProjectList({ projects, canManage = false, listState, onListChan
   }, [page, visible.length, onListChange])
   return <section aria-label="Project list" className="grid min-w-0 gap-5">
     <ActionNotice message={notice} onDismiss={() => setNotice('')} />
-    {deleting && <DeleteProjectDialog key={deleting.id} project={deleting} onClose={() => setDeleting(null)} onDeleted={deleted} />}
+    {deleting && <DeleteProjectDialog key={deleting.id} project={deleting} onClose={() => setDeleting(null)} onDeleted={deleted} onCloseAutoFocus={event => {
+      event.preventDefault()
+      document.getElementById(`delete-project-${deleting.id}`)?.focus()
+    }} />}
     <div className="flex flex-wrap items-center gap-3">
       <div className="relative min-w-0 basis-full sm:flex-1 sm:basis-0"><Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Filter projects" placeholder="Filter projects…" className="ps-9 pe-10" value={filter} onChange={event => setFilter(event.target.value)} />{filter ? <Button variant="ghost" size="icon" className="absolute end-0 top-0" aria-label="Clear project search" onClick={() => setFilter('')}><X /></Button> : null}</div>
       <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline">{projectSorts[sort]}<ChevronDown aria-hidden="true" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end">{(Object.keys(projectSorts) as (keyof typeof projectSorts)[]).map(value => <DropdownMenuItem key={value} onSelect={() => onListChange({ sort: value, page: 0 })}>{projectSorts[value]}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
