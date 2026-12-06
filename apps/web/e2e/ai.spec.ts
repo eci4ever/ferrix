@@ -9,7 +9,7 @@ async function setup(page: Page, admin = false) {
   const settings = { ai: { revision: 0, enabled: true, model: 'test-model', api_url:'https://provider.example/v1', api_key_configured: true }, timezone:{revision:0,timezone:'',effective_timezone:'UTC'},email:{revision:0,provider:'smtp'},social:{revision:0},timezones:['UTC'] }
   const data:Record<string,unknown> = {
    '/auth/session':{user_id:'user',name:'Tester',organization_id:'org',organization_name:'Lab',role:'member',system_role:admin?'admin':'user'}, '/auth/setup':{setup_required:false}, '/auth/organizations':[], '/status':{database:true,docker:true,version:'test'}, '/server-time':{unix_ms:Date.now(),timezone:'UTC',utc_offset:'+00:00'},
-   '/ai/status':{enabled:true,model:'test-model',provider_host:'provider.example'}, '/ai/services':{items:[{id:service,name:'Demo',project:'Example'}]},
+   '/ai/status':{revision:1,enabled:true,model:'test-model',provider_host:'provider.example'}, '/ai/services':{items:[{id:service,name:'Demo',project:'Example'}]},
    [`/services/${service}`]:{id:service,kind:'application',name:'Demo',project_id:'project',environment_id:'env',image:'nginx:alpine',deployed:true,created_at:'2026-12-06T00:00:00Z'},
    [`/services/${service}/access`]:{permission:'viewer',can_develop:false},
    [`/services/${service}/runtime`]:{state:'running'},
@@ -31,7 +31,7 @@ test('member analyzes authorized deployment only after consent, and reads person
  await page.getByRole('checkbox').check()
  await page.getByRole('button',{name:'Analyze logs',exact:true}).click()
  await expect(page.getByRole('region',{name:'AI analysis'})).toContainText('<script>alert(1)</script>')
- expect(writes[0].body).toMatchObject({service_id:service,deployment_id:deployment,consent:true})
+ expect(writes[0].body).toMatchObject({provider_revision:1,service_id:service,deployment_id:deployment,consent:true})
  expect(writes[0].body).not.toHaveProperty('logs')
  await expect(page.getByRole('region',{name:'AI analysis'})).toContainText('Context truncated')
  await page.getByRole('tab',{name:'History',exact:true}).click()
@@ -69,5 +69,18 @@ test('runtime and deployment log links preserve their authorized target without 
  await page.getByRole('tab',{name:'Deployments',exact:true}).click()
  await page.getByRole('button',{name:'Progress',exact:true}).click()
  await expect(page.getByRole('link',{name:'Analyze with AI'})).toHaveAttribute('href',`/ai?service=${service}&deployment=${deployment}`)
+ expect(writes).toHaveLength(0)
+})
+
+test('refreshing changed provider clears consent before logs can be sent', async ({page}) => {
+ const writes=await setup(page)
+ await page.goto(`/ai?service=${service}&deployment=${deployment}`)
+ await page.getByRole('checkbox').check()
+ await expect(page.getByRole('button',{name:'Analyze logs',exact:true})).toBeEnabled()
+ await page.route('**/api/v1/ai/status',route=>route.fulfill({json:{revision:2,enabled:true,model:'other-model',provider_host:'changed.example'}}))
+ await page.getByRole('button',{name:'Refresh workspace',exact:true}).click()
+ await expect(page.getByText(/configured AI provider \(changed.example\)/)).toBeVisible()
+ await expect(page.getByRole('checkbox')).not.toBeChecked()
+ await expect(page.getByRole('button',{name:'Analyze logs',exact:true})).toBeDisabled()
  expect(writes).toHaveLength(0)
 })

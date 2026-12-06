@@ -21,7 +21,7 @@ export function AIPage({ search, refreshVersion }: { search: Search; refreshVers
   const [deployments, setDeployments] = useState<{ id: string; status: string; created_at: string }[]>([])
   const [question, setQuestion] = useState('Explain the issues in these logs and suggest next steps.')
   const [consent, setConsent] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('')
-  const [status, setStatus] = useState<{ enabled: boolean; model: string; provider_host: string } | null>(null)
+  const [status, setStatus] = useState<{ revision: number; enabled: boolean; model: string; provider_host: string } | null>(null)
   const [result, setResult] = useState<Result | null>(null)
   const [history, setHistory] = useState<{ items: Item[]; has_more: boolean } | null>(null)
   const [page, setPage] = useState(0), [version, setVersion] = useState(0)
@@ -30,11 +30,12 @@ export function AIPage({ search, refreshVersion }: { search: Search; refreshVers
   useEffect(() => { const a = new AbortController(); setError(''); void Promise.all([request<{ items: typeof services }>('/ai/services', { signal: a.signal }), request<NonNullable<typeof status>>('/ai/status', { signal: a.signal })]).then(([s, c]) => { setServices(s.items); setStatus(c) }).catch(e => { if (!a.signal.aborted) setError(e.message) }); return () => a.abort() }, [refreshVersion])
   useEffect(() => { const a = new AbortController(); generation.current++; setResult(null); setDeployments([]); if (service) void request<typeof deployments>(`/services/${service}/deployments`, { signal: a.signal }).then(setDeployments).catch(e => { if (!a.signal.aborted) setError(e.message) }); return () => { a.abort(); generation.current++ } }, [service, refreshVersion])
   useEffect(() => { if (tab !== 'history') return; const a = new AbortController(); setHistory(null); void request<NonNullable<typeof history>>(`/ai/analyses?page=${page}`, { signal: a.signal }).then(setHistory).catch(e => { if (!a.signal.aborted) setError(e.message) }); return () => a.abort() }, [tab, page, version, refreshVersion])
+  useEffect(() => { setConsent(false) }, [status?.revision])
   async function analyze() {
     if (pending.current) return
     const epoch = generation.current; pending.current = true; setBusy(true); setError(''); setResult(null)
-    try { const value = await request<Result>('/ai/analyses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ service_id: service, deployment_id: deployment || null, question, consent }), signal: AbortSignal.timeout(60_000) }); if (epoch === generation.current) { setResult(value); setVersion(v => v + 1) } }
-    catch (e) { if (epoch === generation.current) setError(e instanceof Error ? e.message : 'Analysis failed.') }
+    try { const value = await request<Result>('/ai/analyses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider_revision: status?.revision, service_id: service, deployment_id: deployment || null, question, consent }), signal: AbortSignal.timeout(60_000) }); if (epoch === generation.current) { setResult(value); setVersion(v => v + 1) } }
+    catch (e) { if (epoch === generation.current) { setError(e instanceof Error ? e.message : 'Analysis failed.'); setConsent(false); void request<NonNullable<typeof status>>('/ai/status').then(setStatus).catch(() => {}) } }
     finally { pending.current = false; setBusy(false) }
   }
   async function open(id: string) { setError(''); setResult(null); setBusy(true); try { setResult(await request<Result>(`/ai/analyses/${id}`)) } catch (e) { setError(e instanceof Error ? e.message : 'Could not read analysis.') } finally { setBusy(false) } }

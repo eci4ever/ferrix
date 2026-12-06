@@ -20,6 +20,8 @@ use uuid::Uuid;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    #[serde(skip)]
+    revision: i64,
     enabled: bool,
     api_url: String,
     model: String,
@@ -122,8 +124,11 @@ async fn provider_client(url: &url::Url) -> Result<reqwest::Client, ApiError> {
         .map_err(|_| invalid("Could not initialize AI provider."))
 }
 async fn config(state: &AppState) -> Result<Config, ApiError> {
-    let (_, v) = platform_settings::read(state, "ai").await?;
-    serde_json::from_value(v).map_err(|_| invalid("AI configuration is unavailable."))
+    let (revision, v) = platform_settings::read(state, "ai").await?;
+    let mut c: Config =
+        serde_json::from_value(v).map_err(|_| invalid("AI configuration is unavailable."))?;
+    c.revision = revision;
+    Ok(c)
 }
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -135,7 +140,7 @@ pub(crate) fn routes() -> Router<AppState> {
 async fn status(State(state): State<AppState>, _: Identity) -> Result<Json<Value>, ApiError> {
     let c = config(&state).await?;
     Ok(Json(
-        json!({"enabled":c.enabled,"model":if c.enabled {c.model.clone()}else {String::new()},"provider_host":if c.enabled {endpoint(&c.api_url)?.host_str().unwrap_or("").to_owned()}else {String::new()}}),
+        json!({"revision":c.revision,"enabled":c.enabled,"model":if c.enabled {c.model.clone()}else {String::new()},"provider_host":if c.enabled {endpoint(&c.api_url)?.host_str().unwrap_or("").to_owned()}else {String::new()}}),
     ))
 }
 async fn services(State(state): State<AppState>, id: Identity) -> Result<Json<Value>, ApiError> {
@@ -145,6 +150,7 @@ async fn services(State(state): State<AppState>, id: Identity) -> Result<Json<Va
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Analyze {
+    provider_revision: i64,
     service_id: Uuid,
     deployment_id: Option<Uuid>,
     question: String,
@@ -248,16 +254,28 @@ async fn completion(
     };
     Ok(redact(&answer))
 }
+fn validate_consent(input: &Analyze, c: &Config) -> Result<(), ApiError> {
+    if input.provider_revision != c.revision {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "AI provider settings changed. Refresh and confirm sharing again.",
+        ));
+    }
+    if !input.consent || input.question.trim().is_empty() || input.question.len() > 4000 {
+        return Err(invalid(
+            "Enter a question (up to 4000 bytes) and confirm sharing logs with the AI provider.",
+        ));
+    }
+    Ok(())
+}
 async fn analyze(
     State(state): State<AppState>,
     id: Identity,
     Json(input): Json<Analyze>,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     crate::deployments::app_access(&state, &id, input.service_id).await?;
-    if !input.consent {
-        return Err(invalid("Confirm sharing logs with the AI provider."));
-    }
     let c = config(&state).await?;
+    validate_consent(&input, &c)?;
     let client = if c.enabled {
         Some(provider_client(&endpoint(&c.api_url)?).await?)
     } else {
@@ -275,11 +293,7 @@ async fn run(
     c: &Config,
 ) -> Result<Value, ApiError> {
     crate::deployments::app_access(state, id, input.service_id).await?;
-    if !input.consent || input.question.trim().is_empty() || input.question.len() > 4000 {
-        return Err(invalid(
-            "Enter a question (up to 4000 bytes) and confirm sharing logs with the AI provider.",
-        ));
-    }
+    validate_consent(&input, c)?;
     if !c.enabled {
         return Err(invalid(
             "AI is disabled. Ask a platform administrator to configure a provider.",
@@ -454,15 +468,25 @@ mod tests {
             let deployment=Uuid::new_v4();
             sqlx::query("INSERT INTO deployments(id,application_id,requested_by,image,container_port,logs,status) VALUES($1,$2,$3,'nginx:alpine',80,'missing dependency\npassword=secret\nraw hidden-value','failed')").bind(deployment).bind(f.service).bind(f.user).execute(&f.state.pool).await.unwrap();
             let mut headers=axum::http::HeaderMap::new();headers.insert(header::COOKIE,f.cookie.parse().unwrap());let id=crate::auth::sessions::resolve(&f.state,&headers).await.unwrap();
-            let c=Config{enabled:true,api_url:format!("http://{addr}"),model:"test-model".into(),api_key:Some("disposable-ai-key".into())};let client=reqwest::Client::new();
-            let input=||Analyze{service_id:f.service,deployment_id:Some(deployment),question:"Explain hidden-value".into(),consent:true};
+            let c=Config{revision:1,enabled:true,api_url:format!("http://{addr}"),model:"test-model".into(),api_key:Some("disposable-ai-key".into())};let client=reqwest::Client::new();
+            let input=||Analyze{provider_revision:1,service_id:f.service,deployment_id:Some(deployment),question:"Explain hidden-value".into(),consent:true};
             let mut no_consent=input();no_consent.consent=false;assert!(run(&f.state,&id,no_consent,Some(&client),&c).await.is_err());assert!(seen.lock().unwrap().is_empty());
             assert!(provider_client(&endpoint("https://127.0.0.1/v1").unwrap()).await.is_err());
             for model in ["reject","huge"] {
-                let bad=Config{enabled:true,api_url:c.api_url.clone(),model:model.into(),api_key:c.api_key.clone()};
+                let bad=Config{revision:1,enabled:true,api_url:c.api_url.clone(),model:model.into(),api_key:c.api_key.clone()};
                 let error=run(&f.state,&id,input(),Some(&client),&bad).await.unwrap_err();
                 assert!(!error.1.contains("disposable-ai-key"));
             }
+            // Consent names the provider revision shown in status. Changing the
+            // endpoint must reject the old request before DNS or inference.
+            assert_eq!(f.request("GET","/api/v1/ai/status",Value::Null).await.body["revision"],1);
+            let changed=json!({"revision":1,"values":{"enabled":true,"api_url":"https://changed-provider.invalid/v1","model":"test-model","api_key":"replacement-key"}});
+            assert_eq!(f.request("POST","/api/v1/auth/platform-settings/ai",changed).await.status,StatusCode::NO_CONTENT);
+            let before=seen.lock().unwrap().len();
+            let stale=json!({"provider_revision":1,"service_id":f.service,"deployment_id":deployment,"question":"Explain failure","consent":true});
+            assert_eq!(f.request("POST","/api/v1/ai/analyses",stale).await.status,StatusCode::CONFLICT);
+            assert_eq!(seen.lock().unwrap().len(),before);
+            assert_eq!(f.request("GET","/api/v1/ai/status",Value::Null).await.body["revision"],2);
             let saved=run(&f.state,&id,input(),Some(&client),&c).await.unwrap();let analysis=saved["id"].as_str().unwrap();
             assert!(!seen.lock().unwrap()[0].to_string().contains("hidden-value"));assert!(!seen.lock().unwrap()[0].to_string().contains("password=secret"));assert!(seen.lock().unwrap()[0].get("tools").is_none());
             let cipher:Vec<u8>=sqlx::query_scalar("SELECT content_cipher FROM ai_analyses").fetch_one(&f.state.pool).await.unwrap();assert!(!String::from_utf8_lossy(&cipher).contains("missing dependency"));assert!(platform_settings::crypt(&f.state,&format!("ai-history:{}",Uuid::new_v4()),&cipher,false).is_err());

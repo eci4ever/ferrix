@@ -780,7 +780,9 @@ Provider error bodies are not returned or logged. Each user/organization pair is
 limited to ten analysis attempts per fifteen minutes; provider usage is billed to
 the configured platform account. There is no monetary budget integration.
 
-Assistant requires an explicit sharing acknowledgement before sending a question
+Consent is bound to the provider settings revision returned by /ai/status; stale
+requests are rejected before DNS/inference, and refreshed revisions clear the UI
+acknowledgement. Assistant requires an explicit sharing acknowledgement before sending a question
 and server-fetched logs to the configured provider. The UI names the provider host.
 Runtime logs reuse Docker ownership checks and a five-second read timeout.
 Deployment IDs are matched to the authorized service. Context uses at most 200
