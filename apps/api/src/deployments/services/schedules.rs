@@ -11,7 +11,11 @@ struct Policy {
     stop_cron: String,
     timezone: String,
 }
-fn next(cron: &str, zone: &str, now: DateTime<Utc>) -> Result<DateTime<Utc>, ApiError> {
+pub(in crate::deployments) fn next(
+    cron: &str,
+    zone: &str,
+    now: DateTime<Utc>,
+) -> Result<DateTime<Utc>, ApiError> {
     if cron.len() > 128 || cron.split_whitespace().count() != 5 {
         return Err(invalid("Use a five-field cron expression."));
     }

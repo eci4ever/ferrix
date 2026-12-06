@@ -1,5 +1,6 @@
 mod application_runtime;
 mod backups;
+mod container_jobs;
 mod container_security;
 mod github;
 mod image_scan;
@@ -67,6 +68,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(project_bundles::routes(state.clone()))
         .merge(observability::routes(state.clone()))
         .merge(terminal::routes(state.clone()))
+        .merge(container_jobs::routes(state.clone()))
         .merge(
             Router::new()
                 .route("/projects/{id}/environments", post(create_environment))
@@ -660,7 +662,10 @@ pub(crate) async fn run_service_schedule_worker(
     state: AppState,
     stop: tokio::sync::watch::Receiver<bool>,
 ) {
-    services::schedules::run(state, stop).await
+    tokio::join!(
+        services::schedules::run(state.clone(), stop.clone()),
+        container_jobs::run(state, stop)
+    );
 }
 
 /// AI reuses the same service and container ownership checks as the log viewer.

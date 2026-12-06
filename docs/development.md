@@ -825,3 +825,9 @@ are limited to one per 30 seconds across the installation. Failure retains the l
 confirmed version and marks it stale, disabling update eligibility until a successful
 check. Checking never installs an update; the existing password/MFA, backup and typed
 confirmation are still required.
+
+### Container command jobs
+
+Migration 0049 adds service-scoped job policies and history. See
+[Container scheduled jobs](container-jobs.md) for execution guarantees, GNU timeout
+requirements, manager-only browser access and isolated PostgreSQL/Docker tests.

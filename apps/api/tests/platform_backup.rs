@@ -121,6 +121,12 @@ async fn platform_backup_restores_records_offline_and_refuses_nonempty_targets()
     .execute(&pool)
     .await
     .unwrap();
+    let command_job = Uuid::new_v4();
+    let revision = Uuid::new_v4();
+    sqlx::query("INSERT INTO container_jobs(id,application_id,name,cron,timezone,enabled,config_cipher,revision,next_run_at) VALUES($1,$2,'Recovered job','* * * * *','UTC',true,$3,$4,now())")
+        .bind(command_job).bind(service).bind(vec![1u8]).bind(revision).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO container_job_runs(id,job_id,application_id,revision,config_cipher,trigger_kind,scheduled_at,status) VALUES($1,$2,$3,$4,$5,'cron',now(),'running')")
+        .bind(Uuid::new_v4()).bind(command_job).bind(service).bind(revision).bind(vec![1u8]).execute(&pool).await.unwrap();
     let (code, data, _) = call(&app, "POST", "/api/v1/platform/backup", &cookie, json!({})).await;
     assert_eq!(code, 200, "{data}");
     let directory = tempfile::tempdir().unwrap();
@@ -183,6 +189,23 @@ async fn platform_backup_restores_records_offline_and_refuses_nonempty_targets()
     .await
     .unwrap();
     assert!(!automated);
+    let (enabled, next): (bool, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as(&format!(
+        "SELECT enabled,next_run_at FROM {target}.container_jobs WHERE id=$1"
+    ))
+    .bind(command_job)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert!(!enabled);
+    assert!(next.is_none());
+    let status: String = sqlx::query_scalar(&format!(
+        "SELECT status FROM {target}.container_job_runs WHERE job_id=$1"
+    ))
+    .bind(command_job)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(status, "skipped");
     let sessions: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {target}.auth_sessions"))
         .fetch_one(&admin)
         .await

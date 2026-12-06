@@ -1,3 +1,5 @@
+import { ContainerJobs } from './container-jobs'
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
@@ -28,7 +30,11 @@ function useData<T>(path:string,poll=0){
  return {data:saved?.path===path?saved.value:null,error,setError,version,refresh:()=>setVersion(v=>v+1)}
 }
 type Run={id:string;operation:string;scheduled_at:string;status:string;message:string}
-export function SchedulePanel({serviceId}:{serviceId:string}){
+export function SchedulePanel({serviceId,refreshVersion=0}:{serviceId:string;refreshVersion?:number}){
+ const[tab,setTab]=useState('lifecycle')
+ return <Tabs value={tab} onValueChange={setTab}><TabsList aria-label="Schedule sections"><TabsTrigger value="lifecycle">Start / Stop</TabsTrigger><TabsTrigger value="jobs">Jobs</TabsTrigger></TabsList><TabsContent value="lifecycle"><LifecycleSchedulePanel serviceId={serviceId}/></TabsContent><TabsContent value="jobs"><ContainerJobs serviceId={serviceId} refreshVersion={refreshVersion}/></TabsContent></Tabs>
+}
+function LifecycleSchedulePanel({serviceId}:{serviceId:string}){
  const{data,error,setError,refresh,version}=useData<{policy:{enabled:boolean;start_cron:string;stop_cron:string;timezone:string;next_start_at?:string;next_stop_at?:string};runs:Run[]}>(`/services/${serviceId}/schedule`),[busy,setBusy]=useState(false)
  async function save(e:FormEvent<HTMLFormElement>){e.preventDefault();const form=new FormData(e.currentTarget);setBusy(true);try{await request(`/services/${serviceId}/schedule`,post({enabled:form.get('enabled')==='on',start_cron:form.get('start_cron'),stop_cron:form.get('stop_cron'),timezone:form.get('timezone')}));refresh()}catch(e){setError(e instanceof Error?e.message:'Could not save schedule.')}finally{setBusy(false)}}
  return <Card><CardHeader><CardTitle>Service schedule</CardTitle><CardDescription>Start/stop an already-deployed service. Busy operations retry for ten minutes; older missed occurrences are skipped. Schedules stop if their owner loses permission.</CardDescription></CardHeader><CardContent className="flex flex-col gap-4"><ErrorNotice error={error}/>{data?<><form key={version} onSubmit={save}><FieldGroup><Field><FieldLabel><Checkbox name="enabled" defaultChecked={data.policy.enabled} disabled={busy}/>Enable schedule</FieldLabel></Field>{(['start_cron','stop_cron','timezone'] as const).map(key=><Field key={key}><FieldLabel htmlFor={`schedule-${key}`}>{key==='start_cron'?'Start cron':key==='stop_cron'?'Stop cron':'Schedule timezone'}</FieldLabel><Input id={`schedule-${key}`} name={key} defaultValue={data.policy[key]} required maxLength={128} disabled={busy}/></Field>)}<FieldDescription>Five-field cron, e.g. 0 8 * * 1-5. Timezone: Asia/Kuala_Lumpur. Manual controls do not disable future runs.</FieldDescription><Button disabled={busy}>Save schedule</Button></FieldGroup></form><p className="text-sm">Next start: {data.policy.next_start_at??'Not scheduled'} · Next stop: {data.policy.next_stop_at??'Not scheduled'}</p><DataTable label="Scheduled operations" data={data.runs} columns={[{id:'operation',label:'Operation',value:r=>r.operation},{id:'scheduled',label:'Scheduled',value:r=>r.scheduled_at},{id:'status',label:'Status',value:r=>r.status},{id:'message',label:'Result',value:r=>r.message}]}/></>:null}<Button variant="outline" onClick={refresh} disabled={busy}>Refresh schedule</Button></CardContent></Card>
