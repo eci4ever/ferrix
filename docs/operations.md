@@ -177,3 +177,8 @@ this is an operational convenience, not a real-time scheduler. API keys
 need `read` for policy/history reads and both `manage` and `deploy` for edits, and remain
 restricted to their organization/project. Current account permissions are checked again
 when a job executes.
+
+## Container command jobs
+
+Service → Schedule → Jobs adds cron commands, bounded timeout, retries and encrypted
+run history alongside the existing Start / Stop policy. See [Container scheduled jobs](container-jobs.md) for image requirements, permissions, recovery and validation.

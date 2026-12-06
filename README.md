@@ -13,6 +13,7 @@ Website: [ferrix.nimfi.dev](https://ferrix.nimfi.dev) · License: [AGPL-3.0-only
 - Run PostgreSQL, MariaDB, MongoDB and Redis, with persistent application storage.
 - Configure automatic or custom domains with HTTPS and private LAN access.
 - Monitor resources, view logs and open service terminals.
+- Schedule container commands with cron, execution history, timeout and bounded retries.
 - Back up and restore supported services, with schedules and S3-compatible storage.
 - Manage organizations, resource assignments, API keys and two-factor authentication.
 - Provision student PHP applications with isolated databases on shared MariaDB.

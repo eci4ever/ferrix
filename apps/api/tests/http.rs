@@ -85,6 +85,12 @@ async fn liveness_and_unauthenticated_access() {
         .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")
         .unwrap());
     assert_eq!(get(&app, "/health", "").await.0, StatusCode::OK);
+    let jobs = "/api/v1/services/11111111-1111-4111-8111-111111111111/jobs";
+    assert_eq!(get(&app, jobs, "").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        post(&app, jobs, json!({}), "").await.0,
+        StatusCode::UNAUTHORIZED
+    );
     assert_eq!(
         get(&app, "/api/v1/releases/update", "").await.0,
         StatusCode::UNAUTHORIZED

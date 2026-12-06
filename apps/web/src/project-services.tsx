@@ -332,7 +332,7 @@ function ManagedService({ initial, projectId, canManage, canAdmin, refreshVersio
       <TabsContent value="database">{service.kind === 'application' && <PhpTemplateStatus serviceId={service.id} canManage={canAdmin} />}{service.database_engine === 'mariadb' && canAdmin ? <ManagedDatabases refreshVersion={refreshVersion} serviceId={service.id} environmentId={service.environment_id} /> : service.kind === 'application' && canManage ? <ApplicationDatabase serviceId={service.id} /> : null}</TabsContent>
       <TabsContent value="logs"><ServiceLogs serviceId={service.id} onClose={() => setTab('general')} /></TabsContent>
       <TabsContent value="monitoring"><ServiceMetrics serviceId={service.id} /></TabsContent>
-      {canAdmin?<TabsContent value="schedule"><SchedulePanel serviceId={service.id}/></TabsContent>:null}
+      {canAdmin?<TabsContent value="schedule"><SchedulePanel serviceId={service.id} refreshVersion={refreshVersion}/></TabsContent>:null}
 <TabsContent value="notes" forceMount hidden={tab !== 'notes'} className="data-[state=inactive]:hidden"><ServiceNotes serviceId={service.id} canManage={canManage} /></TabsContent>
     </Tabs>
   </>

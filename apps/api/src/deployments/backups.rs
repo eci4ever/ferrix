@@ -106,12 +106,12 @@ pub(super) async fn ensure_idle(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     service: Uuid,
 ) -> Result<(), ApiError> {
-    let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM database_jobs WHERE status IN ('queued','running') AND (application_id=$1 OR source_application_id=$1))")
+    let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM database_jobs WHERE status IN ('queued','running') AND (application_id=$1 OR source_application_id=$1)) OR EXISTS(SELECT 1 FROM container_job_runs WHERE application_id=$1 AND status='running')")
         .bind(service).fetch_one(&mut **tx).await?;
     if pending {
         return Err(ApiError(
             StatusCode::CONFLICT,
-            "Wait for backup or restore to finish before changing this service.",
+            "Wait for backup, restore or a running command job to finish before changing this service.",
         ));
     }
     Ok(())
@@ -685,7 +685,7 @@ pub(in crate::deployments) async fn cycle_for(
     policy::schedule_due(state, conn).await?;
     logical_policy::schedule_due(state, conn).await?;
     policy::prune_one(state, conn).await?;
-    let job: Option<Job> = sqlx::query_as("WITH next AS (SELECT j.id FROM database_jobs j LEFT JOIN deployments d ON d.id=j.deployment_id WHERE j.status='queued' AND ($1::uuid IS NULL OR j.id=$1) AND (j.operation='backup' OR d.status IN ('succeeded','failed') OR d.id IS NULL) ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED) UPDATE database_jobs j SET status='running',started_at=now() FROM next WHERE j.id=next.id RETURNING j.*")
+    let job: Option<Job> = sqlx::query_as("WITH next AS (SELECT j.id FROM database_jobs j LEFT JOIN deployments d ON d.id=j.deployment_id WHERE j.status='queued' AND NOT EXISTS(SELECT 1 FROM container_job_runs c WHERE c.status='running' AND (c.application_id=j.application_id OR c.application_id=j.source_application_id)) AND ($1::uuid IS NULL OR j.id=$1) AND (j.operation='backup' OR d.status IN ('succeeded','failed') OR d.id IS NULL) ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED) UPDATE database_jobs j SET status='running',started_at=now() FROM next WHERE j.id=next.id RETURNING j.*")
         .bind(only)
         .fetch_optional(&mut *conn).await.map_err(|_| "Could not claim database operation.")?;
     let Some(job) = job else {
