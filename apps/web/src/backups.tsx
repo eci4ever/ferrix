@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { BackupPolicy } from './backup-policy'
@@ -71,6 +71,7 @@ export function ServiceBackups({
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmBackup, setConfirmBackup] = useState(false)
+  const restoreTriggerId = useRef('')
   const [restoring, setRestoring] = useState<DatabaseJob | null>(null)
   const base = `/services/${serviceId}/backups`
   useEffect(() => {
@@ -302,7 +303,11 @@ export function ServiceBackups({
                               variant="outline"
                               size="sm"
                               disabled={busy || pending}
-                              onClick={() => setRestoring(job)}
+                              id={`restore-backup-${job.id}`}
+                              onClick={(event) => {
+                                restoreTriggerId.current = event.currentTarget.id
+                                setRestoring(job)
+                              }}
                             >
                               <RotateCcw data-icon="inline-start" />
                               Restore
@@ -323,7 +328,12 @@ export function ServiceBackups({
           if (!open && !busy) setRestoring(null)
         }}
       >
-        <DialogContent>
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            document.getElementById(restoreTriggerId.current)?.focus()
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{application ? 'Restore to a new stopped Application' : 'Restore to a new database'}</DialogTitle>
             <DialogDescription>
