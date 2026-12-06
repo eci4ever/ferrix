@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { Pause, Play, RefreshCw } from 'lucide-react'
 import { ApiRequestError, request } from '@/lib/api'
@@ -7,7 +8,7 @@ import { Button } from '@/components/ui/button'
 
 type Logs = { logs: string; truncated: boolean; checked_at: string }
 
-export function SwarmLogsDialog({ service, onClose }: { service: { id: string; name: string | null }; onClose: () => void }) {
+export function SwarmLogsDialog({ service, onCloseAutoFocus, onClose }: { onCloseAutoFocus: ComponentProps<typeof DialogContent>['onCloseAutoFocus']; service: { id: string; name: string | null }; onClose: () => void }) {
   const [data, setData] = useState<Logs | null>(null)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
@@ -53,7 +54,7 @@ export function SwarmLogsDialog({ service, onClose }: { service: { id: string; n
     return () => { controller.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', visible) }
   }, [service.id, refresh, paused])
   const text = data?.logs.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '') ?? ''
-  return <Dialog open onOpenChange={open => { if (!open) onClose() }}><DialogContent className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-4xl">
+  return <Dialog open onOpenChange={open => { if (!open) onClose() }}><DialogContent onCloseAutoFocus={onCloseAutoFocus} className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-4xl">
     <DialogHeader><DialogTitle>Logs: {service.name || service.id}</DialogTitle><DialogDescription>Recent stdout and stderr across this service’s tasks, requested up to 200 lines per task with timestamps. Snapshot limited to 64 KiB. Logs may contain application secrets; share carefully.</DialogDescription></DialogHeader>
     <p role="status" className="text-sm text-muted-foreground">{paused ? 'Auto-refresh paused.' : 'Auto-refresh on · checks again 3 seconds after each request while this tab is visible.'}{busy ? ' Fetching logs…' : ''}</p>
     {error && <Alert variant="destructive"><AlertTitle>Service logs unavailable</AlertTitle><AlertDescription>{error}{data ? ' Showing the last successful snapshot.' : ''}</AlertDescription></Alert>}
