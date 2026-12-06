@@ -156,6 +156,8 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
   const [invitationToken, setInvitationToken] = useState('')
   const [invitationDelivery, setInvitationDelivery] = useState('')
   const [delivery, setDelivery] = useState('')
+  const deleteOrganizationTrigger = useRef<HTMLButtonElement>(null)
+  const restoreDeleteOrganizationFocus = useRef(false)
   const [operation, setOperation] = useState<Operation | null>(null)
   const { busy, message, setMessage, action } = useActions(async () => { await refresh(); setVersion(value => value + 1) })
   useEffect(() => {
@@ -221,11 +223,17 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
     </Section> : null}
     <Section title="Organization access" description="After deletion, your current session switches to another organization you belong to, preferring the default. If none remains, you are signed out. Other sessions using the deleted organization are signed out. Leaving still signs out sessions using this organization.">
       <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={() => open({ title: 'Leave organization?', description: 'Removes your membership. A sole owner must transfer ownership first.', path: 'organizations/leave', kind: 'confirm' })}>Leave organization</Button>
-      {identity.role === 'owner' ? <Button variant="destructive" disabled={busy || !profile || profile.is_default} title={profile?.is_default ? 'The default organization cannot be deleted' : undefined} onClick={() => open({ title: 'Delete organization?', description: 'Permanently deletes this organization, its memberships and invitations. All projects must be deleted first. User accounts are retained. Your session switches to another organization you belong to, preferring the default, or signs out if none remains.', path: 'organizations/delete', kind: 'delete', confirmation: profile?.name })}>Delete organization</Button> : null}</div>
+      {identity.role === 'owner' ? <Button ref={deleteOrganizationTrigger} variant="destructive" disabled={busy || !profile || profile.is_default} title={profile?.is_default ? 'The default organization cannot be deleted' : undefined} onClick={() => { restoreDeleteOrganizationFocus.current = true; open({ title: 'Delete organization?', description: 'Permanently deletes this organization, its memberships and invitations. All projects must be deleted first. User accounts are retained. Your session switches to another organization you belong to, preferring the default, or signs out if none remains.', path: 'organizations/delete', kind: 'delete', confirmation: profile?.name }) }}>Delete organization</Button> : null}</div>
       {profile?.is_default ? <p className="text-sm text-muted-foreground">The default organization cannot be deleted.</p> : null}
     </Section>
       </TabsContent>
     </Tabs>
-    <OperationDialog operation={operation} busy={busy} message={message} close={() => setOperation(null)} submit={async body => { if (!operation) return; const result = await action(operation.path, body); if (result) { if (result.token) { setToken(result.token); setDelivery(deliveryMessage(result)) }; setOperation(null) } }} />
+    <OperationDialog onCloseAutoFocus={event => {
+      if (restoreDeleteOrganizationFocus.current) {
+        event.preventDefault()
+        restoreDeleteOrganizationFocus.current = false
+        deleteOrganizationTrigger.current?.focus()
+      }
+    }} operation={operation} busy={busy} message={message} close={() => setOperation(null)} submit={async body => { if (!operation) return; const result = await action(operation.path, body); if (result) { if (result.token) { setToken(result.token); setDelivery(deliveryMessage(result)) }; setOperation(null) } }} />
   </div>
 }
