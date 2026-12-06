@@ -1,5 +1,5 @@
 import type { OrganizationUrl } from '@/lib/list-search'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import type { Identity } from './auth'
@@ -34,7 +34,12 @@ export function PlatformOrganizationDetail({ organizationId, identity, refreshVe
     request<Detail>(base, { signal: abort.signal }).then(value => { if (!abort.signal.aborted) setDetail(value) }).catch(reason => { if (!abort.signal.aborted) { setDetail(null); setError(reason.message) } })
     return () => abort.abort()
   }, [admin, base, refreshVersion, version])
-  function open(value: Operation) { setDialogError(''); setOperation(value) }
+  const operationTriggerId = useRef('')
+  function open(value: Operation, triggerId: string) {
+    operationTriggerId.current = triggerId
+    setDialogError('')
+    setOperation(value)
+  }
   async function save(path: string, body: object, invitation = false) {
     setBusy(true); setDialogError(''); setMessage('')
     try {
@@ -72,15 +77,18 @@ export function PlatformOrganizationDetail({ organizationId, identity, refreshVe
       <TabsContent value="members"><PagedTable<Member> pagedUrl={url} label="Organization members" path={`${base}/members`} roles refreshVersion={refreshVersion + version} columns={[
         { id: 'name', label: 'Member', value: member => `${member.name} ${member.email}`, cell: member => <div><p>{member.name}</p><p className="text-xs text-muted-foreground">{member.email}</p></div> },
         { id: 'role', label: 'Role', value: member => member.role }, { id: 'status', label: 'Status', cell: member => <Badge variant="outline">{member.banned ? 'Banned' : 'Active'}</Badge> },
-        { id: 'actions', label: 'Actions', cell: member => <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy || member.banned} onClick={() => open({ kind: 'role', member })} aria-label={`Change role for ${member.email}`}>Change role</Button><Button variant="outline" disabled={busy || (member.id === identity.user_id && organizationId === identity.organization_id)} onClick={() => open({ kind: 'remove', member })} aria-label={`Remove ${member.email}`}>Remove</Button></div> },
+        { id: 'actions', label: 'Actions', cell: member => <div className="flex flex-wrap gap-2"><Button id={`platform-org-role-${member.id}`} variant="outline" disabled={busy || member.banned} onClick={event => open({ kind: 'role', member }, event.currentTarget.id)} aria-label={`Change role for ${member.email}`}>Change role</Button><Button id={`platform-org-remove-${member.id}`} variant="outline" disabled={busy || (member.id === identity.user_id && organizationId === identity.organization_id)} onClick={event => open({ kind: 'remove', member }, event.currentTarget.id)} aria-label={`Remove ${member.email}`}>Remove</Button></div> },
       ]} /></TabsContent>
-      <TabsContent value="invitations" className="space-y-4"><p className="text-sm text-muted-foreground">Invitation history includes accepted, expired, cancelled and rejected invitations. Pending tokens expire after two days. Sending and regenerating attempt email delivery using Platform Settings.</p><Button disabled={busy} onClick={() => open({ kind: 'invite' })}>Invite member</Button><PagedTable<Invitation> pagedUrl={url} label="Organization invitations" path={`${base}/invitations`} roles statuses refreshVersion={refreshVersion + version} columns={[
+      <TabsContent value="invitations" className="space-y-4"><p className="text-sm text-muted-foreground">Invitation history includes accepted, expired, cancelled and rejected invitations. Pending tokens expire after two days. Sending and regenerating attempt email delivery using Platform Settings.</p><Button id="platform-org-invite" disabled={busy} onClick={event => open({ kind: 'invite' }, event.currentTarget.id)}>Invite member</Button><PagedTable<Invitation> pagedUrl={url} label="Organization invitations" path={`${base}/invitations`} roles statuses refreshVersion={refreshVersion + version} columns={[
         { id: 'email', label: 'Email', value: invite => invite.email }, { id: 'status', label: 'Status', cell: invite => invite.status ?? 'pending' }, { id: 'inviter', label: 'Invited by', cell: invite => invite.inviter_name ?? 'Unknown' }, { id: 'delivery', label: 'Email delivery', cell: invite => invite.delivery_status ?? 'unknown' }, { id: 'role', label: 'Role', value: invite => invite.role }, { id: 'expires', label: 'Expires', cell: invite => <time dateTime={invite.expires_at}>{new Date(invite.expires_at).toLocaleString()}</time> },
-        { id: 'actions', label: 'Actions', cell: invitation => <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy || (!!invitation.status && !['pending','expired'].includes(invitation.status))} onClick={() => open({ kind: 'renew', invitation })}>Regenerate</Button><Button variant="outline" disabled={busy || (!!invitation.status && invitation.status !== 'pending')} onClick={() => open({ kind: 'revoke', invitation })}>Cancel invitation</Button></div> },
+        { id: 'actions', label: 'Actions', cell: invitation => <div className="flex flex-wrap gap-2"><Button id={`platform-org-renew-${invitation.id}`} variant="outline" disabled={busy || (!!invitation.status && !['pending','expired'].includes(invitation.status))} onClick={event => open({ kind: 'renew', invitation }, event.currentTarget.id)}>Regenerate</Button><Button id={`platform-org-revoke-${invitation.id}`} variant="outline" disabled={busy || (!!invitation.status && invitation.status !== 'pending')} onClick={event => open({ kind: 'revoke', invitation }, event.currentTarget.id)}>Cancel invitation</Button></div> },
       ]} /></TabsContent>
       <TabsContent value="activity"><ActivityPage urlState={url.state} onUrlChange={url.onChange} key={organizationId} identity={identity} organizationId={organizationId} refreshVersion={refreshVersion + version} /></TabsContent>
     </Tabs>}
-    <FormDialog open={!!operation} onOpenChange={value => { if (!value) setOperation(null) }} title={operation?.kind === 'invite' ? 'Invite member' : operation?.kind === 'role' ? 'Change member role' : operation?.kind === 'remove' ? 'Remove member?' : operation?.kind === 'renew' ? 'Regenerate invitation?' : 'Cancel invitation?'} description={operation?.kind === 'remove' ? 'Removes only this membership and sessions using this organization. The last owner and platform administrator access are protected.' : operation?.kind === 'renew' ? 'Invalidates the old token and attempts to email a replacement valid for two days.' : 'Changes apply only to this organization and require recent identity verification.'} busy={busy}>
+    <FormDialog onCloseAutoFocus={event => {
+      event.preventDefault()
+      document.getElementById(operationTriggerId.current)?.focus()
+    }} open={!!operation} onOpenChange={value => { if (!value) setOperation(null) }} title={operation?.kind === 'invite' ? 'Invite member' : operation?.kind === 'role' ? 'Change member role' : operation?.kind === 'remove' ? 'Remove member?' : operation?.kind === 'renew' ? 'Regenerate invitation?' : 'Cancel invitation?'} description={operation?.kind === 'remove' ? 'Removes only this membership and sessions using this organization. The last owner and platform administrator access are protected.' : operation?.kind === 'renew' ? 'Invalidates the old token and attempts to email a replacement valid for two days.' : 'Changes apply only to this organization and require recent identity verification.'} busy={busy}>
       {dialogError ? <Alert variant="destructive"><AlertTitle>Action could not be completed</AlertTitle><AlertDescription>{dialogError}</AlertDescription></Alert> : null}
       {operation ? <form className="space-y-4" onSubmit={event => void submit(event)}>
         {operation.kind === 'invite' ? <Field><FieldLabel htmlFor="detail-invite-email">Invitation email</FieldLabel><Input id="detail-invite-email" name="email" type="email" maxLength={254} required disabled={busy} /></Field> : null}
