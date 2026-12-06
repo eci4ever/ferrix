@@ -38,7 +38,7 @@ pub struct AppState {
 
 pub fn router(state: AppState) -> Router {
     let monitor = monitoring::start();
-    let release_cache = releases::start();
+    let (release_cache, release_checker) = releases::start();
     let protected = Router::new()
         .merge(ai::routes())
         .merge(notifications::routes())
@@ -84,10 +84,15 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/server-time", get(server_time::get))
         .route("/api/v1/releases/latest", get(releases::get))
         .route(
+            "/api/v1/releases/check",
+            axum::routing::post(releases::check),
+        )
+        .route(
             "/api/v1/releases/update",
             get(self_update::status).post(self_update::start),
         )
         .layer(axum::Extension(release_cache))
+        .layer(axum::Extension(release_checker))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             auth::sessions::identify,

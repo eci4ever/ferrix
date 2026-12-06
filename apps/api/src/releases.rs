@@ -2,8 +2,11 @@
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
-use tokio::sync::watch;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::sync::{Mutex, watch};
 
 use crate::{ApiError, auth::Identity};
 
@@ -78,45 +81,84 @@ fn stable_version(tag: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(version)
 }
 
-pub(crate) fn start() -> watch::Receiver<ReleaseStatus> {
-    let (sender, receiver) = watch::channel(ReleaseStatus::initial());
-    tokio::spawn(async move {
-        let client = match reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("Ferrix/", env!("CARGO_PKG_VERSION")))
-            .build()
-        {
-            Ok(client) => client,
-            Err(error) => {
-                tracing::warn!(%error, "Release checker could not start");
-                sender.send_modify(|status| status.check_failed = true);
-                return;
+// One installation-wide gate serializes scheduled/manual checks and bounds GitHub traffic.
+#[derive(Clone)]
+pub(crate) struct Checker(Arc<CheckerInner>);
+struct CheckerInner {
+    sender: watch::Sender<ReleaseStatus>,
+    attempted: Mutex<Option<Instant>>,
+}
+const MANUAL_INTERVAL: Duration = Duration::from_secs(30);
+
+impl Checker {
+    async fn refresh(&self, manual: bool, endpoint: &str) -> Result<ReleaseStatus, ApiError> {
+        let mut attempted = self.0.attempted.try_lock().map_err(|_| {
+            ApiError(
+                axum::http::StatusCode::TOO_MANY_REQUESTS,
+                "A release check is already running. Try again shortly.",
+            )
+        })?;
+        if manual && attempted.is_some_and(|at| at.elapsed() < MANUAL_INTERVAL) {
+            return Err(ApiError(
+                axum::http::StatusCode::TOO_MANY_REQUESTS,
+                "Please wait 30 seconds between release checks.",
+            ));
+        }
+        *attempted = Some(Instant::now());
+        let result = async {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(concat!("Ferrix/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .map_err(|error| error.to_string())?;
+            let release = fetch(&client, endpoint).await?;
+            let mut next = self.0.sender.borrow().clone();
+            next.apply(release).map_err(str::to_owned)?;
+            Ok::<_, String>(next)
+        }
+        .await;
+        match result {
+            Ok(next) => {
+                self.0.sender.send_replace(next);
             }
-        };
+            Err(error) => {
+                tracing::warn!(%error, "Stable release check failed; retaining cached release");
+                self.0
+                    .sender
+                    .send_modify(|status| status.check_failed = true);
+            }
+        }
+        Ok(self.0.sender.borrow().clone())
+    }
+}
+
+pub(crate) fn start() -> (watch::Receiver<ReleaseStatus>, Checker) {
+    let (sender, receiver) = watch::channel(ReleaseStatus::initial());
+    let checker = Checker(Arc::new(CheckerInner {
+        sender,
+        attempted: Mutex::new(None),
+    }));
+    let worker = checker.clone();
+    tokio::spawn(async move {
         let mut ticks = tokio::time::interval(INTERVAL);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
-                _ = sender.closed() => break,
-                _ = ticks.tick() => {
-                    let result = fetch(&client, ENDPOINT).await.and_then(|release| {
-                        let mut next = sender.borrow().clone();
-                        next.apply(release).map_err(str::to_owned)?;
-                        Ok(next)
-                    });
-                    match result {
-                        Ok(next) => { sender.send_replace(next); }
-                        Err(error) => {
-                            tracing::warn!(%error, "Stable release check failed; retaining cached release");
-                            sender.send_modify(|status| status.check_failed = true);
-                        }
-                    }
-                }
+                _ = worker.0.sender.closed() => break,
+                _ = ticks.tick() => { let _ = worker.refresh(false, ENDPOINT).await; }
             }
         }
     });
-    receiver
+    (receiver, checker)
+}
+
+pub(crate) async fn check(
+    Extension(checker): Extension<Checker>,
+    identity: Identity,
+) -> Result<Json<ReleaseStatus>, ApiError> {
+    identity.admin()?;
+    Ok(Json(checker.refresh(true, ENDPOINT).await?))
 }
 
 async fn fetch(client: &reqwest::Client, endpoint: &str) -> Result<GithubRelease, String> {
@@ -238,6 +280,75 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn manual_checks_refresh_shared_cache_and_throttle_failures_and_overlap() {
+        use axum::{Router, routing::get};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new()
+            .route("/latest", get(|| async { Json(serde_json::json!({"tag_name":"v99.0.0", "draft":false, "prerelease":false})) }))
+            .route("/failed", get(|| async { axum::http::StatusCode::BAD_GATEWAY }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let (sender, cache) = watch::channel(ReleaseStatus::initial());
+        let checker = Checker(Arc::new(CheckerInner {
+            sender,
+            attempted: Mutex::new(None),
+        }));
+        let status = checker
+            .refresh(true, &format!("{base}/latest"))
+            .await
+            .unwrap();
+        assert!(status.update_available);
+        assert_eq!(cache.borrow().latest_version.as_deref(), Some("99.0.0"));
+        let checked_at = status.checked_at;
+        assert_eq!(
+            checker
+                .refresh(true, &format!("{base}/failed"))
+                .await
+                .err()
+                .unwrap()
+                .0,
+            axum::http::StatusCode::TOO_MANY_REQUESTS
+        );
+        let mut gate = checker.0.attempted.lock().await;
+        assert_eq!(
+            checker
+                .refresh(true, &format!("{base}/latest"))
+                .await
+                .err()
+                .unwrap()
+                .0,
+            axum::http::StatusCode::TOO_MANY_REQUESTS
+        );
+        *gate = Some(Instant::now() - MANUAL_INTERVAL);
+        drop(gate);
+        let status = checker
+            .refresh(true, &format!("{base}/failed"))
+            .await
+            .unwrap();
+        assert!(status.check_failed);
+        assert_eq!(status.checked_at, checked_at);
+        assert_eq!(cache.borrow().latest_version.as_deref(), Some("99.0.0"));
+        assert_eq!(
+            checker
+                .refresh(true, &format!("{base}/latest"))
+                .await
+                .err()
+                .unwrap()
+                .0,
+            axum::http::StatusCode::TOO_MANY_REQUESTS
+        );
+        *checker.0.attempted.lock().await = Some(Instant::now() - MANUAL_INTERVAL);
+        assert!(
+            !checker
+                .refresh(true, &format!("{base}/latest"))
+                .await
+                .unwrap()
+                .check_failed
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn only_platform_admin_can_read_release_status() {
         let (_, cache) = watch::channel(ReleaseStatus::initial());
         let mut identity = Identity {
@@ -260,7 +371,31 @@ mod tests {
                 .0,
             axum::http::StatusCode::FORBIDDEN
         );
+        let (sender, _) = watch::channel(ReleaseStatus::initial());
+        let checker = Checker(Arc::new(CheckerInner {
+            sender,
+            attempted: Mutex::new(None),
+        }));
+        assert_eq!(
+            check(Extension(checker.clone()), identity.clone())
+                .await
+                .err()
+                .unwrap()
+                .0,
+            axum::http::StatusCode::FORBIDDEN
+        );
+        assert!(checker.0.attempted.lock().await.is_none());
         identity.system_role = "admin".into();
+        // An admin reaches the gate; no external request is needed in this permission test.
+        *checker.0.attempted.lock().await = Some(Instant::now());
+        assert_eq!(
+            check(Extension(checker), identity.clone())
+                .await
+                .err()
+                .unwrap()
+                .0,
+            axum::http::StatusCode::TOO_MANY_REQUESTS
+        );
         assert!(get(Extension(cache), identity).await.is_ok());
     }
 }

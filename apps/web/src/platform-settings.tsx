@@ -1,3 +1,4 @@
+import { FerrixUpdates } from '@/components/ferrix-updates'
 import { AIProviderSettings } from './ai-provider-settings'
 import { IngressSettings } from './ingress-settings'
 import { PlatformBackup, DiskAlert } from './operations'
@@ -80,7 +81,7 @@ export function PlatformSettings({ admin, refreshVersion, refresh }: { admin: bo
       <TabsContent value="ai"><AIProviderSettings refreshVersion={refreshVersion} refresh={refresh}/></TabsContent>
       <TabsContent value="ingress"><IngressSettings refreshVersion={refreshVersion} refresh={refresh}/></TabsContent>
       <TabsContent value="recovery"><PlatformBackup/></TabsContent>
-      <TabsContent value="timezone"><DiskAlert/><Card><CardHeader><CardTitle><h2>Platform timezone</h2></CardTitle><CardDescription>Controls the server clock shown throughout Ferrix. Scheduled backups retain their own timezone.</CardDescription></CardHeader><CardContent>
+      <TabsContent value="timezone" className="flex flex-col gap-6"><FerrixUpdates/><DiskAlert/><Card><CardHeader><CardTitle><h2>Platform timezone</h2></CardTitle><CardDescription>Controls the server clock shown throughout Ferrix. Scheduled backups retain their own timezone.</CardDescription></CardHeader><CardContent>
         <form key={settings.timezone.revision} className="flex max-w-xl flex-col gap-4" onSubmit={event => void save('timezone', event)}><fieldset disabled={busy}><Field><FieldLabel htmlFor="platform-timezone">Timezone</FieldLabel><NativeSelect id="platform-timezone" name="timezone" defaultValue={String(settings.timezone.timezone)}><NativeSelectOption value="">Server default</NativeSelectOption>{settings.timezones.map(zone => <NativeSelectOption key={zone} value={zone}>{zone}</NativeSelectOption>)}</NativeSelect><FieldDescription>Current effective timezone: {settings.timezone.effective_timezone}</FieldDescription></Field></fieldset><Button disabled={busy} className="self-start">Save timezone</Button></form>
       </CardContent></Card></TabsContent>
       {(['email', 'social'] as const).map(section => <TabsContent key={section} value={section}><Card><CardHeader><CardTitle><h2>{section === 'email' ? 'Email configuration' : 'Social login configuration'}</h2></CardTitle><CardDescription>{section === 'email' ? 'Choose Google App Password, Resend or SMTP to send new and regenerated invitations. Save a sender address and provider credentials to enable delivery. Tokens remain available if delivery fails.' : 'Save Google and GitHub credentials for future sign-in support. OAuth is not active yet.'}</CardDescription></CardHeader><CardContent>
