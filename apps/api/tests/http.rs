@@ -94,6 +94,23 @@ async fn liveness_and_unauthenticated_access() {
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
+        post(&app, "/api/v1/releases/check", json!({}), "").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/v1/releases/check",
+            json!({}),
+            "",
+            Some("https://evil.example")
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
         get(&app, "/api/v1/releases/latest", "").await.0,
         StatusCode::UNAUTHORIZED
     );
@@ -498,6 +515,12 @@ async fn postgres_auth_security_and_tenant_isolation() {
     );
     let (_, member_id, _) = get(&app, "/api/v1/auth/session", &member).await;
     assert_eq!(member_id["system_role"], "user");
+    assert_eq!(
+        post(&app, "/api/v1/releases/check", json!({}), &member)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(
         get(&app, "/api/v1/monitoring", &member).await.0,
         StatusCode::OK

@@ -812,3 +812,16 @@ cargo test -p ferrix-api --lib ai::tests -- --include-ignored
 
 The frontend regressions are in apps/web/e2e/ai.spec.ts and exercise consent,
 read-only results, History/Refresh, mobile layout and admin-only provider forms.
+
+### Manual release checks
+
+Platform administrators can open **Platform Settings → General → Ferrix updates**
+and click **Check for updates**. This refreshes the installation-wide release cache
+used by the updater without restarting Ferrix. The sidebar only shows the running
+version; update controls are in Settings. `POST /api/v1/releases/check` requires an
+admin session and the normal same-origin mutation checks. Scheduled discovery still
+runs every six hours. Checks are serialized and manual attempts (including failures)
+are limited to one per 30 seconds across the installation. Failure retains the last
+confirmed version and marks it stale, disabling update eligibility until a successful
+check. Checking never installs an update; the existing password/MFA, backup and typed
+confirmation are still required.
