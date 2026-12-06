@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { BackupPolicy } from './backup-policy'
 import { DatabaseBackup, RotateCcw } from 'lucide-react'
 import { request } from '@/lib/api'
-import { DataTable } from '@/components/data-table'
+import { DataTable, type DataColumn } from '@/components/data-table'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -140,6 +140,116 @@ export function ServiceBackups({
       )
     })
   }
+  // Keep row buttons mounted when polling refreshes the backup history.
+  const historyColumns = useMemo<DataColumn<DatabaseJob>[]>(() => [
+    {
+      id: 'operation',
+      label: 'Operation',
+      value: (job) => job.operation,
+      cell: (job) =>
+        job.operation === 'backup' ? (job.scheduled_for ? 'Scheduled backup' : 'Backup') : 'Restore',
+    },
+    {
+      id: 'status',
+      label: 'Status',
+      value: (job) => job.status,
+      cell: (job) => (
+        <Badge
+          variant={
+            job.status === 'failed'
+              ? 'destructive'
+              : job.status === 'succeeded'
+                ? 'secondary'
+                : 'outline'
+          }
+        >
+          {job.status}
+        </Badge>
+      ),
+    },
+    {
+      id: 'storage', label: 'Storage', value: (job) => job.pruned_at ? 'Removed' : job.pruning ? 'Removal pending' : job.storage ?? 'local', cell: (job) => job.pruned_at ? 'Removed by retention' : job.pruning ? 'Removal pending' : job.storage === 's3' ? 'Local + S3' : 'Local',
+    },
+    {
+      id: 'created',
+      label: 'Created',
+      value: (job) => job.created_at,
+      cell: (job) => (
+        <time dateTime={job.created_at}>
+          {new Date(job.created_at).toLocaleString()}
+        </time>
+      ),
+    },
+    {
+      id: 'size',
+      label: 'Size',
+      value: (job) => String(job.size_bytes ?? 0).padStart(20, '0'),
+      cell: (job) =>
+        job.size_bytes === null
+          ? '—'
+          : job.size_bytes < 1024 * 1024
+            ? `${(job.size_bytes / 1024).toFixed(1)} KiB`
+            : `${(job.size_bytes / 1024 / 1024).toFixed(2)} MiB`,
+    },
+    { id: 'checksum', label: 'SHA-256', value: job => job.sha256 ?? '', cell: job => job.sha256 ? <span className="block max-w-32 truncate font-mono" title={job.sha256}>{job.sha256}</span> : '—' },
+    {
+      id: 'progress',
+      label: 'Progress',
+      value: (job) => job.message,
+      cell: (job) => (
+        <span className="whitespace-normal">{job.message}{job.retention_error ? <span className="block text-destructive">{job.retention_error}</span> : null}</span>
+      ),
+    },
+    {
+      id: 'service',
+      label: 'Service',
+      value: (job) => job.service_name,
+      cell: (job) =>
+        job.operation === 'restore' ? (
+          <Button asChild variant="link" size="sm">
+            <Link
+              to="/projects/$projectId/services/$serviceId"
+              params={{
+                projectId: job.project_id,
+                serviceId: job.application_id,
+              }}
+            >
+              {job.service_name}
+            </Link>
+          </Button>
+        ) : (
+          job.service_name
+        ),
+    },
+    ...(canManage
+      ? [
+          {
+            id: 'restore',
+            label: 'Restore',
+            cell: (job: DatabaseJob) =>
+              job.operation === 'backup' &&
+              job.status === 'succeeded' &&
+              !job.pruning && !job.pruned_at &&
+              job.application_id === serviceId ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || pending}
+                  id={`restore-backup-${job.id}`}
+                  onClick={(event) => {
+                    restoreTriggerId.current = event.currentTarget.id
+                    setRestoring(job)
+                  }}
+                >
+                  <RotateCcw data-icon="inline-start" />
+                  Restore
+                </Button>
+              ) : null,
+          },
+        ]
+      : []),
+  ], [busy, canManage, pending, serviceId])
+
   return (
     <div className="flex flex-col gap-4">
       {error || pollError ? (
@@ -209,114 +319,7 @@ export function ServiceBackups({
               label="Backup history"
               data={jobs}
               initialSorting={[{ id: 'created', desc: true }]}
-              columns={[
-                {
-                  id: 'operation',
-                  label: 'Operation',
-                  value: (job) => job.operation,
-                  cell: (job) =>
-                    job.operation === 'backup' ? (job.scheduled_for ? 'Scheduled backup' : 'Backup') : 'Restore',
-                },
-                {
-                  id: 'status',
-                  label: 'Status',
-                  value: (job) => job.status,
-                  cell: (job) => (
-                    <Badge
-                      variant={
-                        job.status === 'failed'
-                          ? 'destructive'
-                          : job.status === 'succeeded'
-                            ? 'secondary'
-                            : 'outline'
-                      }
-                    >
-                      {job.status}
-                    </Badge>
-                  ),
-                },
-                {
-                  id: 'storage', label: 'Storage', value: (job) => job.pruned_at ? 'Removed' : job.pruning ? 'Removal pending' : job.storage ?? 'local', cell: (job) => job.pruned_at ? 'Removed by retention' : job.pruning ? 'Removal pending' : job.storage === 's3' ? 'Local + S3' : 'Local',
-                },
-                {
-                  id: 'created',
-                  label: 'Created',
-                  value: (job) => job.created_at,
-                  cell: (job) => (
-                    <time dateTime={job.created_at}>
-                      {new Date(job.created_at).toLocaleString()}
-                    </time>
-                  ),
-                },
-                {
-                  id: 'size',
-                  label: 'Size',
-                  value: (job) => String(job.size_bytes ?? 0).padStart(20, '0'),
-                  cell: (job) =>
-                    job.size_bytes === null
-                      ? '—'
-                      : job.size_bytes < 1024 * 1024
-                        ? `${(job.size_bytes / 1024).toFixed(1)} KiB`
-                        : `${(job.size_bytes / 1024 / 1024).toFixed(2)} MiB`,
-                },
-                { id: 'checksum', label: 'SHA-256', value: job => job.sha256 ?? '', cell: job => job.sha256 ? <span className="block max-w-32 truncate font-mono" title={job.sha256}>{job.sha256}</span> : '—' },
-                {
-                  id: 'progress',
-                  label: 'Progress',
-                  value: (job) => job.message,
-                  cell: (job) => (
-                    <span className="whitespace-normal">{job.message}{job.retention_error ? <span className="block text-destructive">{job.retention_error}</span> : null}</span>
-                  ),
-                },
-                {
-                  id: 'service',
-                  label: 'Service',
-                  value: (job) => job.service_name,
-                  cell: (job) =>
-                    job.operation === 'restore' ? (
-                      <Button asChild variant="link" size="sm">
-                        <Link
-                          to="/projects/$projectId/services/$serviceId"
-                          params={{
-                            projectId: job.project_id,
-                            serviceId: job.application_id,
-                          }}
-                        >
-                          {job.service_name}
-                        </Link>
-                      </Button>
-                    ) : (
-                      job.service_name
-                    ),
-                },
-                ...(canManage
-                  ? [
-                      {
-                        id: 'restore',
-                        label: 'Restore',
-                        cell: (job: DatabaseJob) =>
-                          job.operation === 'backup' &&
-                          job.status === 'succeeded' &&
-                          !job.pruning && !job.pruned_at &&
-                          job.application_id === serviceId ? (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={busy || pending}
-                              id={`restore-backup-${job.id}`}
-                              onClick={(event) => {
-                                restoreTriggerId.current = event.currentTarget.id
-                                setRestoring(job)
-                              }}
-                            >
-                              <RotateCcw data-icon="inline-start" />
-                              Restore
-                            </Button>
-                          ) : null,
-                      },
-                    ]
-                  : []),
-              ]}
+              columns={historyColumns}
             />
           )}
         </CardContent>
