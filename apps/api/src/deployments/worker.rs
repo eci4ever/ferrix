@@ -146,7 +146,7 @@ pub(super) async fn execute(
             "Resolving the configured local database image…",
         )
         .await?;
-        state.docker.inspect_image(image_id).await.map_err(|_| "The selected local MariaDB image is unavailable. Load the image into Docker and retry.")?
+        state.docker.inspect_image(image_id).await.map_err(|_| "The selected local database image is unavailable. Load the image into Docker and retry.")?
     } else if job.source_upload_id.is_some() {
         super::uploads::build_image(state, conn, job).await?
     } else if job.source_cipher.is_some() {

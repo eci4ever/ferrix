@@ -31,6 +31,7 @@ for (const kind of ['application','database']) test(`${kind} security configurat
   await page.getByRole('button',{name:'Configuration',exact:true}).click()
   if(kind==='application')await page.getByRole('button',{name:'Advanced runtime settings'}).click()
   await page.getByLabel('Stop grace period (seconds)',{exact:true}).fill('23')
+  if(kind==='database')await page.getByLabel('PostgreSQL image ID',{exact:true}).fill('sha256:'+'a'.repeat(64))
   if(kind==='application') {
     await page.getByLabel('Health check',{exact:true}).selectOption('http')
     await page.getByLabel('HTTP readiness path',{exact:true}).fill('/ready')
@@ -44,6 +45,7 @@ for (const kind of ['application','database']) test(`${kind} security configurat
   await expect(page.getByLabel('Stop grace period (seconds)',{exact:true})).toHaveValue('23')
   await page.getByRole('button',{name:'Save configuration',exact:true}).click()
   expect(saved).toMatchObject({stop_grace_seconds:23,non_root_user:'10001:10001',read_only_rootfs:true})
+  if(kind==='database')expect(saved).toMatchObject({image_id:'sha256:'+'a'.repeat(64)})
   if(kind==='application')expect(saved).toMatchObject({readiness:{mode:'http',path:'/ready',timeout_seconds:45,command:[]}})
   await page.getByRole('tab',{name:'Deployments',exact:true}).click()
   await page.getByRole('button',{name:'Image scan: Blocked',exact:true}).click()
