@@ -38,3 +38,20 @@ Before updating a production database:
 5. Verify data fingerprints and database readiness before restarting applications. Check their database-dependent pages and existing domains.
 
 Keep the previous image, private configuration backup and data backups until the update is accepted. Restoring a cold archive requires stopping all writers and the database first; do not overwrite an active data directory.
+
+## Registry publication
+
+The **Database images** workflow builds all four `linux/amd64` targets on a native
+amd64 runner. It runs the same fixable HIGH/CRITICAL vulnerability gate used by
+Ferrix, then checks initialization, persisted restart and independent restore.
+Only passing images are pushed to `ghcr.io/eci4ever/ferrix-database-<engine>`.
+The tested image is tagged and pushed without rebuilding.
+
+Trigger publication with a `db-images-*` Git tag (or run the workflow manually
+once available on the default branch). Version tags use the source commit's
+first 12 hex characters; an existing version is never intentionally overwritten.
+Each job retains its scan report and immutable registry reference. New GHCR
+packages must be public before selecting their digests as Ferrix defaults; verify
+an anonymous pull from a Docker configuration without credentials.
+
+Publication does not update running database containers or the Ferrix release.
