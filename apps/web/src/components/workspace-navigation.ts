@@ -1,4 +1,4 @@
-import { Bot, Activity, Box, Folder, House, Settings, Users, UserRoundCog } from 'lucide-react'
+import { BookOpen, Bot, Activity, Box, Folder, House, Settings, Users, UserRoundCog } from 'lucide-react'
 import type { Identity } from '@/auth'
 import type { NavigationItem } from '@/components/nav-main'
 
@@ -8,5 +8,6 @@ export function navigationGroups(identity: Pick<Identity, 'role' | 'system_role'
   ]
   if (identity.role === 'owner' || identity.role === 'admin') groups.push({ label: 'Organization', items: [{ title: 'General', url: '/organization/settings', icon: House }, { title: 'Members', url: '/organization/members', icon: Users }] })
   if (identity.system_role === 'admin') groups.push({ label: 'Platform', items: [{ title: 'Overview', url: '/platform/overview', icon: Activity }, { title: 'Users', url: '/admin', icon: UserRoundCog }, { title: 'Organizations', url: '/platform/organizations', icon: Users }, { title: 'Settings', url: '/platform/settings', icon: Settings }, { title: 'Docker', url: '/containers', icon: Box }] })
+  groups.push({ label: 'Support', items: [{ title: 'Documentation', url: '/documentation', icon: BookOpen }] })
   return groups
 }
