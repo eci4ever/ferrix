@@ -50,3 +50,24 @@ for (const identity of [
     expect(writes).toEqual([])
   })
 }
+
+test('documentation topic links survive reload and unknown topics fall back safely', async ({ page }) => {
+  await page.route('**/api/v1/**', route => {
+    const path = new URL(route.request().url()).pathname.replace('/api/v1', '')
+    const responses: Record<string, unknown> = {
+      '/auth/session': { user_id: 'reader', name: 'Reader', role: 'member', system_role: 'user', organization_id: 'org' },
+      '/auth/profile': { avatar: 'initials' }, '/auth/organizations': [], '/auth/setup': { setup_required: false },
+      '/status': { version: 'test', database: true, docker: true },
+    }
+    return route.fulfill({ json: responses[path] ?? {} })
+  })
+  await page.goto('/documentation?topic=deployment')
+  await expect(page.getByRole('article', { name: 'Deployment', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Source setup details', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Configuration', exact: true }).click()
+  await expect(page).toHaveURL(/topic=configuration/)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Application runtime details', exact: true })).toBeVisible()
+  await page.goto('/documentation?topic=unknown')
+  await expect(page.getByRole('article', { name: 'Getting started', exact: true })).toBeVisible()
+})
