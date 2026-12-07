@@ -45,7 +45,7 @@ export function ContainerRegistries({ refreshVersion }: { refreshVersion: number
   </CardContent></Card>
 }
 
-export function ServiceRegistry({ serviceId, onSaved }: { serviceId: string; onSaved: () => Promise<void> }) {
+export function ServiceRegistry({ serviceId, onSaved, refreshVersion }: { serviceId: string; refreshVersion: number; onSaved: () => Promise<void> }) {
   const [data, setData] = useState<{ registry: Registry | null; can_manage: boolean } | null>(null)
   const [items, setItems] = useState<Registry[]>([]), [selection, setSelection] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false), [version, setVersion] = useState(0)
   useEffect(() => {
@@ -56,7 +56,7 @@ export function ServiceRegistry({ serviceId, onSaved }: { serviceId: string; onS
       if (!abort.signal.aborted) { setData(binding); setSelection(binding.registry?.id ?? ''); setItems(options) }
     }
     void read().catch(e => { if (!abort.signal.aborted) setError(e.message) }); return () => abort.abort()
-  }, [serviceId, version])
+  }, [serviceId, version, refreshVersion])
   return <Card><CardHeader><CardTitle>Registry authentication</CardTitle><CardDescription>Used only when pulling the configured Docker image. The connection hostname must match the image hostname.</CardDescription></CardHeader><CardContent className="space-y-4">
     {error ? <div role="alert"><p>{error}</p><Button variant="outline" onClick={() => setVersion(v => v + 1)}>Reload registry connection</Button></div> : null}
     {!data ? !error ? <p role="status">Loading registry connection…</p> : null : data.can_manage ? <form className="space-y-4" onSubmit={async event => { event.preventDefault(); setBusy(true); setError(''); try { await request(`/services/${serviceId}/registry`, send('PUT', { registry_id: selection || null })); await onSaved(); setVersion(v => v + 1) } catch (e) { setError((e as Error).message) } finally { setBusy(false) } }}>

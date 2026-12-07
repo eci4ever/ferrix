@@ -78,7 +78,11 @@ fn image_server(image: &str) -> Result<String, ApiError> {
     let Some((first, _)) = image.split_once('/') else {
         return Ok("docker.io".into());
     };
-    if first.contains(['.', ':']) || first == "localhost" {
+    // Docker treats an uppercase first component as a registry domain, even without dots.
+    if first.contains(['.', ':'])
+        || first == "localhost"
+        || first.bytes().any(|b| b.is_ascii_uppercase())
+    {
         server(first)
     } else {
         Ok("docker.io".into())

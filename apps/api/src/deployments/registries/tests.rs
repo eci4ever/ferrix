@@ -37,6 +37,11 @@ fn authorities_and_image_hosts_are_canonical_and_do_not_accept_urls() {
         image_server("ghcr.io/org/image@sha256:abc").unwrap(),
         "ghcr.io"
     );
+    for host in ["ATTACKER", "LOCALHOST"] {
+        let image = format!("{host}/private:tag");
+        assert_eq!(image_server(&image).unwrap(), host.to_ascii_lowercase());
+        assert!(matches_image("docker.io", &image).is_err());
+    }
     assert!(matches_image("ghcr.io", "attacker.test/org/image").is_err());
     assert!(matches_image("ghcr.io", "ghcr.io.attacker.test/image").is_err());
 }
@@ -158,6 +163,12 @@ async fn authenticated_pull_sends_only_matching_credentials_and_redacts_engine_e
         let count=requests.lock().unwrap().len();
         assert!(pull(&state,f.org,Some(registry),"evil.test/org/image:v1").await.is_err());
         assert_eq!(requests.lock().unwrap().len(),count); // Reject before contacting Docker.
+        let hub=f.request("POST","/api/v1/registries",json!({"name":"Hub","server":"docker.io","username":"hub-user","password":"hub-secret"})).await;
+        let hub=serde_json::from_value(hub.body["id"].clone()).unwrap();
+        for image in ["ATTACKER/private:tag","LOCALHOST/private:tag"] {
+            assert!(pull(&state,f.org,Some(hub),image).await.is_err());
+            assert_eq!(requests.lock().unwrap().len(),count);
+        }
         let error=pull(&state,f.org,Some(registry),"ghcr.io/org/denied:v1").await.unwrap_err();
         assert!(!error.contains("wire-secret"));
         pull(&state,f.org,None,"nginx:alpine").await.unwrap();
