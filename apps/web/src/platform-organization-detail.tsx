@@ -1,3 +1,4 @@
+import { TableText } from '@/components/table-text'
 import type { OrganizationUrl } from '@/lib/list-search'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -75,7 +76,7 @@ export function PlatformOrganizationDetail({ organizationId, identity, refreshVe
         </form>
       </CardContent></Card><OrganizationPolicy path={`${base}/policy`} canEdit={true} refreshVersion={refreshVersion + version} /></TabsContent>
       <TabsContent value="members"><PagedTable<Member> pagedUrl={url} label="Organization members" path={`${base}/members`} roles refreshVersion={refreshVersion + version} columns={[
-        { id: 'name', label: 'Member', value: member => `${member.name} ${member.email}`, cell: member => <div><p>{member.name}</p><p className="text-xs text-muted-foreground">{member.email}</p></div> },
+        { id: 'name', label: 'Member', value: member => `${member.name} ${member.email}`, cell: member => <div><TableText text={member.name} label="member name" /><div className="text-xs text-muted-foreground"><TableText text={member.email} label="member email" /></div></div> },
         { id: 'role', label: 'Role', value: member => member.role }, { id: 'status', label: 'Status', cell: member => <Badge variant="outline">{member.banned ? 'Banned' : 'Active'}</Badge> },
         { id: 'actions', label: 'Actions', cell: member => <div className="flex flex-wrap gap-2"><Button id={`platform-org-role-${member.id}`} variant="outline" disabled={busy || member.banned} onClick={event => open({ kind: 'role', member }, event.currentTarget.id)} aria-label={`Change role for ${member.email}`}>Change role</Button><Button id={`platform-org-remove-${member.id}`} variant="outline" disabled={busy || (member.id === identity.user_id && organizationId === identity.organization_id)} onClick={event => open({ kind: 'remove', member }, event.currentTarget.id)} aria-label={`Remove ${member.email}`}>Remove</Button></div> },
       ]} /></TabsContent>

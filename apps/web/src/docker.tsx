@@ -80,7 +80,8 @@ function Inventory({ section, refreshVersion, containers }: { section: Section; 
         <Button variant="ghost" size="sm" className="h-8" disabled={!controls.search && !state && controls.page === 0 && controls.pageSize === 10} onClick={() => onTableChange({ search: '', status: '', page: 0, pageSize: 10 })}><X aria-hidden="true" />{section.id === 'containers' ? 'Reset filters' : 'Clear filters'}</Button>
       </div>} columns={section.columns.map(([key, label]) => ({
         id: key, label, value: row => formatValue(key, row[key]),
-        cell: row => key === 'state' ? <Badge variant="secondary">{formatValue(key, row[key])}</Badge> : <span className="block min-w-24 max-w-80 whitespace-normal break-all">{formatValue(key, row[key])}</span>,
+        cell: key === 'state' ? row => <Badge variant="secondary">{formatValue(key, row[key])}</Badge> : undefined,
+        text: section.id === 'images' && key === 'id' || key === 'object' ? { short: 12 } : undefined,
       }))} />}
       {data && !Array.isArray(data) && <>
         {data.error && <Alert role="status"><AlertTitle>Storage sample unavailable</AlertTitle><AlertDescription>{String(data.error)}</AlertDescription></Alert>}

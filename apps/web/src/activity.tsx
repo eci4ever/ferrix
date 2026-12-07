@@ -50,7 +50,7 @@ export function ActivityPage({ identity, refreshVersion, organizationId, urlStat
       { id: 'user', label: 'User', cell: item => item.user_name },
       { id: 'organization', label: 'Organization', cell: item => item.organization_name },
       { id: 'action', label: 'Action', cell: item => <span className="whitespace-normal break-words">{item.action}</span> },
-      { id: 'target', label: 'Resource ID', cell: item => item.target_id ?? '—' },
+      { id: 'target', label: 'Resource ID', text: { short: 12 }, cell: item => item.target_id ?? '—' },
       { id: 'outcome', label: 'Outcome', cell: item => <Badge variant={item.outcome === 'failed' ? 'destructive' : 'outline'}>{item.outcome}</Badge> },
     ]} />
   </div>
