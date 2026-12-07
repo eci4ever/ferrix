@@ -336,7 +336,7 @@ function OrganizationView({ view = 'all', url }: { view?: 'all' | 'settings' | '
   const refreshVersion = useContext(WorkspaceRefresh)
   return account.data ? <TeamPage key={`${account.data.organization_id}:${view}`} view={view} url={url} identity={account.data} refreshVersion={refreshVersion} refresh={() => router.invalidate()} /> : null
 }
-const teamSearch = (input: Record<string, unknown>) => organizationSearch(input, ['general', 'members', 'invitations', 'access'])
+const teamSearch = (input: Record<string, unknown>) => organizationSearch(input, ['general', 'members', 'invitations', 'access', 'registries'])
 const memberSearch = (input: Record<string, unknown>) => organizationSearch(input, ['members', 'invitations'])
 const teamRoute = createRoute({
   getParentRoute: () => rootRoute, path: '/organization', validateSearch: teamSearch,
@@ -368,7 +368,13 @@ const organizationInvitationsRoute = createRoute({
     return <Navigate to="/organization/members" search={search} replace />
   },
 })
-const organizationSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/organization/settings', component: () => <OrganizationView view="settings" /> })
+const organizationSettingsSearch = (input: Record<string, unknown>) => organizationSearch(input, ['general', 'access', 'registries'])
+const organizationSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/organization/settings', validateSearch: organizationSettingsSearch, component: function OrganizationSettings() {
+  const state = organizationSettingsRoute.useSearch()
+  const navigate = organizationSettingsRoute.useNavigate()
+  const onChange = useCallback((patch: OrganizationSearch) => { void navigate({ replace: true, resetScroll: false, search: previous => organizationSettingsSearch({ ...previous, ...patch }) }) }, [navigate])
+  return <OrganizationView view="settings" url={{ state, onChange, onTabChange: tab => { void navigate({ search: organizationSettingsSearch({ tab }), resetScroll: false }) } }} />
+} })
 const platformOrganizationsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/platform/organizations', validateSearch: listSearch, component: function InstallationOrganizations() {
   const { account } = rootRoute.useLoaderData()
   const refreshVersion = useContext(WorkspaceRefresh)

@@ -52,6 +52,7 @@ because several use disposable schemas or Docker fixtures.
 
 | Runner | Coverage |
 | --- | --- |
+| `tests/private-registry.py` | Authenticated TLS registry pull with disposable credentials and scoped cleanup |
 | `tests/services-ui.py` | Browser suite in `apps/web/e2e` against an isolated API/frontend |
 | `tests/automatic-domains.py` | Real Caddy routing and automatic-domain behavior |
 | `tests/resource-permissions-live.py` | Resource access and terminal permissions; shared fixture for other live checks |

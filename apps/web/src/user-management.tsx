@@ -1,3 +1,4 @@
+import { ContainerRegistries } from './container-registries'
 import type { OrganizationUrl } from '@/lib/list-search'
 import type { UsersTableState } from '@/lib/users-search'
 import { DataTableFilter } from '@/components/data-table-filter'
@@ -141,7 +142,7 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
   const defaultTab = view === 'team' ? 'members' : view === 'invitations' ? 'invitations' : 'general'
   const [localTab, setLocalTab] = useState(defaultTab)
   const requestedTab = url ? url.state.tab ?? defaultTab : localTab
-  const tab = !manager && requestedTab === 'invitations' ? 'members' : requestedTab
+  const tab = !manager && requestedTab === 'invitations' ? 'members' : !manager && requestedTab === 'registries' ? 'general' : requestedTab
   const setTab = url?.onTabChange ?? setLocalTab
   const [profile, setProfile] = useState<OrgProfile | null>(null); const [profileError, setProfileError] = useState(''); const [version, setVersion] = useState(0)
   const [token, setToken] = useState(''); const [invitationRole, setInvitationRole] = useState('member'); const [transferTo, setTransferTo] = useState('')
@@ -181,6 +182,7 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
           {view !== 'team' && view !== 'invitations' ? <TabsTrigger value="general" className="min-h-9 px-3">General</TabsTrigger> : null}
           {view !== 'settings' && view !== 'invitations' ? <TabsTrigger value="members" className="min-h-9 px-3">Members</TabsTrigger> : null}
           {manager && view !== 'settings' ? <TabsTrigger value="invitations" className="min-h-9 px-3">Invitations</TabsTrigger> : null}
+          {manager && view !== 'team' && view !== 'invitations' ? <TabsTrigger value="registries" className="min-h-9 px-3">Registries</TabsTrigger> : null}
           {view !== 'team' && view !== 'invitations' ? <TabsTrigger value="access" className="min-h-9 px-3">Access</TabsTrigger> : null}
         </TabsList>
       </div>
@@ -194,6 +196,7 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
     </Section>
     {manager ? <OrganizationPolicy path="/auth/organizations/policy" canEdit={identity.role === 'owner'} refreshVersion={refreshVersion + version} /> : null}
       </TabsContent>
+      {manager ? <TabsContent value="registries"><ContainerRegistries refreshVersion={refreshVersion + version} /></TabsContent> : null}
       <TabsContent value="members" className={tab === 'members' ? 'min-w-0' : 'hidden'}>
     <Section title="Members" description="Manage membership and organization roles. Platform roles are managed in Users."><PagedTable<Member> pagedUrl={url} label="Members" path="/auth/members/search" roles refreshVersion={refreshVersion + version} columns={[
       { id: 'name', label: 'Member', value: member => `${member.name} ${member.email}`, cell: member => <div><p>{member.name}{member.id === identity.user_id ? ' (you)' : ''}</p><p className="text-xs text-muted-foreground">{member.email}</p></div> },

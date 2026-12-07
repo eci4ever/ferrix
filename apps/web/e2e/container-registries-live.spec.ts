@@ -1,0 +1,86 @@
+import { test, expect } from '@playwright/test'
+import { signInAdmin } from './helpers/session'
+
+test('real API registry create, service selection, rotation and scoped cleanup', async ({ page }) => {
+  test.skip(process.env.FERRIX_E2E_DISPOSABLE !== '1', 'Requires disposable schema and ports.')
+  await signInAdmin(page)
+  const headers = { Origin: process.env.FERRIX_E2E_URL! }
+  await page.goto('/organization/settings?tab=registries')
+  await page.getByRole('button', { name: 'Add registry', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add registry', exact: true })
+  await dialog.getByLabel('Connection name').fill('Private GHCR QA')
+  await dialog.getByLabel('Registry hostname').fill('ghcr.io')
+  await dialog.getByLabel('Username', { exact: true }).fill('disposable-pull-user')
+  await dialog.getByLabel('Password or access token').fill('disposable-pull-token')
+  await dialog.getByRole('button', { name: 'Save registry', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  const list = await (await page.request.get('/api/v1/registries')).json()
+  expect(JSON.stringify(list)).not.toContain('disposable-pull-token')
+  const registry = list.find((r: { name: string }) => r.name === 'Private GHCR QA')
+  const project = await (await page.request.post('/api/v1/projects', { headers, data: { name: 'Registry UI QA' } })).json()
+  const environment = (await (await page.request.get(`/api/v1/projects/${project.id}/environments`)).json()).environments[0]
+  const response = await page.request.post(`/api/v1/environments/${environment.id}/services`, { headers, data: { kind: 'application', name: 'Private image', image: 'ghcr.io/test/private:v1', container_port: 80, environment: '' } })
+  expect(response.ok()).toBe(true)
+  const service = await response.json()
+  await page.goto(`/projects/${project.id}/services/${service.id}?tab=source`)
+  await page.getByLabel('Registry connection', { exact: true }).selectOption(registry.id)
+  await page.getByRole('button', { name: 'Save registry connection', exact: true }).click()
+  await expect.poll(async () => (await (await page.request.get(`/api/v1/services/${service.id}/registry`)).json()).registry?.id).toBe(registry.id)
+  expect((await page.request.delete(`/api/v1/registries/${registry.id}`, { headers })).status()).toBe(409)
+  // Another tab changes the selection and adds a connection; workspace refresh reloads both.
+  const secondResponse = await page.request.post('/api/v1/registries', { headers, data: { name: 'Second GHCR QA', server: 'ghcr.io', username: 'second-user', password: 'second-token' } })
+  expect(secondResponse.ok()).toBe(true)
+  const second = await secondResponse.json()
+  expect((await page.request.put(`/api/v1/services/${service.id}/registry`, { headers, data: { registry_id: null } })).status()).toBe(204)
+  await page.getByRole('button', { name: 'Refresh workspace', exact: true }).click()
+  await expect(page.getByLabel('Registry connection', { exact: true })).toHaveValue('')
+  await expect(page.getByLabel('Registry connection', { exact: true }).locator('option')).toHaveCount(3)
+  await page.getByLabel('Registry connection', { exact: true }).selectOption(registry.id)
+  await page.getByRole('button', { name: 'Save registry connection', exact: true }).click()
+  await expect.poll(async () => (await (await page.request.get(`/api/v1/services/${service.id}/registry`)).json()).registry?.id).toBe(registry.id)
+  // Refresh preserves an unsaved source draft; saved source switches update registry visibility.
+  await page.getByRole('radio', { name: 'GitHub repository', exact: true }).click()
+  await page.getByLabel('Repository', { exact: true }).fill('https://github.com/eci4ever/crypto-app')
+  await page.getByRole('button', { name: 'Refresh workspace', exact: true }).click()
+  await expect(page.getByLabel('Repository', { exact: true })).toHaveValue('https://github.com/eci4ever/crypto-app')
+  let failRefresh = true
+  await page.route(`**/api/v1/services/${service.id}/source`, route => {
+    if (route.request().method() === 'GET' && failRefresh) { failRefresh = false; return route.fulfill({ status: 503, json: { error: 'Temporary source refresh failure' } }) }
+    return route.continue()
+  })
+  await page.getByRole('button', { name: 'Refresh workspace', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Could not load source' })).toContainText('Temporary source refresh failure')
+  await expect(page.getByLabel('Repository', { exact: true })).toHaveValue('https://github.com/eci4ever/crypto-app')
+  await page.getByRole('button', { name: 'Retry source', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Could not load source' })).toHaveCount(0)
+  await expect(page.getByLabel('Repository', { exact: true })).toHaveValue('https://github.com/eci4ever/crypto-app')
+
+  await page.getByRole('button', { name: 'Save source', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Source saved.' })).toBeVisible()
+  await expect(page.getByText('Registry authentication', { exact: true })).toHaveCount(0)
+  await page.getByRole('radio', { name: 'Docker image', exact: true }).click()
+  await page.getByRole('button', { name: 'Save source', exact: true }).click()
+  await expect(page.getByText('Registry authentication', { exact: true })).toBeVisible()
+  expect((await page.request.delete(`/api/v1/registries/${second.id}`, { headers })).status()).toBe(204)
+  // Passive polling also keeps the outer registry card aligned with saved source changes.
+  const sourcePath = `/api/v1/services/${service.id}/source`
+  expect((await page.request.post(sourcePath, { headers, data: { mode: 'github', repository: 'https://github.com/eci4ever/crypto-app', branch: 'main', dockerfile: 'Dockerfile', context: '.', auto_deploy: false } })).ok()).toBe(true)
+  await expect(page.getByText('Registry authentication', { exact: true })).toHaveCount(0, { timeout: 20_000 })
+  expect((await page.request.post(sourcePath, { headers, data: { mode: 'image', auto_deploy: false } })).ok()).toBe(true)
+  await expect(page.getByText('Registry authentication', { exact: true })).toBeVisible({ timeout: 20_000 })
+
+
+  await page.getByRole('link', { name: 'Manage organization registries', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Registries', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('button', { name: 'Edit Private GHCR QA', exact: true }).click()
+  const edit = page.getByRole('dialog', { name: 'Edit registry', exact: true })
+  await expect(edit.getByLabel('Password or access token')).toHaveValue('')
+  await edit.getByLabel('Password or access token').fill('rotated-disposable-token')
+  await edit.getByRole('button', { name: 'Save registry', exact: true }).click()
+  await expect(edit).toBeHidden()
+  expect((await page.request.put(`/api/v1/services/${service.id}/registry`, { headers, data: { registry_id: null } })).status()).toBe(204)
+  await page.getByRole('button', { name: 'Delete Private GHCR QA', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete registry', exact: true }).click()
+  await expect(page.getByRole('dialog')).toBeHidden()
+  expect((await (await page.request.get('/api/v1/registries')).json()).some((r: { id: string }) => r.id === registry.id)).toBe(false)
+})

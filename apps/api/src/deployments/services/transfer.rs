@@ -185,6 +185,7 @@ pub(super) async fn clone_service(
     };
     sqlx::query("INSERT INTO applications(id,environment_id,name,image,container_port,service_kind,env_cipher,service_cipher,worker_mode,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
         .bind(new).bind(input.environment_id).bind(label).bind(&app.image).bind(app.container_port).bind(&app.kind).bind(env).bind(config).bind(app.worker_mode).bind(snapshot.notes).execute(&mut *tx).await.map_err(database_error)?;
+    sqlx::query("UPDATE applications SET registry_id=(SELECT registry_id FROM applications WHERE id=$1) WHERE id=$2").bind(service).bind(new).execute(&mut *tx).await?;
     super::super::github::clone_source(&state, &mut tx, service, new, id.user_id).await?;
     if let Some(upload) = snapshot.source_upload_id {
         let upload_id = Uuid::new_v4();
