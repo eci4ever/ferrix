@@ -6,7 +6,7 @@ The first deployment flow follows Dokploy's resource hierarchy: organization →
 
 1. Open **Projects**, then select a project.
 2. Select `production` or create another environment.
-3. Select **Create Service** → **Application** or **Database**. Applications accept a public Docker image such as `nginx:alpine` and container port `80`. Database opens a selector for PostgreSQL 17, MongoDB 8, MariaDB 11.4 or Redis 8.
+3. Select **Create Service** → **Application** or **Database**. The new Application form starts with a digest-pinned patched Ferrix Nginx image on container port `80`; replace it with your own image when needed. Existing applications keep their saved image. See the [starter-image guide](../deploy/application-images/README.md). Database opens a selector for PostgreSQL 17, MongoDB 8, MariaDB 11.4 or Redis 8.
 4. Open the service, save its configuration and select **Deploy**.
 5. Follow queued → running → succeeded/failed in deployment history. Open the runtime address when running.
 
@@ -134,7 +134,7 @@ any other Application. Configure SPA fallback in the image's web server when
 client-side routes need it. There is no separate Static Website upload service.
 
 ```dockerfile
-FROM nginx:alpine
+FROM ghcr.io/eci4ever/ferrix-application-nginx@sha256:1c4677932569cb86dc4f80eb88c03eb564cae9b3b318583c7a756a24e8e03b9e
 COPY dist/ /usr/share/nginx/html/
 ```
 
