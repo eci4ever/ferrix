@@ -60,7 +60,7 @@ type Service = { cutover_pending?: boolean; traffic_enabled?:boolean; restore_bl
 type DockerService = Omit<Service, 'kind'> & { kind: DockerKind }
 type Environment = { id: string; name: string }
 type EnvironmentList = { project_name: string; environments: Environment[] }
-type Settings = ContainerSecurity & { readiness?:Readiness; memory_mib?: number; cpus?: number; worker_mode?: boolean; command?: string[]; storage?: {target:string;read_only:boolean}|null; storage_volume?: string|null; engine?: DatabaseEngine; image_id?: string | null; root_password?: string | null; name: string; image?: string; container_port?: number; database_name?: string; username?: string; password?: string; connection_uri?: string; credentials_locked?: boolean; environment?: string }
+type Settings = ContainerSecurity & { readiness?:Readiness; memory_mib?: number; cpus?: number; worker_mode?: boolean; command?: string[]; storage?: {target:string;read_only:boolean}|null; storage_volume?: string|null; engine?: DatabaseEngine; image_id?: string | null; registry_image?: string | null; root_password?: string | null; name: string; image?: string; container_port?: number; database_name?: string; username?: string; password?: string; connection_uri?: string; credentials_locked?: boolean; environment?: string }
 type Runtime = { state: string; health?: string; host_port?: number; container_id?: string; internal_host?: string; internal_port?: number }
 type Deployment = { scan_status?: string; scan_summary?: ScanSummary|null; source_archive_sha256?: string | null; source_repository?: string | null; source_branch?: string | null; git_commit?: string | null; trigger_kind?: string; trigger_sender?: string | null; requested_by?: string | null; requested_by_name?: string | null; requested_by_key_id?: string | null; requested_by_key_name?: string | null; rollback_of?: string | null; image: string; image_id?: string | null; id: string; status: string; logs: string; created_at: string }
 const types = { application: { label: 'Application', icon: Globe }, database: { label: 'Database', icon: Database } }
@@ -73,10 +73,15 @@ function ServiceFields({ settings, busy, engine = settings?.engine ?? 'postgres'
     <Field><FieldLabel htmlFor="service-name">Service name</FieldLabel><Input id="service-name" name="name" required maxLength={80} autoFocus disabled={busy} defaultValue={settings?.name ?? ''} placeholder={`e.g. ${databaseTypes[engine].label}`} /></Field>
     <>
       <input type="hidden" name="engine" value={engine} />
+      {settings ? <Field>
+        <FieldLabel htmlFor="database-registry-image">Registry image</FieldLabel>
+        <Input id="database-registry-image" readOnly value={settings.registry_image ?? settings.image ?? ''} />
+        <FieldDescription>{settings.registry_image ? 'This service keeps its pinned Ferrix image across redeploys. A local image override takes precedence when configured.' : 'This existing service keeps its original image selection. New database defaults do not change it.'} Every deployment must pass the security scan before activation.</FieldDescription>
+      </Field> : <FieldDescription>New databases use a patched Ferrix image pinned to an immutable registry digest. Security scanning remains required before deployment.</FieldDescription>}
       {engine === 'mariadb' || engine === 'postgres' ? <Field>
         <FieldLabel htmlFor="database-image-id">{engine === 'postgres' ? 'PostgreSQL' : 'MariaDB'} image ID</FieldLabel>
-        <Input id="database-image-id" name="image_id" defaultValue={settings?.image_id ?? ''} disabled={busy} maxLength={71} placeholder={engine === 'postgres' ? 'Default: postgres:17-alpine' : 'Default: mariadb:11.4'} spellCheck={false} />
-        <FieldDescription>Leave blank for the default image, or enter the immutable SHA-256 ID of a compatible {engine === 'postgres' ? 'PostgreSQL 17' : 'MariaDB'} image already loaded into Docker. Preserve the engine, major version, entrypoint and data path. Ferrix scans the selected image before activation; changing the image does not upgrade existing database files.</FieldDescription>
+        <Input id="database-image-id" name="image_id" defaultValue={settings?.image_id ?? ''} disabled={busy} maxLength={71} placeholder="Use saved registry image" spellCheck={false} />
+        <FieldDescription>Leave blank to use this service’s saved registry image, or enter the immutable SHA-256 ID of a compatible {engine === 'postgres' ? 'PostgreSQL 17' : 'MariaDB'} image already loaded into Docker. Preserve the engine, major version, entrypoint and data path. Ferrix scans the selected image before activation; changing the image does not upgrade existing database files.</FieldDescription>
       </Field> : null}
       {engine !== 'redis' ? <>
       <Field><FieldLabel htmlFor="database-name">Database name</FieldLabel><Input id="database-name" name="database_name" required maxLength={63} defaultValue={settings?.database_name ?? 'ferrix'} readOnly={settings?.credentials_locked} disabled={busy} /></Field>

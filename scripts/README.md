@@ -65,7 +65,7 @@ because several use disposable schemas or Docker fixtures.
 | `tests/s3-failure-recovery-live.py` | S3 outage, interrupted transfers and recovery |
 | `tests/php-template-live.py` | PHP template deployment and student isolation |
 | `tests/php-lan-live.py` | PHP application over private LAN ingress and TLS |
-| `tests/database-images.py` | Optional patched-image initialization, restart and restore |
+| `tests/database-images.py` | Patched-image initialization, restart and restore |
 
 `tests/php-template-browser.mjs` and `tests/shared-mariadb-browser.mjs` are browser
 helpers invoked by their live runners. `tests/s3-transfer-proxy.py` supplies fault

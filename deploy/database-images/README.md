@@ -1,6 +1,6 @@
 # Patched database images
 
-These optional amd64 images preserve the official entrypoint and data directory. They update operating-system packages and replace affected bundled dependencies without disabling Ferrix image scanning.
+These amd64 images preserve the official entrypoint and data directory. They update operating-system packages and replace affected bundled dependencies without disabling Ferrix image scanning.
 
 | Target | Database line | Patches |
 | --- | --- | --- |
@@ -27,7 +27,28 @@ python3 scripts/tests/database-images.py --engines postgres,mariadb,redis,mongod
 
 The test creates temporary containers and volumes with unique names, publishes no ports, and checks initialization, persisted restart, backup and independent restore. It removes only its own fixtures. It does not mount production data.
 
-For an existing PostgreSQL or MariaDB service, select the compatible immutable local image ID in **Configuration**, save, then **Deploy**. Ferrix scans that image and records the result in Deployment History. MongoDB and Redis currently use Ferrix's default images; these build targets do not add a custom-image setting for those engines.
+New PostgreSQL, MariaDB, MongoDB and Redis services snapshot verified public
+GHCR references from `apps/api/src/deployments/services/database_images.rs`.
+Every reference includes an immutable digest. Ferrix pulls and scans the selected
+image before activation; fixable HIGH/CRITICAL findings and scanner errors still
+block deployment. Publication-time scans never replace deployment-time scanning.
+
+Existing services and deployment/backup snapshots do not adopt new defaults.
+Missing `registry_image` remains absent on read, save and redeploy. Credentials,
+volumes and image choices remain unchanged. Clones retain the source image choice;
+backup restore retains the captured image. Do not redeploy new registry snapshots
+with older Ferrix binaries that do not understand `registry_image`.
+
+Configuration displays the saved registry image. PostgreSQL and MariaDB still
+support a compatible local immutable image **ID** override, taking precedence
+over that registry choice and passing the same scan gate. Clearing the override
+returns to the service's saved registry selection (or its original upstream image
+for legacy services). MongoDB/Redis local overrides remain unsupported.
+
+Service/deployment `image` metadata retains the upstream engine identifier for
+compatibility with existing backup queries. The actual registry selection lives
+in encrypted `registry_image` snapshots; the resolved Docker image ID is recorded
+in Deployment History.
 
 Before updating a production database:
 
@@ -55,3 +76,16 @@ packages must be public before selecting their digests as Ferrix defaults; verif
 an anonymous pull from a Docker configuration without credentials.
 
 Publication does not update running database containers or the Ferrix release.
+
+### First published images
+
+[Publication and scan evidence](https://github.com/eci4ever/ferrix/actions/runs/47806988431)
+for all four public amd64 packages. Version tag: `3f37c98476bb`; Ferrix uses
+immutable digest references, not this tag.
+
+| Engine | Package |
+| --- | --- |
+| PostgreSQL 17 | `ghcr.io/eci4ever/ferrix-database-postgres` |
+| MariaDB 11.4 | `ghcr.io/eci4ever/ferrix-database-mariadb` |
+| MongoDB 8 | `ghcr.io/eci4ever/ferrix-database-mongodb` |
+| Redis 8 | `ghcr.io/eci4ever/ferrix-database-redis` |

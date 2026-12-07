@@ -58,6 +58,7 @@ jobs:
           target: ${{ matrix.engine }}
           platforms: linux/amd64
           load: true
+          no-cache-filters: ${{ matrix.engine }}
           tags: ferrix-patched/${{ matrix.engine }}:${{ steps.refs.outputs.tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}

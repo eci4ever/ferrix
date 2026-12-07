@@ -355,7 +355,7 @@ mod database_tests {
    // identity and retention. This also verifies the migration on an existing policy.
    sqlx::query("UPDATE database_jobs SET status='succeeded' WHERE application_id=$1").bind(service).execute(&pool).await.unwrap();
    sqlx::query("UPDATE auth_members SET role='owner' WHERE user_id=$1").bind(user).execute(&pool).await.unwrap();
-   let config=DatabaseConfig{security:Default::default(),engine:DatabaseEngine::Mariadb,image_id:None,root_password:Some("fixture-root".into()),database_name:"configured".into(),username:"fixture".into(),password:"fixture-password".into()};
+   let config=DatabaseConfig{security:Default::default(),engine:DatabaseEngine::Mariadb,image_id:None,registry_image:None,root_password:Some("fixture-root".into()),database_name:"configured".into(),username:"fixture".into(),password:"fixture-password".into()};
    let config_cipher=services::seal(&state,service,&config).unwrap();
    sqlx::query("UPDATE applications SET image='mariadb:11.4' WHERE id=$1").bind(service).execute(&pool).await.unwrap();
    sqlx::query("UPDATE deployments SET image='mariadb:11.4',service_cipher=$2 WHERE id=$1").bind(deployment).bind(config_cipher).execute(&pool).await.unwrap();
