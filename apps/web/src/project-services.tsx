@@ -73,10 +73,10 @@ function ServiceFields({ settings, busy, engine = settings?.engine ?? 'postgres'
     <Field><FieldLabel htmlFor="service-name">Service name</FieldLabel><Input id="service-name" name="name" required maxLength={80} autoFocus disabled={busy} defaultValue={settings?.name ?? ''} placeholder={`e.g. ${databaseTypes[engine].label}`} /></Field>
     <>
       <input type="hidden" name="engine" value={engine} />
-      {engine === 'mariadb' ? <Field>
-        <FieldLabel htmlFor="database-image-id">MariaDB image ID</FieldLabel>
-        <Input id="database-image-id" name="image_id" defaultValue={settings?.image_id ?? ''} disabled={busy} maxLength={71} placeholder="Default: mariadb:11.4" spellCheck={false} />
-        <FieldDescription>Leave blank for the default image, or enter the immutable SHA-256 ID of a compatible MariaDB image already loaded into Docker. Ferrix scans the selected image before activation.</FieldDescription>
+      {engine === 'mariadb' || engine === 'postgres' ? <Field>
+        <FieldLabel htmlFor="database-image-id">{engine === 'postgres' ? 'PostgreSQL' : 'MariaDB'} image ID</FieldLabel>
+        <Input id="database-image-id" name="image_id" defaultValue={settings?.image_id ?? ''} disabled={busy} maxLength={71} placeholder={engine === 'postgres' ? 'Default: postgres:17-alpine' : 'Default: mariadb:11.4'} spellCheck={false} />
+        <FieldDescription>Leave blank for the default image, or enter the immutable SHA-256 ID of a compatible {engine === 'postgres' ? 'PostgreSQL 17' : 'MariaDB'} image already loaded into Docker. Preserve the engine, major version, entrypoint and data path. Ferrix scans the selected image before activation; changing the image does not upgrade existing database files.</FieldDescription>
       </Field> : null}
       {engine !== 'redis' ? <>
       <Field><FieldLabel htmlFor="database-name">Database name</FieldLabel><Input id="database-name" name="database_name" required maxLength={63} defaultValue={settings?.database_name ?? 'ferrix'} readOnly={settings?.credentials_locked} disabled={busy} /></Field>

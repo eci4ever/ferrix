@@ -1,6 +1,66 @@
 use super::*;
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
+#[cfg(test)]
+mod image_selection_tests {
+    use super::*;
+
+    fn config(engine: DatabaseEngine, image_id: Option<String>) -> DatabaseConfig {
+        DatabaseConfig {
+            security: super::super::container_security::Security {
+                stop_grace_seconds: 30,
+                non_root_user: None,
+                read_only_rootfs: false,
+            },
+            engine,
+            image_id,
+            root_password: None,
+            database_name: "kessel".into(),
+            username: "kessel".into(),
+            password: "test-password-long-enough".into(),
+        }
+    }
+
+    #[test]
+    fn postgres_accepts_patched_immutable_image() {
+        let selected = config(
+            DatabaseEngine::Postgres,
+            Some(format!("sha256:{}", "a".repeat(64))),
+        );
+        assert!(selected.validate().is_ok());
+        let roundtrip: DatabaseConfig =
+            serde_json::from_value(serde_json::to_value(&selected).unwrap()).unwrap();
+        assert!(roundtrip == selected);
+        assert!(config(DatabaseEngine::Postgres, None).validate().is_ok());
+    }
+
+    #[test]
+    fn postgres_rejects_mutable_or_malformed_image_ids() {
+        for image in ["postgres:17", "sha256:abc", "sha256:../../etc", ""] {
+            assert!(
+                config(DatabaseEngine::Postgres, Some(image.into()))
+                    .validate()
+                    .is_err()
+            );
+        }
+        assert!(
+            config(
+                DatabaseEngine::Postgres,
+                Some(format!("sha256:{}", "A".repeat(64)))
+            )
+            .validate()
+            .is_err()
+        );
+        assert!(
+            config(
+                DatabaseEngine::Mongodb,
+                Some(format!("sha256:{}", "a".repeat(64)))
+            )
+            .validate()
+            .is_err()
+        );
+    }
+}
 mod control;
 pub(super) mod database;
 mod notes;
@@ -116,16 +176,18 @@ impl DatabaseConfig {
     pub(super) fn validate(&self) -> Result<(), ApiError> {
         self.security.validate()?;
         if let Some(image_id) = &self.image_id
-            && (self.engine != DatabaseEngine::Mariadb
-                || !image_id.strip_prefix("sha256:").is_some_and(|digest| {
-                    digest.len() == 64
-                        && digest
-                            .bytes()
-                            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-                }))
+            && (!matches!(
+                self.engine,
+                DatabaseEngine::Mariadb | DatabaseEngine::Postgres
+            ) || !image_id.strip_prefix("sha256:").is_some_and(|digest| {
+                digest.len() == 64
+                    && digest
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            }))
         {
             return Err(invalid(
-                "For MariaDB, enter a local Docker image ID as sha256 followed by 64 lowercase hex digits.",
+                "For PostgreSQL or MariaDB, enter a local Docker image ID as sha256 followed by 64 lowercase hex digits.",
             ));
         }
         if self.engine == DatabaseEngine::Redis {
