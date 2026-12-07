@@ -108,12 +108,14 @@ Terminal, per-service monitoring and database backup/restore remain outside this
 
 The Database dialog offers exactly PostgreSQL, MongoDB, MariaDB and Redis. MySQL and libSQL are not available. `POST /environments/{id}/services` accepts `kind: "database"` and `engine: "postgres" | "mongodb" | "mariadb" | "redis"`. Omitted engine defaults to PostgreSQL for compatibility. Engine is immutable, including before the first deploy; create a separate service to change engines. Existing encrypted PostgreSQL configurations deserialize as PostgreSQL without a migration. Service metadata exposes the engine without credentials.
 
-| Engine | Image | Internal port | Persistent storage |
+| Engine | Default registry package (digest-pinned) | Internal port | Persistent storage |
 | --- | --- | --- | --- |
-| PostgreSQL | `postgres:17-alpine` | 5432 | `/var/lib/postgresql/data` |
-| MongoDB | `mongo:8` | 27017 | `/data/db` and `/data/configdb` |
-| MariaDB | `mariadb:11.4` | 3306 | `/var/lib/mysql` |
-| Redis | `redis:8-alpine` | 6379 | `/data`, AOF enabled |
+| PostgreSQL | `ghcr.io/eci4ever/ferrix-database-postgres` | 5432 | `/var/lib/postgresql/data` |
+| MongoDB | `ghcr.io/eci4ever/ferrix-database-mongodb` | 27017 | `/data/db` and `/data/configdb` |
+| MariaDB | `ghcr.io/eci4ever/ferrix-database-mariadb` | 3306 | `/var/lib/mysql` |
+| Redis | `ghcr.io/eci4ever/ferrix-database-redis` | 6379 | `/data`, AOF enabled |
+
+New services save the patched registry image by immutable digest. Existing services keep their original selection on save/redeploy; running databases are not updated. Every deployment still requires a passing scan. See [patched database images](../deploy/database-images/README.md).
 
 All engines require authentication and remain private to the environment network. MongoDB initializes an administrative user in `admin`; its connection URL includes `authSource=admin` and the selected database is created on first write. MariaDB generates independent application and root passwords; its connection URL uses the compatible `mysql://` protocol. Redis uses the default authenticated user and database 0, 384 MiB maximum dataset memory with no eviction, and AOF persistence (not a backup or a guarantee against all crash data loss).
 

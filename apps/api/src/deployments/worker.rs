@@ -118,7 +118,7 @@ pub(super) async fn execute(
     if !matches!(job.service_kind.as_str(), "application" | "database") {
         return Err("This service type is no longer supported.".into());
     }
-    let database_image = if job.service_kind == "database" && job.pinned_image_id.is_none() {
+    let database_config = if job.service_kind == "database" && job.pinned_image_id.is_none() {
         let config = services::open::<services::DatabaseConfig>(
             state,
             job.application_id,
@@ -127,7 +127,7 @@ pub(super) async fn execute(
                 .ok_or("Missing database configuration.")?,
         )
         .map_err(|_| "Could not read database configuration.")?;
-        config.image_id
+        Some(config)
     } else {
         None
     };
@@ -139,7 +139,10 @@ pub(super) async fn execute(
         )
         .await?;
         state.docker.inspect_image(image_id).await.map_err(|_| "The original image is no longer available on this Docker server. Rollback cannot continue." )?
-    } else if let Some(image_id) = database_image.as_deref() {
+    } else if let Some(image_id) = database_config
+        .as_ref()
+        .and_then(|config| config.image_id.as_deref())
+    {
         phase(
             conn,
             job.id,
@@ -147,6 +150,18 @@ pub(super) async fn execute(
         )
         .await?;
         state.docker.inspect_image(image_id).await.map_err(|_| "The selected local database image is unavailable. Load the image into Docker and retry.")?
+    } else if let Some(reference) = database_config
+        .as_ref()
+        .and_then(|config| config.registry_image.as_deref())
+    {
+        phase(
+            conn,
+            job.id,
+            "Pulling the snapshotted patched database image…",
+        )
+        .await?;
+        // Public, digest-pinned image. Never borrow an application's private-registry credentials.
+        super::registries::pull(state, job.organization_id, None, reference).await?
     } else if job.source_upload_id.is_some() {
         super::uploads::build_image(state, conn, job).await?
     } else if job.source_cipher.is_some() {

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 mod image_selection_tests {
     use super::*;
 
-    fn config(engine: DatabaseEngine, image_id: Option<String>) -> DatabaseConfig {
+    pub(super) fn config(engine: DatabaseEngine, image_id: Option<String>) -> DatabaseConfig {
         DatabaseConfig {
             security: super::super::container_security::Security {
                 stop_grace_seconds: 30,
@@ -14,6 +14,7 @@ mod image_selection_tests {
             },
             engine,
             image_id,
+            registry_image: None,
             root_password: None,
             database_name: "kessel".into(),
             username: "kessel".into(),
@@ -63,6 +64,7 @@ mod image_selection_tests {
 }
 mod control;
 pub(super) mod database;
+mod database_images;
 mod notes;
 pub(super) mod removal;
 pub(super) mod replacement;
@@ -166,6 +168,9 @@ pub(super) struct DatabaseConfig {
     pub engine: DatabaseEngine,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_id: Option<String>,
+    /// Immutable registry choice captured at creation; absent on legacy services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry_image: Option<String>,
     #[serde(default)]
     pub root_password: Option<String>,
     pub database_name: String,
@@ -175,6 +180,13 @@ pub(super) struct DatabaseConfig {
 impl DatabaseConfig {
     pub(super) fn validate(&self) -> Result<(), ApiError> {
         self.security.validate()?;
+        if let Some(reference) = &self.registry_image
+            && !self.engine.valid_registry_image(reference)
+        {
+            return Err(invalid(
+                "Database registry image must be a compatible Ferrix image pinned by SHA-256 digest.",
+            ));
+        }
         if let Some(image_id) = &self.image_id
             && (!matches!(
                 self.engine,
@@ -355,6 +367,7 @@ async fn create(
                 },
                 engine,
                 image_id,
+                registry_image: Some(engine.patched_image().into()),
                 database_name: if engine == DatabaseEngine::Redis {
                     "0".into()
                 } else {
@@ -430,7 +443,7 @@ async fn configuration(
                 url.query_pairs_mut().append_pair("authSource", "admin");
             }
             Ok(Json(
-                json!({"stop_grace_seconds":config.security.stop_grace_seconds,"non_root_user":config.security.non_root_user,"read_only_rootfs":config.security.read_only_rootfs,"kind":"database","name":app.name,"engine":config.engine,"image_id":config.image_id,"root_password":config.root_password,"database_name":config.database_name,"username":config.username,"password":config.password,"connection_uri":url.as_str(),"credentials_locked":locked}),
+                json!({"stop_grace_seconds":config.security.stop_grace_seconds,"non_root_user":config.security.non_root_user,"read_only_rootfs":config.security.read_only_rootfs,"kind":"database","name":app.name,"engine":config.engine,"image":app.image,"image_id":config.image_id,"registry_image":config.registry_image,"root_password":config.root_password,"database_name":config.database_name,"username":config.username,"password":config.password,"connection_uri":url.as_str(),"credentials_locked":locked}),
             ))
         }
         _ => Err(missing()),
@@ -465,6 +478,7 @@ async fn save(
         }
         "database" => {
             let image_supplied = value.get("image_id").is_some();
+            let registry_supplied = value.get("registry_image").is_some();
             let mut edit: DatabaseEdit = serde_json::from_value(value)
                 .map_err(|_| invalid("Invalid database configuration."))?;
             let mut tx = state.pool.begin().await?;
@@ -484,6 +498,14 @@ async fn save(
             if !image_supplied {
                 edit.config.image_id = previous.image_id.clone();
             }
+            // Registry defaults are immutable service snapshots, not a global lookup.
+            // Old clients omit this field; legacy services must keep None on save.
+            if registry_supplied && edit.config.registry_image != previous.registry_image {
+                return Err(invalid(
+                    "The registry image is fixed for this database service. A compatible local image override remains available for PostgreSQL and MariaDB.",
+                ));
+            }
+            edit.config.registry_image = previous.registry_image.clone();
             edit.config.validate()?;
             // Image and runtime security remain editable; initialization credentials stay locked.
             previous.image_id = edit.config.image_id.clone();
