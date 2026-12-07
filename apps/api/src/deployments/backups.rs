@@ -177,7 +177,7 @@ async fn create(
         ));
     }
     let job = Uuid::new_v4();
-    let inserted = sqlx::query("INSERT INTO database_jobs(id,application_id,requested_by,operation,engine,image,image_id,config_cipher,env_cipher,deployment_id) SELECT $1,a.id,$2,'backup',CASE WHEN a.service_kind='application' THEN 'application' WHEN d.image LIKE 'mariadb:%' THEN 'mariadb' ELSE 'postgres' END,d.image,d.image_id,d.service_cipher,d.env_cipher,d.id FROM applications a JOIN deployments d ON d.id=a.active_deployment_id AND d.application_id=a.id WHERE a.id=$3 AND a.active_container_id IS NOT NULL AND d.image_id IS NOT NULL")
+    let inserted = sqlx::query("INSERT INTO database_jobs(id,application_id,requested_by,operation,engine,image,image_id,config_cipher,env_cipher,deployment_id) SELECT $1,a.id,$2,'backup',CASE WHEN a.service_kind='application' THEN 'application' WHEN d.image LIKE 'mariadb:%' THEN 'mariadb' ELSE 'postgres' END,d.image,d.image_id,d.service_cipher,COALESCE(d.resolved_env_cipher,d.env_cipher),d.id FROM applications a JOIN deployments d ON d.id=a.active_deployment_id AND d.application_id=a.id WHERE a.id=$3 AND a.active_container_id IS NOT NULL AND d.image_id IS NOT NULL")
         .bind(job).bind(id.user_id).bind(service).execute(&mut *tx).await.map_err(database_error)?;
     if inserted.rows_affected() != 1 {
         return Err(invalid("Deploy this service before creating a backup."));
@@ -223,7 +223,7 @@ pub(super) async fn managed_job(
     if pending {
         return Err(invalid("Wait for the shared MariaDB deployment to finish."));
     }
-    let (image,image_id,cipher,env,deployment): (String,String,Vec<u8>,Option<Vec<u8>>,Uuid) = sqlx::query_as("SELECT d.image,d.image_id,d.service_cipher,d.env_cipher,d.id FROM applications a JOIN deployments d ON d.id=a.active_deployment_id WHERE a.id=$1 AND a.active_container_id IS NOT NULL AND d.image_id IS NOT NULL")
+    let (image,image_id,cipher,env,deployment): (String,String,Vec<u8>,Option<Vec<u8>>,Uuid) = sqlx::query_as("SELECT d.image,d.image_id,d.service_cipher,COALESCE(d.resolved_env_cipher,d.env_cipher),d.id FROM applications a JOIN deployments d ON d.id=a.active_deployment_id WHERE a.id=$1 AND a.active_container_id IS NOT NULL AND d.image_id IS NOT NULL")
         .bind(service).fetch_optional(&mut *tx).await?.ok_or_else(||invalid("Deploy MariaDB before creating a logical database backup."))?;
     let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM managed_databases WHERE id=$1 AND service_id=$2 AND database_name=$3 AND status='ready')")
         .bind(database).bind(service).bind(name).fetch_one(&mut *tx).await?;

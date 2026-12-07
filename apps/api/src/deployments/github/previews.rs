@@ -304,6 +304,7 @@ async fn process(
     sqlx::query("INSERT INTO application_git_sources(application_id,repository,branch,config_cipher,revision,configured_by,connection_id) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(application_id) DO UPDATE SET enabled=true,repository=EXCLUDED.repository,branch=EXCLUDED.branch,config_cipher=EXCLUDED.config_cipher,revision=EXCLUDED.revision,auto_deploy=false,pending_delivery=NULL,configured_by=EXCLUDED.configured_by,connection_id=EXCLUDED.connection_id").bind(app).bind(&source.repository).bind(sha).bind(cipher).bind(revision).bind(id.user_id).bind(source.connection_id).execute(&mut *tx).await?;
     let deployment = Uuid::new_v4();
     sqlx::query("INSERT INTO deployments(id,application_id,requested_by,requested_by_name,image,container_port,env_cipher,service_kind,worker_mode,service_cipher,trigger_kind,trigger_sender) SELECT $1,id,$2,$3,image,container_port,env_cipher,service_kind,worker_mode,service_cipher,'webhook','PR preview' FROM applications WHERE id=$4").bind(deployment).bind(id.user_id).bind(id.name).bind(app).execute(&mut *tx).await?;
+    super::super::shared_environment::snapshot(state, &mut tx, app, deployment).await?;
     snapshot(&mut tx, app, deployment).await?;
     quotas::check(state, &mut tx, reserved).await?;
     sqlx::query("UPDATE github_previews SET status='active',message='Preview deployment queued. Check the preview service for deployment status and domain.',updated_at=now() WHERE id=$1").bind(preview).execute(&mut *tx).await?;

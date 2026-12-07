@@ -626,6 +626,9 @@ pub(super) async fn dispatch(
         let message = if let Some(ref name) = name {
             let deployment = Uuid::new_v4();
             sqlx::query("INSERT INTO deployments(id,application_id,requested_by,requested_by_name,image,container_port,env_cipher,service_kind,worker_mode,service_cipher,source_cipher,source_revision,source_repository,source_branch,trigger_kind,trigger_sender) SELECT $1,id,$2,$3,image,container_port,env_cipher,service_kind,worker_mode,service_cipher,$4,$5,$6,$7,'webhook',$8 FROM applications WHERE id=$9 AND service_kind='application'").bind(deployment).bind(row.configured_by).bind(name).bind(row.config_cipher).bind(row.revision).bind(row.repository).bind(row.branch).bind(row.pending_sender).bind(app).execute(&mut *tx).await.map_err(|_|"Could not queue GitHub deployment.")?;
+            super::shared_environment::snapshot(state, &mut tx, app, deployment)
+                .await
+                .map_err(|_| "Could not resolve shared environment variables for auto-deploy.")?;
             if let Err(error) = quotas::check(
                 state,
                 &mut tx,
