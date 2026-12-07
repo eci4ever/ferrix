@@ -70,6 +70,7 @@ test('long project links and two-line descriptions remain accessible', async ({ 
       '/auth/session': { user_id: 'admin', name: 'Admin', role: 'owner', system_role: 'admin', organization_id: 'org' },
       '/auth/setup': { setup_required: false }, '/auth/organizations': [], '/auth/profile': {},
       '/status': { version: 'test', docker: true, database: true },
+      '/home-summary': { projects: 1, projects_new_7d: 1, services: 0, applications: 0, databases: 0, deployments_24h: 0, succeeded_24h: 0, failed_24h: 0, in_progress_24h: 0, needs_attention: 0, attention: [] },
       '/projects': [{ id: 'project', name: longName, description, created_at: '2026-12-07T00:00:00Z', service_count: 0 }],
     }
     return route.fulfill({ json: data[path] ?? {} })
@@ -85,4 +86,37 @@ test('long project links and two-line descriptions remain accessible', async ({ 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await table.getByRole('button', { name: 'Show full project name', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Full project name', exact: true })).toContainText(longName)
+  await page.keyboard.press('Escape')
+  await page.goto('/dashboard')
+  const recent = page.getByRole('table', { name: 'Recent projects', exact: true })
+  await recent.getByRole('button', { name: 'Show full project description', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Full project description', exact: true })).toContainText(description)
+  await page.keyboard.press('Escape')
+  await expect(recent.getByRole('link', { name: longName, exact: true })).toHaveAttribute('href', '/projects/project')
+})
+
+test('deployment initiator and API key names are bounded with full-value details', async ({ page }) => {
+  await page.route('**/api/v1/**', route => {
+    const path = new URL(route.request().url()).pathname.replace('/api/v1', '')
+    const data: Record<string, unknown> = {
+      '/auth/session': { user_id: 'admin', name: 'Admin', role: 'owner', system_role: 'admin', organization_id: 'org' },
+      '/auth/setup': { setup_required: false }, '/auth/organizations': [], '/auth/profile': {},
+      '/status': { version: 'test', database: true, docker: true },
+      '/projects/project/environments': { project_name: 'Demo', environments: [{ id: 'env', name: 'production' }] },
+      '/services/service/access': { permission: 'manager', can_develop: true },
+      '/services/service': { id: 'service', name: 'Demo', kind: 'application', environment_id: 'env', project_id: 'project', created_at: '2026-12-07T00:00:00Z', image: 'nginx', deployed: false },
+      '/services/service/runtime': { state: 'not_deployed' },
+      '/services/service/deployments': [{ id: 'deployment', image: 'nginx', status: 'failed', logs: '', created_at: '2026-12-07T00:00:00Z', requested_by_name: longName, requested_by_key_name: longImage }],
+    }
+    return route.fulfill({ json: data[path] ?? {} })
+  })
+  await page.goto('/projects/project/services/service?tab=deployments')
+  const table = page.getByRole('table', { name: 'Deployment history', exact: true })
+  await table.getByRole('button', { name: 'Show full deployment initiator', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Full deployment initiator', exact: true })).toContainText(longName)
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 320, height: 800 })
+  await table.getByRole('button', { name: 'Show full API key name', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Full API key name', exact: true })).toContainText(longImage)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
