@@ -31,7 +31,7 @@ test('Save a private GitHub source, configure a one-time webhook secret and insp
  await dialog.getByRole('button',{name:'I saved this secret',exact:true}).click()
  await expect(dialog).toHaveCount(0)
  expect((await page.locator('body').innerText()).includes(secret)).toBe(false)
- await expect(page.getByText('GitHub cannot reach a localhost URL.',{exact:false})).toBeVisible()
+ await expect(page.getByText('Auto-deploy requires public HTTPS.',{exact:false})).toBeVisible()
  // Disable auto-deploy before delivering the signed test event: no fake token
  // or test repository should cause an outbound GitHub build from this UI suite.
  await page.getByRole('checkbox',{name:'Auto-deploy when this branch receives a push',exact:true}).uncheck()

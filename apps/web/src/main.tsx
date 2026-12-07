@@ -489,7 +489,7 @@ const aiRoute = createRoute({ getParentRoute: () => rootRoute, path: '/ai', vali
   const search = aiRoute.useSearch()
   return account.data ? <AIPage key={account.data.organization_id} search={search} refreshVersion={refreshVersion} /> : null
 } })
-const documentationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/documentation', component: DocumentationPage })
+const documentationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/documentation', validateSearch: (search: Record<string, unknown>) => ({ topic: typeof search.topic === 'string' ? search.topic.slice(0, 64) : undefined }), component: function Documentation() { const { topic } = documentationRoute.useSearch(); const navigate = documentationRoute.useNavigate(); return <DocumentationPage topic={topic} onTopicChange={topic => { void navigate({ search: { topic }, resetScroll: false }) }} /> } })
 
 const router = createRouter({ routeTree: rootRoute.addChildren([documentationRoute, aiRoute, platformOverviewRoute, platformOrganizationDetailRoute, activityRoute, landingRoute, loginRoute, signupRoute, homeRoute, projectsRoute, projectRoute, applicationRoute, serviceRoute, monitoringRoute, containersRoute, profileRoute, securityRoute, teamRoute, organizationMembersRoute, organizationInvitationsRoute, organizationSettingsRoute, platformSettingsRoute, platformOrganizationsRoute, apiKeysRoute, adminRoute]), defaultPendingComponent: Pending, defaultPendingMs: 150, defaultPendingMinMs: 200 })
 declare module '@tanstack/react-router' { interface Register { router: typeof router } }

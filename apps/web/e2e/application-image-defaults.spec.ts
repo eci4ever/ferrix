@@ -46,3 +46,13 @@ for (const image of ['nginx:alpine', 'ghcr.io/example/custom:production']) {
     expect(writes[0].image).toBe(image)
   })
 }
+
+test('application help opens the matching documentation topic', async ({ page }) => {
+  await workspace(page)
+  await page.goto('/projects/project')
+  await page.getByRole('button', { name: 'Create Service', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Application', exact: true }).click()
+  await page.getByRole('link', { name: 'Application configuration guide', exact: true }).click()
+  await expect(page).toHaveURL(/\/documentation\?topic=configuration$/)
+  await expect(page.getByRole('heading', { name: 'Application runtime details', exact: true })).toBeVisible()
+})

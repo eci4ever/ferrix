@@ -879,3 +879,10 @@ in `apps/web/e2e/documentation.spec.ts` uses mocked role sessions to exercise al
 organization roles, search, empty results, Refresh workspace and mobile overflow.
 Run with `FERRIX_E2E_URL` set to this user's frontend; use a user-owned Playwright
 `--output` directory on shared machines.
+
+Contextual help uses `DocumentationLink` with `/documentation?topic=…` to open
+Deployment, Configuration, Operations or Users & Organizations directly. Keep
+field formats, limits and consequential warnings next to their controls; place
+longer setup steps and background explanations in the matching guide. Topic
+selection updates the URL and survives reload; unknown topics use the first
+available guide. Search and Refresh workspace retain the current reading state.
