@@ -1,3 +1,4 @@
+import { TableText } from '@/components/table-text'
 import { aiSearch } from '@/lib/ai-search'
 import { monitoringSearch, type MonitoringSearch } from '@/lib/monitoring-search'
 import { serviceTabSearch } from '@/lib/service-tab'
@@ -152,7 +153,7 @@ function HomePage() {
       {status.data ? <div className="flex flex-wrap gap-4 text-sm"><Connection name="PostgreSQL" connected={status.data.database} /><Connection name="Docker" connected={status.data.docker} /></div> : null}
       {status.error ? <ErrorNotice message={status.error} /> : null}
       <Card><CardHeader><CardTitle>Recent projects</CardTitle><CardDescription>Your most recently created projects</CardDescription><CardAction><Button asChild variant="ghost"><Link to="/projects">View all<ArrowRight data-icon="inline-end" /></Link></Button></CardAction></CardHeader><CardContent>{projects.error ? <ErrorNotice message={projects.error} /> : recent.length ? <DataTable label="Recent projects" searchable={false} paginated={false} data={recent.slice(0, 5)} columns={[
-        { id: 'name', label: 'Project', value: project => project.name, cell: project => <div className="min-w-48 max-w-sm whitespace-normal"><Link className="break-words font-medium hover:underline" to="/projects/$projectId" params={{ projectId: project.id }}>{project.name}</Link><p className="break-words text-xs text-muted-foreground">{project.description || 'No description'}</p></div> },
+        { id: 'name', label: 'Project', value: project => project.name, cell: project => <div className="min-w-48 max-w-sm whitespace-normal"><TableText text={project.name} label="project name"><Link className="font-medium hover:underline" to="/projects/$projectId" params={{ projectId: project.id }}>{project.name}</Link></TableText><div className="text-xs text-muted-foreground"><TableText text={project.description || 'No description'} label="project description" lines={2} /></div></div> },
         { id: 'created', label: 'Created', value: project => project.created_at, cell: project => <time dateTime={project.created_at}>{new Date(project.created_at).toLocaleDateString()}</time> },
         { id: 'services', label: 'Services', value: project => project.service_count, numeric: true },
       ]} /> : <Empty><EmptyHeader><EmptyMedia variant="icon"><Folder /></EmptyMedia><EmptyTitle>No projects yet</EmptyTitle><EmptyDescription>Create your first project to start organizing your applications.</EmptyDescription></EmptyHeader><Button asChild variant="outline"><Link to="/projects">Go to projects</Link></Button></Empty>}</CardContent></Card>

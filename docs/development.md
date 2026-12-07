@@ -886,3 +886,23 @@ field formats, limits and consequential warnings next to their controls; place
 longer setup steps and background explanations in the matching guide. Topic
 selection updates the URL and survives reload; unknown topics use the first
 available guide. Search and Refresh workspace retain the current reading state.
+
+### Long table values
+
+DataTable bounds plain string cells and adds full-value disclosure only when
+text overflows. `DataColumn.text` accepts `{ lines: 2 }` for messages, `{ short:
+12 }` for identifiers and `{ copy: false }` when copying is inappropriate;
+`text: false` keeps a plain value unmodified. These options change display only,
+not accessors, search or sorting. Numeric values and custom React cells retain
+control of their rendering. Dates, badges and action controls are not clamped.
+
+Use `TableText` inside rich cells for each name/email/description separately:
+pass the complete `text`, a meaningful `label` and optionally a native Link as
+children. Never wrap an entire row or action group in a text trigger. Project,
+user/member, organization, Docker and deployment cells demonstrate the pattern.
+
+The ellipsis button offers a focus/hover tooltip and a modal full-value view for
+keyboard and touch. Values in the dialog wrap unbroken strings and remain
+selectable if clipboard access fails. Escape restores trigger focus. Mobile
+scrolling remains within the labelled, keyboard-focusable table region.
+Regression coverage: `apps/web/e2e/table-long-text.spec.ts` and `tables.spec.ts`.

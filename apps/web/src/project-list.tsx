@@ -1,3 +1,4 @@
+import { TableText } from '@/components/table-text'
 import { projectSorts, type ProjectsListState } from '@/lib/projects-search'
 import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card'
 import { useEffect, useState } from 'react'
@@ -85,7 +86,7 @@ export function ProjectList({ projects, canManage = false, listState, onListChan
       onSearchChange: setFilter,
       onPaginationChange: ({ pageIndex, pageSize }) => onListChange({ page: pageIndex, pageSize }),
     }} caption="Up to 100 most recent projects. Open a project to manage environments and applications." columns={[
-      { id: 'name', label: 'Project', value: project => project.name, cell: project => <div className="min-w-48 max-w-sm whitespace-normal"><Link to="/projects/$projectId" params={{ projectId: project.id }} className="break-words font-semibold hover:underline">{project.name}</Link><p className="break-words text-xs text-muted-foreground">{project.description || 'No description'}</p></div> },
+      { id: 'name', label: 'Project', value: project => project.name, cell: project => <div className="min-w-48 max-w-sm whitespace-normal"><TableText text={project.name} label="project name"><Link to="/projects/$projectId" params={{ projectId: project.id }} className="break-words font-semibold hover:underline">{project.name}</Link></TableText><div className="text-xs text-muted-foreground"><TableText text={project.description || 'No description'} label="project description" lines={2} /></div></div> },
       { id: 'created', label: 'Created', value: project => project.created_at, cell: project => <time dateTime={project.created_at}>{date(project.created_at)}</time> },
       { id: 'services', label: 'Services', value: project => project.service_count, numeric: true, cell: project => <span className="tabular-nums">{project.service_count}</span> },
       ...(canManage ? [{ id: 'actions', label: 'Actions', cell: (project: Project) => deleteButton(project) }] : []),

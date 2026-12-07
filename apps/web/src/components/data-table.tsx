@@ -1,3 +1,4 @@
+import { TableText, type TableTextOptions } from '@/components/table-text'
 import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem } from '@/components/ui/pagination'
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -12,7 +13,7 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
 
 const features = tableFeatures({ rowSortingFeature, rowPaginationFeature, columnFilteringFeature, globalFilteringFeature, columnVisibilityFeature, sortedRowModel: createSortedRowModel(), paginatedRowModel: createPaginatedRowModel(), filteredRowModel: createFilteredRowModel(), filterFns: { includesString: filterFn_includesString }, sortFns: { text: sortFn_text, basic: sortFn_basic } })
-export type DataColumn<T> = { id: string; label: string; value?: (row: T) => string | number | null; cell?: (row: T) => ReactNode; numeric?: boolean }
+export type DataColumn<T> = { id: string; label: string; value?: (row: T) => string | number | null; cell?: (row: T) => ReactNode; numeric?: boolean; text?: TableTextOptions | false }
 export type ServerTable = { total: number; pageIndex: number; pageSize: number; search: string; onSearchChange: (value: string) => void; onPageChange: (page: number) => void; onPageSizeChange?: (size: number) => void }
 type ClientTable = {
   search: string
@@ -29,7 +30,7 @@ export function DataTable<T extends { id: string }>({ data, columns, label, capt
   const [localPagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 10 })
   const globalFilter = client?.search ?? localSearch
   const pagination = server ? { pageIndex: server.pageIndex, pageSize: server.pageSize } : paginated ? client?.pagination ?? localPagination : { pageIndex: 0, pageSize: Math.max(1, data.length) }
-  const definitions = useMemo<ColumnDef<typeof features, T>[]>(() => columns.map((column, index) => ({ id: column.id, accessorFn: column.value, header: column.label, cell: context => column.cell ? column.cell(context.row.original) : column.value?.(context.row.original), enableSorting: !server && !!column.value, enableGlobalFilter: !!column.value, enableHiding: index > 0 && column.id !== 'actions', sortFn: column.numeric ? 'basic' : 'text' })), [columns, !!server])
+  const definitions = useMemo<ColumnDef<typeof features, T>[]>(() => columns.map((column, index) => ({ id: column.id, accessorFn: column.value, header: column.label, cell: context => { const value = column.value?.(context.row.original); const rendered = column.cell ? column.cell(context.row.original) : value; return typeof rendered === 'string' && column.text !== false ? <TableText text={rendered} label={column.label} {...column.text} /> : rendered }, enableSorting: !server && !!column.value, enableGlobalFilter: !!column.value, enableHiding: index > 0 && column.id !== 'actions', sortFn: column.numeric ? 'basic' : 'text' })), [columns, !!server])
   function changePagination(next: PaginationState) {
     if (server) server.onPageChange(next.pageIndex)
     else if (client) client.onPaginationChange(next)
