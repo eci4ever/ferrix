@@ -93,6 +93,8 @@ protection configuration. Keep the PR/review rules and other protections intact.
 Otherwise PRs will remain blocked waiting for checks that intentionally do not
 run. The workflow file change does not modify GitHub branch protection itself.
 
+See the [script inventory](../scripts/README.md) for setup, release and integration runners.
+
 Test CI helper scripts locally with Python 3.11 or newer:
 
 ```sh

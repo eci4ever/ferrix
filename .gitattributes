@@ -1,0 +1,10 @@
+# Third-party runtime sources and artwork; preserve their license notices.
+/apps/web/vendor/** linguist-vendored=true
+/apps/web/public/database-logos/*.svg linguist-vendored=true
+
+# Dependency-manager output. Keep these tracked for reproducible installs.
+/Cargo.lock linguist-generated=true
+/apps/web/package-lock.json linguist-generated=true
+
+# First-party tests, scripts, SQL migrations and editable UI components remain
+# normal source files. Do not relabel them to alter the language breakdown.
