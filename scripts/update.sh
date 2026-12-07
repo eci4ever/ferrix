@@ -165,11 +165,12 @@ BEGIN
  ('database_jobs','status IN (''queued'',''running'')'),
  ('project_bundle_jobs','status IN (''queued'',''running'',''resuming'',''cutover_queued'',''cutting_over'')'),
  ('project_maintenance','true'),
+ ('container_job_runs','status=''running'''),
  ('terminal_connections','closed_at IS NULL AND expires_at>now()')
  ) AS checks(name,condition) LOOP
   IF to_regclass(item.name) IS NOT NULL THEN
    EXECUTE format('SELECT EXISTS(SELECT 1 FROM %I WHERE %s)',item.name,item.condition) INTO busy;
-   IF busy THEN RAISE EXCEPTION 'Finish pending deployments, backups, recovery jobs and terminals before updating.'; END IF;
+   IF busy THEN RAISE EXCEPTION 'Finish pending deployments, backups, recovery jobs, command jobs and terminals before updating.'; END IF;
   END IF;
  END LOOP;
 END $$;

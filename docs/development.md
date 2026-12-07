@@ -270,7 +270,7 @@ docker compose --profile websites up -d proxy
 
 Docker Application pages show an **Automatic domain**.
 Use **Open website** to run JavaScript, modules, forms and root-relative assets
-on a separate origin. Local URLs use `app-<uuid>.localhost:<port>`. Port 80 is omitted from nmfairus URLs, so they open as `http://app-<uuid>.localhost/`
+on a separate origin. Local URLs use `<application-name>.localhost:<port>`. Port 80 is omitted from nmfairus URLs, so they open as `http://<application-name>.localhost/`
 Port 80 is reserved for nmfairus; mac2 and
 mac3 retain their separate ports to avoid conflicts.
 UUIDs remain stable across redeploys.
@@ -290,8 +290,8 @@ DNS and ACME issuance require a real VPS.
 ### Local HTTPS
 
 The nmfairus profile uses HTTPS on port 443 and redirects HTTP on port 80.
-Automatic URLs become `https://app-<uuid>.localhost/` and
-`https://app-<uuid>.localhost/`. Other users retain their isolated HTTP ports.
+Automatic URLs become `https://<application-name>.localhost/` and
+`https://<application-name>.localhost/`. Other users retain their isolated HTTP ports.
 `FERRIX_WEBSITE_HTTPS=true`, `FERRIX_WEBSITE_HTTPS_PORT=443` and
 `FERRIX_LOCAL_CADDYFILE=Caddyfile.local-https` select this mode.
 Caddy stores its local certificate authority in the project-scoped
@@ -696,3 +696,168 @@ identity checks and enforcement have separate unit tests. Verify the real backen
 with isolated Docker services using a patched image, an image with known fixable
 severe findings, and an interrupted scanner: only the patched image should activate,
 and blocked/error attempts must preserve the previously active container.
+
+### GitHub App deployment connections
+
+The Application **Source** tab supports **GitHub authentication → GitHub App** in
+addition to existing public-repository/manual-token sources. Connections are scoped
+to the active Ferrix organization and can be created, installed, browsed, bound or
+disconnected by organization owners/admins with recent password verification for
+writes. An assigned developer can deploy an already-bound service, but cannot
+browse the organization's App repositories or rebind its credentials.
+
+Set `FERRIX_AUTH_ORIGIN` to the public HTTPS dashboard origin before connecting.
+GitHub must reach the App webhook; a localhost origin cannot complete this setup.
+No global OAuth client settings or social-login credentials are used. Choose the
+optional GitHub organization name, click **Connect GitHub**, and create the private
+App from the generated manifest. Ferrix returns to Source with the new connection
+selected. Click **Install App**, select the GitHub account and allowed repositories,
+and return to choose repository, branch, build context and Dockerfile. Save source,
+enable auto-deploy if desired, and deploy. Unsaved source edits are not carried
+through GitHub navigation. Reusable connections are listed within the organization.
+
+The manifest requests Contents/Metadata read and Pull requests read for existing
+same-repository preview support. It subscribes to push/PR events; installation
+lifecycle events pause auto-deploy on removal or suspension. Tokens used to access
+source are narrowed to Contents/Metadata read and the selected repository. Only
+App ID, installation/account metadata and encrypted RSA key/webhook secret are
+stored. Installation tokens are minted at access/build time, never returned to the
+browser, persisted in source snapshots, or passed to Dockerfile build steps.
+Existing source archives, immutable-SHA builds, queue/quotas and preview isolation
+remain in place. Installation access is checked again when minting tokens.
+
+The authenticated endpoint family is `/api/v1/services/{id}/github-apps` with
+`/connect`, `/{connection}/install`, `/{connection}/repositories`,
+`/{connection}/branches` and `/{connection}/disconnect`. Repo/branch lists use
+one-based `page` (100 items per page) and return `items`/`has_more`; branches also
+require the `repository` query parameter. Source save accepts nullable
+`connection_id`; App binding rejects simultaneous manual-token input.
+`GET /api/v1/github-app/callback` consumes an opaque state bound to the original
+session, user, organization, service and phase, expiring after 15 minutes. It
+rechecks live authority and validates installation ownership through the GitHub
+API. Callback redirects disable caching/referrers; HTTP trace spans omit query
+strings containing codes. GitHub API endpoints are fixed to api.github.com, bounded,
+and do not follow redirects for App credential operations.
+
+`POST /api/v1/webhooks/github-app/{connection}` verifies HMAC over the original
+request bytes, checks the installation, then reuses per-service branch/repository,
+revision, delivery deduplication and queue permission checks. The manual webhook
+endpoint cannot trigger an App-bound source. Disconnect disables every bound
+source, clears pending pushes and removes the saved key; already running builds
+are not stopped. Uninstall the App separately in GitHub if no longer needed.
+Successful connection, installation, binding, removal and disconnection record
+organization-scoped audit events. Migration 0045 adds connections, expiring
+flows and lifecycle-delivery records without changing previous migrations.
+
+References: [GitHub App manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest),
+[App JWT authentication](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app)
+and [installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app).
+
+### Read-only AI Assistant
+
+Workspace → AI has Assistant and personal History tabs. Users can analyze runtime
+logs or a selected deployment only for services visible under the existing live
+organization/resource permission rules (including assigned viewers). Log viewers
+link to Assistant with a service/deployment ID; no log text or secrets are placed
+in the URL. Refresh workspace reloads metadata/history while retaining the tab.
+
+Platform Settings → AI configures one installation-wide OpenAI-compatible Chat
+Completions provider (base URL, model, key and enabled flag). It is disabled by
+default. Only platform admins with recent verification can save settings, using
+revision conflict detection and the existing administrative lock/audit. The entire
+configuration is encrypted with FERRIX_AUTH_KEY and section-bound authenticated
+encryption. Reads return api_key_configured, never the key. Blank keeps the key;
+explicit removal requires disabling AI. Changing endpoints requires a replacement
+key, to prevent forwarding saved credentials to a different destination.
+
+This first version requires a public HTTPS endpoint on port 443 and a model that
+supports max_completion_tokens. Native Anthropic, private-network/Ollama endpoints,
+streaming, model discovery, tools and autonomous actions are outside this version.
+DNS addresses are checked and pinned per request; private/metadata ranges,
+redirects and environment proxies are blocked. Requests have a 45-second timeout,
+a 128 KiB response cap and a 32 KiB answer cap; output is plain escaped text.
+Provider error bodies are not returned or logged. Each user/organization pair is
+limited to ten analysis attempts per fifteen minutes; provider usage is billed to
+the configured platform account. There is no monetary budget integration.
+
+Consent is bound to the provider settings revision returned by /ai/status; stale
+requests are rejected before DNS/inference, and refreshed revisions clear the UI
+acknowledgement. Assistant requires an explicit sharing acknowledgement before sending a question
+and server-fetched logs to the configured provider. The UI names the provider host.
+Runtime logs reuse Docker ownership checks and a five-second read timeout.
+Deployment IDs are matched to the authorized service. Context uses at most 200
+lines and 64 KiB; truncation is reported. Common sensitive lines/PEM material and
+credential-bearing URLs are omitted, and configured environment values of four
+or more bytes from saved/relevant deployment environments are removed. This is
+best-effort redaction, not proof that logs are secret-free. Do not record secrets
+or include them in questions. No environment configuration or source files are
+otherwise supplied to the model, and no tools/shell/deploy capability exists.
+
+Migration 0048 adds ai_analyses. Question, answer, model and context metadata are
+encrypted with analysis-ID-bound AAD; raw log context is not stored in history.
+History is paginated (25 rows), restricted to the requesting user and active org,
+and rechecks current service permission on list/detail. Losing access hides old
+analyses immediately. User/service/org deletion cascades history; there is no
+automatic retention expiry in this version. Analysis creation adds an audit event
+without prompt, logs, response or provider secrets. Database backups include the
+encrypted history and depend on retaining FERRIX_AUTH_KEY.
+
+Validation uses a local mock provider plus disposable PostgreSQL schemas; no paid
+provider call or production settings change is needed. Run the opt-in integration
+with FERRIX_TEST_DATABASE_URL set to this user's own database:
+
+```sh
+cargo test -p ferrix-api --lib ai::tests -- --include-ignored
+```
+
+The frontend regressions are in apps/web/e2e/ai.spec.ts and exercise consent,
+read-only results, History/Refresh, mobile layout and admin-only provider forms.
+
+### Manual release checks
+
+Platform administrators can open **Platform Settings → General → Ferrix updates**
+and click **Check for updates**. This refreshes the installation-wide release cache
+used by the updater without restarting Ferrix. The sidebar only shows the running
+version; update controls are in Settings. `POST /api/v1/releases/check` requires an
+admin session and the normal same-origin mutation checks. Scheduled discovery still
+runs every six hours. Checks are serialized and manual attempts (including failures)
+are limited to one per 30 seconds across the installation. Failure retains the last
+confirmed version and marks it stale, disabling update eligibility until a successful
+check. Checking never installs an update; the existing password/MFA, backup and typed
+confirmation are still required.
+
+### Container command jobs
+
+Migration 0049 adds service-scoped job policies and history. See
+[Container scheduled jobs](container-jobs.md) for execution guarantees, GNU timeout
+requirements, manager-only browser access and isolated PostgreSQL/Docker tests.
+
+### Shared runtime environment variables
+
+Organization owners/admins manage **Shared variables** in a project's service list,
+with separate Project and Environment tabs. Each scope accepts up to 100 unique
+`KEY=value` entries and 16 KiB, encrypted using the installation key and bound to
+its scope UUID. Keep `FERRIX_AUTH_KEY` stable. Saves use a revision to reject stale
+edits and record an audit event without values. Shared configuration endpoints
+are manager-only; service developers cannot list the shared stores.
+
+Services opt in with `${{project.KEY}}` or `${{environment.KEY}}` in their own
+Environment values, including inside URLs. There is no automatic inheritance,
+shell expansion or recursive reference expansion. Shared stores accept literal
+values; reference syntax is reserved for service variables. Missing/invalid references or
+resolved values exceeding the existing limits reject deployment queueing. A
+service developer who can deploy or execute code can use referenced shared
+values; use separate projects/environments for different trust boundaries.
+Managed database initialization variables and secret-free GitHub preview services
+do not inherit these stores. This is runtime configuration, not Docker build args.
+
+Manual and GitHub auto-deploy queue transactions encrypt an immutable resolved
+snapshot separately from the editable template. Shared edits apply only to a new
+deployment; they do not restart containers or alter queued deployments. Referenced
+scope revisions mark active services as having pending changes. Rollback copies
+the original resolved snapshot. Application backups and portable project bundles
+capture resolved deployed values, retaining their previous restore semantics.
+Moving/cloning a service to another environment retains its template; review the
+destination's shared values before deploying. AI log redaction includes resolved
+snapshot values. Platform recovery preserves shared stores with the installation
+key as part of its encrypted control-plane backup.

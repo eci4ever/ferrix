@@ -1,3 +1,4 @@
+mod ai;
 pub mod auth;
 pub mod deployments;
 mod docker_inventory;
@@ -6,6 +7,7 @@ mod home;
 pub mod housekeeping;
 mod monitoring;
 pub mod notifications;
+mod operations;
 mod platform_overview;
 mod projects;
 mod releases;
@@ -28,7 +30,7 @@ use tower_http::trace::TraceLayer;
 #[derive(Clone)]
 pub struct AppState {
     pub image_scanner: std::sync::Arc<dyn deployments::ImageScanner>,
-    pub gateway: std::sync::Arc<gateway::GatewayConfig>,
+    pub gateway: std::sync::Arc<gateway::Gateway>,
     pub pool: PgPool,
     pub docker: Docker,
     pub auth: std::sync::Arc<auth::AuthConfig>,
@@ -36,9 +38,11 @@ pub struct AppState {
 
 pub fn router(state: AppState) -> Router {
     let monitor = monitoring::start();
-    let release_cache = releases::start();
+    let (release_cache, release_checker) = releases::start();
     let protected = Router::new()
+        .merge(ai::routes())
         .merge(notifications::routes())
+        .merge(operations::routes())
         .route("/api/v1/agent", get(auth::api_keys::agent))
         .route("/api/v1/agent/docs", get(auth::api_keys::documentation))
         .route("/api/v1/monitoring", get(monitoring::get))
@@ -80,10 +84,15 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/server-time", get(server_time::get))
         .route("/api/v1/releases/latest", get(releases::get))
         .route(
+            "/api/v1/releases/check",
+            axum::routing::post(releases::check),
+        )
+        .route(
             "/api/v1/releases/update",
             get(self_update::status).post(self_update::start),
         )
         .layer(axum::Extension(release_cache))
+        .layer(axum::Extension(release_checker))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             auth::sessions::identify,
@@ -104,7 +113,10 @@ pub fn router(state: AppState) -> Router {
             get(|| async { Json(serde_json::json!({"service":"ferrix", "status":"ok"})) }),
         )
         .layer(axum::middleware::from_fn(self_update::guard))
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<axum::body::Body>| {
+            // OAuth/App callbacks carry single-use codes in the query string.
+            tracing::debug_span!("http_request", method = %request.method(), path = request.uri().path())
+        }))
         .with_state(state)
 }
 
@@ -203,4 +215,8 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (self.0, Json(serde_json::json!({"error":self.1}))).into_response()
     }
+}
+
+pub async fn restore_platform_backup(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    operations::platform_backup::restore(path).await
 }

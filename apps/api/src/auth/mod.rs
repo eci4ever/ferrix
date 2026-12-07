@@ -17,12 +17,16 @@ use axum::{
     extract::DefaultBodyLimit,
     routing::{get, post},
 };
+pub use platform_settings::ingress::{
+    initialize as initialize_ingress, run_worker as run_ingress_worker,
+};
 use rand::RngCore;
 pub use sessions::{AuthConfig, Identity};
 use sha2::{Digest, Sha256};
 
 pub fn routes(state: AppState) -> Router<AppState> {
     Router::new()
+        .route("/ingress", get(platform_settings::ingress::get))
         .route("/platform-settings", get(platform_settings::get))
         .route(
             "/platform-settings/email/test",
@@ -226,4 +230,20 @@ async fn record(
         .execute(tx)
         .await?;
     Ok(())
+}
+
+// Git provider writes share the administrative authorization lock and audit snapshots.
+pub(crate) async fn authorize_git_provider(
+    tx: &mut sqlx::PgConnection,
+    id: &Identity,
+) -> Result<(), ApiError> {
+    management::authorize(tx, id, "manager").await.map(|_| ())
+}
+pub(crate) async fn audit_git_provider(
+    tx: &mut sqlx::PgConnection,
+    id: &Identity,
+    action: &str,
+    target: uuid::Uuid,
+) -> Result<(), ApiError> {
+    log_target(tx, id.user_id, id.organization_id, action, target).await
 }

@@ -36,6 +36,7 @@ type SidebarContextProps = {
   openMobile: boolean
   setOpenMobile: (open: boolean) => void
   isMobile: boolean
+  mobileTrigger: React.RefObject<HTMLButtonElement | null>
   toggleSidebar: () => void
 }
 
@@ -65,6 +66,7 @@ function SidebarProvider({
 }) {
   const isMobile = useIsMobile()
   const [openMobile, setOpenMobile] = React.useState(false)
+  const mobileTrigger = React.useRef<HTMLButtonElement>(null)
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -118,6 +120,7 @@ function SidebarProvider({
       isMobile,
       openMobile,
       setOpenMobile,
+      mobileTrigger,
       toggleSidebar,
     }),
     [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar]
@@ -159,7 +162,7 @@ function Sidebar({
   variant?: "sidebar" | "floating" | "inset"
   collapsible?: "offcanvas" | "icon" | "none"
 }) {
-  const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
+  const { isMobile, state, openMobile, setOpenMobile, mobileTrigger } = useSidebar()
 
   if (collapsible === "none") {
     return (
@@ -181,6 +184,16 @@ function Sidebar({
       <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
         <SheetContent
           dir={dir}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && event.target instanceof Node && event.currentTarget.contains(event.target)) {
+              event.preventDefault()
+              setOpenMobile(false)
+            }
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            mobileTrigger.current?.focus()
+          }}
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
@@ -253,10 +266,13 @@ function SidebarTrigger({
   onClick,
   ...props
 }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar()
+  const { isMobile, openMobile, mobileTrigger, toggleSidebar } = useSidebar()
 
   return (
     <Button
+      ref={isMobile ? mobileTrigger : undefined}
+      aria-haspopup={isMobile ? "dialog" : undefined}
+      aria-expanded={isMobile ? openMobile : undefined}
       data-sidebar="trigger"
       data-slot="sidebar-trigger"
       variant="ghost"

@@ -204,7 +204,7 @@ pub(super) async fn schedule_due(state: &AppState, conn: &mut PgConnection) -> R
                 .map(|c| remote::open(state, service, c).map(|d| d.key(service, job)))
                 .transpose()
                 .map_err(|_| "Could not read scheduled S3 destination.")?;
-            let count=sqlx::query("INSERT INTO database_jobs(id,application_id,requested_by,operation,engine,image,image_id,config_cipher,env_cipher,deployment_id,scheduled_for,s3_cipher,s3_key) SELECT $1,a.id,$2,'backup',CASE WHEN a.service_kind='application' THEN 'application' WHEN d.image LIKE 'mariadb:%' THEN 'mariadb' ELSE 'postgres' END,d.image,d.image_id,d.service_cipher,d.env_cipher,d.id,$4,$5,$6 FROM applications a JOIN deployments d ON d.id=a.active_deployment_id AND d.application_id=a.id WHERE a.id=$3 AND a.active_container_id IS NOT NULL AND d.image_id IS NOT NULL AND NOT a.restore_blocked AND ((a.service_kind='database' AND (d.image LIKE 'postgres:%' OR d.image LIKE 'mariadb:%')) OR (a.service_kind='application' AND $7)) ON CONFLICT DO NOTHING")
+            let count=sqlx::query("INSERT INTO database_jobs(id,application_id,requested_by,operation,engine,image,image_id,config_cipher,env_cipher,deployment_id,scheduled_for,s3_cipher,s3_key) SELECT $1,a.id,$2,'backup',CASE WHEN a.service_kind='application' THEN 'application' WHEN d.image LIKE 'mariadb:%' THEN 'mariadb' ELSE 'postgres' END,d.image,d.image_id,d.service_cipher,COALESCE(d.resolved_env_cipher,d.env_cipher),d.id,$4,$5,$6 FROM applications a JOIN deployments d ON d.id=a.active_deployment_id AND d.application_id=a.id WHERE a.id=$3 AND a.active_container_id IS NOT NULL AND d.image_id IS NOT NULL AND NOT a.restore_blocked AND ((a.service_kind='database' AND (d.image LIKE 'postgres:%' OR d.image LIKE 'mariadb:%')) OR (a.service_kind='application' AND $7)) ON CONFLICT DO NOTHING")
    .bind(job).bind(policy.configured_by).bind(service).bind(policy.next_run_at).bind(policy.s3_cipher).bind(key).bind(policy.application_offline).execute(&mut *tx).await.map_err(|_|"Could not queue scheduled backup.")?.rows_affected();
             if count == 1 {
                 sqlx::query("UPDATE database_jobs SET application_port=(SELECT container_port FROM deployments WHERE id=database_jobs.deployment_id) WHERE id=$1").bind(job).execute(&mut *tx).await.map_err(|_|"Could not snapshot Application port.")?;
@@ -355,7 +355,7 @@ mod database_tests {
    // identity and retention. This also verifies the migration on an existing policy.
    sqlx::query("UPDATE database_jobs SET status='succeeded' WHERE application_id=$1").bind(service).execute(&pool).await.unwrap();
    sqlx::query("UPDATE auth_members SET role='owner' WHERE user_id=$1").bind(user).execute(&pool).await.unwrap();
-   let config=DatabaseConfig{security:Default::default(),engine:DatabaseEngine::Mariadb,root_password:Some("fixture-root".into()),database_name:"configured".into(),username:"fixture".into(),password:"fixture-password".into()};
+   let config=DatabaseConfig{security:Default::default(),engine:DatabaseEngine::Mariadb,image_id:None,root_password:Some("fixture-root".into()),database_name:"configured".into(),username:"fixture".into(),password:"fixture-password".into()};
    let config_cipher=services::seal(&state,service,&config).unwrap();
    sqlx::query("UPDATE applications SET image='mariadb:11.4' WHERE id=$1").bind(service).execute(&pool).await.unwrap();
    sqlx::query("UPDATE deployments SET image='mariadb:11.4',service_cipher=$2 WHERE id=$1").bind(deployment).bind(config_cipher).execute(&pool).await.unwrap();

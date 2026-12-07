@@ -118,6 +118,19 @@ pub(super) async fn execute(
     if !matches!(job.service_kind.as_str(), "application" | "database") {
         return Err("This service type is no longer supported.".into());
     }
+    let database_image = if job.service_kind == "database" && job.pinned_image_id.is_none() {
+        let config = services::open::<services::DatabaseConfig>(
+            state,
+            job.application_id,
+            job.service_cipher
+                .as_deref()
+                .ok_or("Missing database configuration.")?,
+        )
+        .map_err(|_| "Could not read database configuration.")?;
+        config.image_id
+    } else {
+        None
+    };
     let image = if let Some(image_id) = &job.pinned_image_id {
         phase(
             conn,
@@ -126,6 +139,14 @@ pub(super) async fn execute(
         )
         .await?;
         state.docker.inspect_image(image_id).await.map_err(|_| "The original image is no longer available on this Docker server. Rollback cannot continue." )?
+    } else if let Some(image_id) = database_image.as_deref() {
+        phase(
+            conn,
+            job.id,
+            "Resolving the configured local database image…",
+        )
+        .await?;
+        state.docker.inspect_image(image_id).await.map_err(|_| "The selected local database image is unavailable. Load the image into Docker and retry.")?
     } else if job.source_upload_id.is_some() {
         super::uploads::build_image(state, conn, job).await?
     } else if job.source_cipher.is_some() {
@@ -290,53 +311,27 @@ pub(super) async fn execute(
             |_| "Could not start the container. Inspect the image entrypoint and Docker resources.",
         )?;
     }
-    // A running state is required twice. Image-defined healthchecks must also become healthy.
-    let mut ready = 0;
     let host_port = if job.start_stopped {
         None
     } else {
-        loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            let info = inspect_owned(state, job.application_id, &created.id)
-                .await
-                .map_err(|_| "Could not verify container ownership and state.")?;
-            let status = info
-                .state
-                .ok_or("Docker did not return a container state.")?;
-            if status.running != Some(true)
-                || status.restarting == Some(true)
-                || info.restart_count.unwrap_or(0) > 0
-            {
-                return Err(
-                "Container exited during startup. Check its image configuration and runtime logs."
-                    .into(),
-            );
-            }
-            let healthy = status.health.and_then(|h| h.status).map(|s| s.to_string());
-            if healthy.as_deref() == Some("unhealthy") {
-                return Err("Container healthcheck failed.".into());
-            }
-            if healthy.is_none() || healthy.as_deref() == Some("healthy") {
-                ready += 1;
-            } else {
-                ready = 0;
-            }
-            if ready >= 2 {
-                if job.service_kind == "database" || runtime.worker_mode {
-                    break None;
-                }
-                let port = info
-                    .network_settings
-                    .and_then(|n| n.ports)
-                    .and_then(|mut p| p.remove(&port_key))
-                    .flatten()
-                    .and_then(|p| p.into_iter().next())
-                    .and_then(|p| p.host_port)
-                    .and_then(|p| p.parse::<i32>().ok())
-                    .ok_or("Docker did not allocate a host port.")?;
-                break Some(port);
-            }
-        }
+        phase(
+            conn,
+            job.id,
+            &format!(
+                "Waiting for {} readiness ({} second limit)…",
+                runtime.readiness.mode, runtime.readiness.timeout_seconds
+            ),
+        )
+        .await?;
+        super::readiness::wait(
+            state,
+            job.application_id,
+            &created.id,
+            &port_key,
+            &runtime.readiness,
+            job.service_kind == "application" && !runtime.worker_mode,
+        )
+        .await?
     };
     phase(
         conn,
@@ -476,15 +471,16 @@ async fn cycle(
     if super::backups::cycle(state, conn, shutdown).await? {
         return Ok(true);
     }
+    super::github::previews::cycle(state, conn).await?;
     super::github::dispatch(state, conn).await?;
-    let job=sqlx::query_as::<_,Job>("WITH next AS (SELECT id FROM deployments WHERE status='queued' ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1), claimed AS (UPDATE deployments d SET status='running',started_at=now() FROM next WHERE d.id=next.id RETURNING d.*) SELECT d.id,d.application_id,d.image,d.pinned_image_id,d.source_cipher,d.source_upload_id,d.start_stopped,d.container_port,d.env_cipher,d.service_kind,d.service_cipher,p.organization_id,p.id AS project_id,e.id AS environment_id FROM claimed d JOIN applications a ON a.id=d.application_id JOIN environments e ON e.id=a.environment_id JOIN projects p ON p.id=e.project_id")
+    let job=sqlx::query_as::<_,Job>("WITH next AS (SELECT id FROM deployments WHERE status='queued' AND NOT EXISTS(SELECT 1 FROM container_job_runs c WHERE c.application_id=deployments.application_id AND c.status='running') ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1), claimed AS (UPDATE deployments d SET status='running',started_at=now() FROM next WHERE d.id=next.id RETURNING d.*) SELECT d.id,d.application_id,d.image,d.pinned_image_id,d.source_cipher,d.source_upload_id,d.start_stopped,d.container_port,COALESCE(d.resolved_env_cipher,d.env_cipher) AS env_cipher,d.service_kind,d.service_cipher,p.organization_id,p.id AS project_id,e.id AS environment_id FROM claimed d JOIN applications a ON a.id=d.application_id JOIN environments e ON e.id=a.environment_id JOIN projects p ON p.id=e.project_id")
         .fetch_optional(&mut *conn).await.map_err(|_|"Could not claim queued deployment.")?;
     if let Some(job) = job {
         let authorized:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM deployments d LEFT JOIN auth_users u ON u.id=d.requested_by LEFT JOIN auth_members m ON m.user_id=u.id AND m.organization_id=$2 WHERE d.id=$1 AND (d.requested_by IS NULL OR (NOT auth_user_banned(u.banned,u.ban_expires_at) AND ((d.service_kind='application' AND ferrix_service_permission(u.id,$2,d.application_id) IN ('manager','developer')) OR (d.service_kind='database' AND m.role IN ('owner','admin'))))))")
             .bind(job.id).bind(job.organization_id).fetch_one(&mut *conn).await.map_err(|_|"Could not verify deployment authorization.")?;
         let result = if authorized {
             tokio::select! {
-                result=tokio::time::timeout(Duration::from_secs(if (job.source_cipher.is_some() || job.source_upload_id.is_some()) && job.pinned_image_id.is_none(){1200}else{600}),execute(state,conn,&job))=>result.unwrap_or_else(|_|Err("Deployment timed out. GitHub builds have a twenty-minute limit; image deploys have ten minutes. The previous deployment is preserved.".into())),
+                result=tokio::time::timeout(Duration::from_secs(1200),execute(state,conn,&job))=>result.unwrap_or_else(|_|Err("Deployment timed out. Deployments have a twenty-minute limit including image scanning and readiness. The previous deployment is preserved.".into())),
                 _=shutdown.changed()=>Err("Deployment interrupted during server shutdown. Redeploy to try again.".into()),
             }
         } else {

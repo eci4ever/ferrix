@@ -364,11 +364,11 @@ pub(crate) async fn start(
             .await
             .map_err(|_| unavailable())?;
     }
-    let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM deployments WHERE status IN ('queued','running') OR restore_container_id IS NOT NULL) OR EXISTS(SELECT 1 FROM database_jobs WHERE status IN ('queued','running')) OR EXISTS(SELECT 1 FROM project_maintenance) OR EXISTS(SELECT 1 FROM project_bundle_jobs WHERE status IN ('queued','running','resuming','cutover_queued','cutting_over')) OR EXISTS(SELECT 1 FROM terminal_connections WHERE closed_at IS NULL AND expires_at>now())").fetch_one(&state.pool).await?;
+    let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM deployments WHERE status IN ('queued','running') OR restore_container_id IS NOT NULL) OR EXISTS(SELECT 1 FROM database_jobs WHERE status IN ('queued','running')) OR EXISTS(SELECT 1 FROM project_maintenance) OR EXISTS(SELECT 1 FROM project_bundle_jobs WHERE status IN ('queued','running','resuming','cutover_queued','cutting_over')) OR EXISTS(SELECT 1 FROM container_job_runs WHERE status='running') OR EXISTS(SELECT 1 FROM terminal_connections WHERE closed_at IS NULL AND expires_at>now())").fetch_one(&state.pool).await?;
     if pending {
         return Err(ApiError(
             StatusCode::CONFLICT,
-            "Finish pending deployments, backups, recovery jobs and terminal sessions before updating Ferrix.",
+            "Finish pending deployments, backups, recovery jobs, command jobs and terminal sessions before updating Ferrix.",
         ));
     }
     tokio::time::timeout(Duration::from_secs(120), async {

@@ -1,3 +1,7 @@
+import { FerrixUpdates } from '@/components/ferrix-updates'
+import { AIProviderSettings } from './ai-provider-settings'
+import { IngressSettings } from './ingress-settings'
+import { PlatformBackup, DiskAlert } from './operations'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
@@ -11,7 +15,7 @@ import { Field, FieldLabel, FieldDescription } from '@/components/ui/field'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
+import { Tabs, ScrollableTabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 
 type Section = 'timezone' | 'email' | 'social'
 type Values = Record<string, string | number | boolean>
@@ -25,6 +29,7 @@ const secrets: Record<'email' | 'social', [string, string][]> = {
 }
 export function PlatformSettings({ admin, refreshVersion, refresh }: { admin: boolean; refreshVersion: number; refresh: () => Promise<void> }) {
   const testPending = useRef(false)
+  const [activeTab, setActiveTab] = useState('timezone')
   const [testing, setTesting] = useState(false)
   const [emailProvider, setEmailProvider] = useState('smtp')
   const [settings, setSettings] = useState<Snapshot | null>(null)
@@ -71,9 +76,12 @@ export function PlatformSettings({ admin, refreshVersion, refresh }: { admin: bo
     <p className="text-sm text-muted-foreground">Saving requires recent identity verification. <Link className="text-foreground underline underline-offset-4" to="/security">Verify your identity in Security</Link>.</p>
     {message ? <Alert role="status"><AlertTitle>{message}</AlertTitle></Alert> : null}
     {error ? <Alert variant="destructive"><AlertTitle>Settings need attention</AlertTitle><AlertDescription>{error}<Button variant="outline" disabled={busy} onClick={() => setRetry(value => value + 1)}>Reload settings</Button></AlertDescription></Alert> : null}
-    {!settings ? <p role="status">Loading platform settings…</p> : <Tabs defaultValue="timezone" className="min-w-0 gap-6">
-      <div className="overflow-x-auto pb-1"><TabsList aria-label="Platform settings sections" className="h-auto min-h-10"><TabsTrigger value="timezone" className="min-h-9 px-3">General</TabsTrigger><TabsTrigger value="email" className="min-h-9 px-3">Email</TabsTrigger><TabsTrigger value="social" className="min-h-9 px-3">Social Login</TabsTrigger></TabsList></div>
-      <TabsContent value="timezone"><Card><CardHeader><CardTitle><h2>Platform timezone</h2></CardTitle><CardDescription>Controls the server clock shown throughout Ferrix. Scheduled backups retain their own timezone.</CardDescription></CardHeader><CardContent>
+    {!settings ? <p role="status">Loading platform settings…</p> : <Tabs value={activeTab} onValueChange={setActiveTab} className="min-w-0 gap-6">
+      <ScrollableTabsList activeValue={activeTab} aria-label="Platform settings sections" className="h-auto min-h-10"><TabsTrigger value="timezone" className="min-h-9 px-3">General</TabsTrigger><TabsTrigger value="email" className="min-h-9 px-3">Email</TabsTrigger><TabsTrigger value="social" className="min-h-9 px-3">Social Login</TabsTrigger><TabsTrigger value="ai">AI</TabsTrigger><TabsTrigger value="ingress">Domains & Tunnel</TabsTrigger><TabsTrigger value="recovery">Backup & recovery</TabsTrigger></ScrollableTabsList>
+      <TabsContent value="ai"><AIProviderSettings refreshVersion={refreshVersion} refresh={refresh}/></TabsContent>
+      <TabsContent value="ingress"><IngressSettings refreshVersion={refreshVersion} refresh={refresh}/></TabsContent>
+      <TabsContent value="recovery"><PlatformBackup/></TabsContent>
+      <TabsContent value="timezone" className="flex flex-col gap-6"><FerrixUpdates/><DiskAlert/><Card><CardHeader><CardTitle><h2>Platform timezone</h2></CardTitle><CardDescription>Controls the server clock shown throughout Ferrix. Scheduled backups retain their own timezone.</CardDescription></CardHeader><CardContent>
         <form key={settings.timezone.revision} className="flex max-w-xl flex-col gap-4" onSubmit={event => void save('timezone', event)}><fieldset disabled={busy}><Field><FieldLabel htmlFor="platform-timezone">Timezone</FieldLabel><NativeSelect id="platform-timezone" name="timezone" defaultValue={String(settings.timezone.timezone)}><NativeSelectOption value="">Server default</NativeSelectOption>{settings.timezones.map(zone => <NativeSelectOption key={zone} value={zone}>{zone}</NativeSelectOption>)}</NativeSelect><FieldDescription>Current effective timezone: {settings.timezone.effective_timezone}</FieldDescription></Field></fieldset><Button disabled={busy} className="self-start">Save timezone</Button></form>
       </CardContent></Card></TabsContent>
       {(['email', 'social'] as const).map(section => <TabsContent key={section} value={section}><Card><CardHeader><CardTitle><h2>{section === 'email' ? 'Email configuration' : 'Social login configuration'}</h2></CardTitle><CardDescription>{section === 'email' ? 'Choose Google App Password, Resend or SMTP to send new and regenerated invitations. Save a sender address and provider credentials to enable delivery. Tokens remain available if delivery fails.' : 'Save Google and GitHub credentials for future sign-in support. OAuth is not active yet.'}</CardDescription></CardHeader><CardContent>

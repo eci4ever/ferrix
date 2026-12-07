@@ -73,7 +73,7 @@ sudo bash -c 'umask 077; cd /opt/ferrix; docker compose exec -T postgres pg_dump
 
 Keep backups off-host. The `.env` auth key is required to decrypt existing MFA secrets and saved service configuration. Do not regenerate the PostgreSQL password against an existing volume. Compose `down` preserves named volumes; `down -v` destroys them.
 
-Ferrix checks the public GitHub latest stable release at startup and every six hours. Platform administrators see an **Update available** sidebar item when that release is newer than the running API version. Open it for release notes, upgrade instructions and the last successful check time. Organization owners/admins without the platform-admin role do not see this notice. The browser reads the cached result every 15 minutes while visible and when returning to the tab; it never queries GitHub directly.
+Ferrix checks the public GitHub latest stable release at startup and every six hours. Platform administrators can open **Platform Settings → General → Ferrix updates** for the running/latest version, release notes, upgrade instructions and the last successful check time. **Check for updates** asks the server to refresh the cache immediately, without restarting Ferrix. Manual attempts are limited to once per 30 seconds across the installation, including failures; overlapping checks are rejected. Organization owners/admins without the platform-admin role cannot access these controls. While mounted and visible, the settings page reads the cached result every 15 minutes and when returning to the tab; it never queries GitHub directly.
 
 Checks use outbound HTTPS to `api.github.com` without credentials. Drafts, prereleases and invalid version tags are excluded. A failed check retains the last confirmed release and marks it as stale; it does not interrupt Ferrix or trigger rapid retries. The cache is in memory, so restarting Ferrix performs a new check. This feature is available from v0.2.3; older installed images must first be upgraded to a version containing it. Ferrix never installs updates automatically.
 
@@ -95,7 +95,7 @@ Ferrix v0.2.4 and later support administrator-triggered updates for standard Lin
 
 For an existing stock installation, use the one-command updater above to install the matching image and Compose file and enable UI updates. For manual upgrades, review/install the release's `compose.production.yaml` as `/opt/ferrix/compose.yaml` alongside the new image. Back up the existing file and preserve `.env`, the auth key, credentials, project identity and volumes. Recreate only Ferrix after reviewing configuration changes. Older production Compose files do not enable UI updates just by pulling a new image. Set `FERRIX_SELF_UPDATE=false` to disable the feature.
 
-When a newer stable release is confirmed, open **Update available** in the sidebar. Review its notes, enter your password and authenticator/recovery code if required, acknowledge the backup policy, then type `UPDATE FERRIX`. This action requires a platform-admin browser session; API keys cannot start self-updates. Finish deployments, backups, project recovery operations and terminal sessions first. Ferrix drains managed lifecycle work and temporarily rejects new mutations while updating. Avoid deployments and GitHub pushes during this window; retry failed API requests and redeliver failed GitHub webhooks after the update.
+When a newer stable release is confirmed, open **Platform Settings → General → Ferrix updates**. Review its notes, enter your password and authenticator/recovery code if required, acknowledge the backup policy, then type `UPDATE FERRIX`. This action requires a platform-admin browser session; API keys cannot start self-updates. Finish deployments, backups, project recovery operations and terminal sessions first. Ferrix drains managed lifecycle work and temporarily rejects new mutations while updating. Avoid deployments and GitHub pushes during this window; retry failed API requests and redeliver failed GitHub webhooks after the update.
 
 An independent, digest-pinned official Docker CLI helper survives the Ferrix restart. It downloads the exact official release image, verifies version/architecture and migration compatibility, creates a consistent online PostgreSQL custom-format dump plus copies of `.env`, Compose and Caddy configuration under `/opt/ferrix/updates/<job-id>/`. It then stops Ferrix, pins `FERRIX_IMAGE` to the release's immutable registry digest and recreates only the `ferrix` service. PostgreSQL, Caddy and deployed service containers are not replaced. Website requests using the Ferrix gateway may fail briefly during the Ferrix restart. Service data volumes require their own backups. Keep an off-host copy of the update backups; local backups do not protect against host disk failure.
 
@@ -139,7 +139,7 @@ address in `/opt/ferrix/.env`. The installer detects the address through
 `https://api.ipify.org` unless explicitly supplied. Leaving `FERRIX_DOMAIN`
 blank generates `ferrix.<ip-with-dashes>.sslip.io` for the dashboard too.
 
-Docker Applications receive `https://app-<uuid>.<ip-with-dashes>.sslip.io/`.
+Docker Applications receive `https://<application-name>.<ip-with-dashes>.sslip.io/`.
 No DNS account or custom domain is required. Open the link on the service page.
 URLs remain stable across redeploys while the configured public IP is unchanged.
 IPv6-only automatic domains are not supported in this version.
@@ -202,3 +202,124 @@ volumes. Read-only services retain a bounded, non-executable writable `/tmp`.
 Settings apply on the next deploy. Lifecycle controls honor the grace period of
 the deployed container; rollback restores the security settings in that deployment's
 snapshot and performs a fresh image scan.
+
+## Application readiness and failed-deployment recovery
+
+Under **Configuration → Advanced runtime settings**, select a health check and a
+readiness timeout (5–300 seconds, default 120). Settings apply on the next deploy
+and are stored in deployment snapshots, including rollback:
+
+- **Image default:** wait for the image's Docker HEALTHCHECK to become healthy.
+  If the image has no health check, require a stable running process.
+- **HTTP:** require HTTP 2xx from the candidate's allocated loopback port and the
+  configured relative path, for example `/health`. Redirects are not followed.
+- **TCP:** require a connection to that candidate's allocated loopback port.
+- **Command:** run a JSON argument array inside the container using Docker's
+  health check, for example `["test", "-f", "/tmp/ready"]`. There is no implicit
+  shell. The check runs as the container's configured user, with a 3-second check
+  timeout and 1-second interval. Image/command checks continue through Docker
+  after activation; HTTP/TCP checks are deployment readiness probes only.
+
+Workers support image or command checks. Two consecutive successful observations
+are required before activation. Readiness time starts after container startup,
+separately from pulling, building and scanning. The overall deployment limit is
+20 minutes. Deployment progress and failure reasons appear in Deployment History.
+
+A failed candidate does not replace the active deployment. Stateless applications
+keep the old container serving traffic. Workers and writable-volume services stop
+the previous instance before replacement to prevent simultaneous writers. If the
+candidate fails, Ferrix removes it before restarting the previous instance using
+its existing image, settings and data volume. Recovery also retries after worker
+restart or Docker recovery. A service that was stopped stays stopped. A failed
+first deployment has no previous instance to restore. This restores the runtime,
+not database/file changes: incompatible schema/data migrations still require a
+separate backup/recovery plan. No automatic rollback is triggered for failures
+that occur after a deployment has already been activated.
+
+## Additional operations
+
+See [Operational features](operations.md) for encrypted platform configuration
+backup/offline recovery, disk capacity alerts, organization notification webhooks,
+isolated GitHub PR previews and timezone-aware service schedules.
+
+## Configure domains and Cloudflare Tunnel in the UI
+
+Platform administrators can use **Platform Settings → Domains & Tunnel** after
+installing the matching release's Compose and Caddyfile. Saving requires recent
+password verification and an explicit review. Settings are encrypted in
+PostgreSQL and override the initial environment configuration. They apply to
+new deployments immediately and survive restart; existing applications need one
+redeploy to join ingress. Changing the suffix changes automatic application URLs.
+The dashboard's canonical origin and custom-domain mappings are not rewritten.
+
+- **Public VPS · sslip.io:** enter the public IPv4. Caddy uses public certificates;
+  ports 80 and 443 must be reachable. The normal installer already provides this
+  initial configuration.
+- **Cloudflare Tunnel · your domain:** enter a certificate-covered domain suffix,
+  paste a **dedicated, remotely managed Application tunnel** connector token and
+  enable the connector. Use a dedicated tunnel: an existing dashboard/SSH tunnel
+  with loopback or host-only origins cannot be reused unchanged inside Docker.
+  Ferrix does not need a Cloudflare account API token and does not modify DNS or
+  published application routes in your account.
+- **Private network / local development:** select the existing Caddy listener's
+  transport and published port. Use the matching private or local HTTPS Caddyfile
+  and trust its public root CA on client devices. HTTP remains available for
+  intentionally configured local development listeners.
+
+For Tunnel mode, the UI shows the tunnel-specific proxied wildcard CNAME target
+and a published hostname reference. Configure `*.example.com` once in Cloudflare,
+with service `http://proxy:8082`. Do not override the HTTP Host Header; Caddy
+needs the incoming application hostname. Preserve existing explicit routes and DNS records.
+Use a suffix covered by the Cloudflare edge certificate (Universal SSL normally
+covers one subdomain level). Every deployed web application then uses
+`https://<application-name>.example.com/`; workers and databases receive no website domain.
+
+The release Caddyfiles include port 8082 as a **Docker-network-only HTTP origin**.
+Public browser traffic uses Cloudflare HTTPS. The connector-to-Caddy hop is
+intentionally HTTP on the isolated Docker network, like Caddy-to-application
+traffic. This avoids sharing CA private keys or conflicting public/internal
+catch-all TLS policies. Do not publish that port or Caddy's admin API. Direct
+VPS applications retain Caddy's existing public HTTPS configuration.
+The connector has no Docker socket, host bind mounts or published ports. It runs
+as UID 65532, with a read-only root filesystem, dropped capabilities, a 128 MiB
+memory limit and half a CPU. A labelled, installation-scoped volume contains only
+the connector token (mode 0400); Caddy CA credentials are never mounted. Tokens are not returned through the API or placed in command arguments.
+Docker administrators can access Docker-managed credentials, as with other
+infrastructure secrets. Allow outbound Cloudflare Tunnel connectivity.
+
+The worker reconciles changes within 20 seconds and restores a configured
+connector after API restart. A new replica must log an edge registration before
+older managed replicas are removed. **Running** in Ferrix means the container
+process is running; confirm **Healthy** and correct published hostname routing
+in Cloudflare. A pending connector can indicate image pull, Docker, Caddyfile,
+or token problems. Upgrades from older releases must reload the matching
+Caddyfile before enabling the connector; UI preflight rejects missing prerequisites.
+External, operator-managed cloudflared processes and unrelated routes are never
+modified. Disabling the managed connector removes its labelled containers and
+credential volumes; uninstall/revoke the token in Cloudflare separately when needed.
+
+Ingress UI settings are intentionally reset during platform-backup recovery so
+restoring a backup cannot silently reconnect the original installation's Tunnel.
+Review domain settings and supply the intended connector token after recovery.
+
+### Stable automatic application names
+
+Web Applications receive an installation-wide, DNS-safe label from their name, for example
+`My Web` becomes `my-web.example.com`. A short suffix is added when a label is already
+claimed or reserved. The allocated label is stored permanently: rename, move, restart,
+redeploy and rollback do not change it. Clones receive their own label. Non-ASCII-only
+names use `application`, and long labels are shortened to fit DNS limits.
+
+The previous `app-<uuid>.<suffix>` URL remains a working alias without a redeploy.
+Existing custom preferred domains retain precedence. Workers and databases publish no
+website. Domain names do not confer access to project or deployment management.
+
+Before upgrading or enabling automatic domains on a domain you already use, set
+`FERRIX_RESERVED_SUBDOMAINS` to a comma-separated list of existing DNS labels outside
+Ferrix, such as `blog,coins,exam,cifpec,app`. The dashboard label, common infrastructure
+names, and custom-domain claims recorded in Ferrix are protected automatically. Ferrix
+cannot discover explicit, proxied Cloudflare DNS records from wildcard DNS alone and
+does not use a Cloudflare account API token. Operator reservations are retained in the
+database; a later conflicting reservation fails startup rather than silently changing an
+Application's URL. Configure them before first allocation. No per-application DNS or
+Tunnel changes are needed when the installation wildcard is already configured.

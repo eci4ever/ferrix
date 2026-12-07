@@ -9,3 +9,6 @@ dist/
 *.tsbuildinfo
 
 __pycache__/
+
+ferrix-recovery.env
+*.fcp

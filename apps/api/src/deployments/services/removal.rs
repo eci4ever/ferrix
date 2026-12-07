@@ -6,10 +6,10 @@ use bollard::query_parameters::{
 use std::time::Duration;
 
 #[derive(Deserialize)]
-pub(super) struct Confirmation {
-    name: String,
+pub(in crate::deployments) struct Confirmation {
+    pub(in crate::deployments) name: String,
     #[serde(default)]
-    remove_data: bool,
+    pub(in crate::deployments) remove_data: bool,
 }
 fn failure() -> ApiError {
     ApiError(
@@ -30,7 +30,7 @@ fn tolerate_missing(result: Result<(), bollard::errors::Error>) -> Result<(), Ap
         Err(_) => Err(failure()),
     }
 }
-pub(super) async fn remove(
+pub(in crate::deployments) async fn remove(
     State(state): State<AppState>,
     id: Identity,
     Path(service): Path<Uuid>,
@@ -46,6 +46,18 @@ pub(super) async fn remove(
             .await?
             .ok_or_else(missing)?;
     project_bundles::lock_app(&mut tx, service, id.organization_id).await?;
+    let previews: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM github_previews WHERE template_id=$1 AND status<>'closed')",
+    )
+    .bind(service)
+    .fetch_one(&mut *tx)
+    .await?;
+    if previews {
+        return Err(invalid(
+            "Disable PR previews and wait for cleanup before deleting their template service.",
+        ));
+    }
+
     let shared: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM managed_databases WHERE service_id=$1) OR EXISTS(SELECT 1 FROM php_classroom_applications WHERE database_service_id=$1)")
             .bind(service)

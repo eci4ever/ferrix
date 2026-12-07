@@ -1,3 +1,4 @@
+mod names;
 use crate::{ApiError, AppState};
 use axum::{
     Router,
@@ -7,6 +8,7 @@ use axum::{
     routing::get,
 };
 use bollard::models::{ContainerCreateBody, EndpointSettings};
+pub use names::initialize_names;
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -23,46 +25,122 @@ pub struct GatewayConfig {
     network: Option<String>,
     private_ip: Option<IpAddr>,
 }
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum Resource {
-    Application(Uuid),
-}
-impl GatewayConfig {
-    pub fn from_env() -> Result<Self, String> {
-        let ip = std::env::var("FERRIX_PUBLIC_IP").unwrap_or_default();
-        let mode = std::env::var("FERRIX_AUTO_DOMAIN")
-            .ok()
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| {
-                if ip.is_empty() {
-                    String::new()
-                } else {
-                    "sslip.io".into()
-                }
-            });
-        if mode.is_empty() || mode == "off" {
-            return Ok(Self::default());
+/// Mutable installation configuration; readers take one consistent snapshot.
+#[derive(Default)]
+pub struct Gateway(std::sync::RwLock<(i64, GatewayConfig)>);
+impl Gateway {
+    pub fn new(config: GatewayConfig) -> Self {
+        Self(std::sync::RwLock::new((-1, config)))
+    }
+    pub(crate) fn snapshot(&self) -> GatewayConfig {
+        self.0.read().expect("gateway lock").1.clone()
+    }
+    pub(crate) fn apply(&self, revision: i64, config: GatewayConfig) {
+        let mut current = self.0.write().expect("gateway lock");
+        if revision >= current.0 {
+            *current = (revision, config);
         }
-        let local = mode == "localhost";
-        let private_ip = if mode == "private" {
-            Some(
-                std::env::var("FERRIX_INGRESS_IP")
-                    .map_err(|_| "Set FERRIX_INGRESS_IP to the private Caddy address.")?
-                    .parse::<IpAddr>()
-                    .map_err(|_| "Invalid FERRIX_INGRESS_IP.")?,
-            )
+    }
+    pub(crate) fn url(&self, resource: Resource) -> Option<String> {
+        self.snapshot().url(resource)
+    }
+    pub(crate) fn resource(&self, host: &str) -> Option<Resource> {
+        self.snapshot().resource(host)
+    }
+    pub(crate) fn named_url(&self, label: &str) -> Option<String> {
+        self.snapshot().named_url(label)
+    }
+    pub(crate) fn automatic_label(&self, host: &str) -> Option<String> {
+        self.snapshot().automatic_label(host).map(str::to_owned)
+    }
+    pub(crate) fn domain_target(&self) -> Option<(IpAddr, u16, bool, bool)> {
+        self.snapshot().domain_target()
+    }
+    pub(crate) fn private_mode(&self) -> bool {
+        self.snapshot().private_mode()
+    }
+    pub(crate) fn reserved_domain(&self, host: &str) -> bool {
+        self.snapshot().reserved_domain(host)
+    }
+}
+impl From<GatewayConfig> for std::sync::Arc<Gateway> {
+    fn from(config: GatewayConfig) -> Self {
+        std::sync::Arc::new(Gateway::new(config))
+    }
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GatewaySettings {
+    pub mode: String,
+    pub public_ip: String,
+    pub ingress_ip: String,
+    pub domain_suffix: String,
+    pub network: String,
+    pub https: bool,
+    pub http_port: u16,
+    pub https_port: u16,
+}
+impl GatewaySettings {
+    pub(crate) fn from_env() -> Self {
+        let value = |key: &str| std::env::var(key).unwrap_or_default();
+        let public_ip = value("FERRIX_PUBLIC_IP");
+        let mut mode = value("FERRIX_AUTO_DOMAIN");
+        if mode.is_empty() {
+            mode = if public_ip.is_empty() {
+                "off"
+            } else {
+                "sslip.io"
+            }
+            .into();
+        }
+        Self {
+            mode,
+            public_ip,
+            ingress_ip: value("FERRIX_INGRESS_IP"),
+            domain_suffix: std::env::var("FERRIX_DOMAIN_SUFFIX")
+                .unwrap_or_else(|_| "home.arpa".into()),
+            network: value("FERRIX_INGRESS_NETWORK"),
+            https: value("FERRIX_WEBSITE_HTTPS") == "true",
+            http_port: value("FERRIX_WEBSITE_HTTP_PORT").parse().unwrap_or(9080),
+            https_port: value("FERRIX_WEBSITE_HTTPS_PORT").parse().unwrap_or(443),
+        }
+    }
+    pub(crate) fn build(&self) -> Result<GatewayConfig, String> {
+        if self.mode == "off" {
+            return Ok(GatewayConfig::default());
+        }
+        if !["localhost", "sslip.io", "private", "tunnel"].contains(&self.mode.as_str()) {
+            return Err("Choose a supported domain mode.".into());
+        }
+        if self.network.is_empty()
+            || self.network.len() > 128
+            || !self
+                .network
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        {
+            return Err("A valid project-owned ingress network is required.".into());
+        }
+        let local = self.mode == "localhost";
+        let private_ip = if self.mode == "private" || self.mode == "tunnel" {
+            let ip: IpAddr = self
+                .ingress_ip
+                .parse()
+                .map_err(|_| "Enter the Caddy ingress IP address.")?;
+            if ip.is_unspecified() || ip.is_multicast() {
+                return Err("Enter a unicast ingress address.".into());
+            }
+            Some(ip)
         } else {
             None
         };
-        if private_ip.is_some_and(|ip| ip.is_unspecified() || ip.is_multicast()) {
-            return Err("Set a unicast ingress address.".into());
-        }
         let suffix = if local {
-            "localhost".to_owned()
-        } else if mode == "sslip.io" {
-            let ip: Ipv4Addr = ip
+            "localhost".into()
+        } else if self.mode == "sslip.io" {
+            let ip: Ipv4Addr = self
+                .public_ip
                 .parse()
-                .map_err(|_| "Set FERRIX_PUBLIC_IP to the VPS public IPv4 address.")?;
+                .map_err(|_| "Enter a public IPv4 address.")?;
             if ip.is_private()
                 || ip.is_loopback()
                 || ip.is_link_local()
@@ -70,13 +148,11 @@ impl GatewayConfig {
                 || ip.is_multicast()
                 || ip == Ipv4Addr::BROADCAST
             {
-                return Err("FERRIX_PUBLIC_IP must be a public unicast IPv4 address.".into());
+                return Err("Enter a public unicast IPv4 address.".into());
             }
             format!("{}.sslip.io", ip.to_string().replace('.', "-"))
-        } else if mode == "private" {
-            let suffix = std::env::var("FERRIX_DOMAIN_SUFFIX")
-                .unwrap_or_else(|_| "home.arpa".into())
-                .to_ascii_lowercase();
+        } else {
+            let suffix = self.domain_suffix.to_ascii_lowercase();
             if suffix.len() > 200
                 || !suffix.contains('.')
                 || suffix.split('.').any(|s| {
@@ -87,59 +163,59 @@ impl GatewayConfig {
                         || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
                 })
             {
-                return Err("Invalid FERRIX_DOMAIN_SUFFIX.".into());
+                return Err("Enter a valid domain suffix, without a wildcard or URL.".into());
             }
             suffix
-        } else {
-            return Err("FERRIX_AUTO_DOMAIN must be localhost, sslip.io, private or off.".into());
         };
-        let network = std::env::var("FERRIX_INGRESS_NETWORK")
-            .map_err(|_| "Set FERRIX_INGRESS_NETWORK for automatic domains.")?;
-        if network.is_empty()
-            || network.len() > 128
-            || !network
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-        {
-            return Err("Invalid FERRIX_INGRESS_NETWORK.".into());
-        }
-        let https = (local || private_ip.is_some())
-            && std::env::var("FERRIX_WEBSITE_HTTPS").as_deref() == Ok("true");
-        let port_key = if https {
-            "FERRIX_WEBSITE_HTTPS_PORT"
+        let https = self.https || self.mode == "tunnel" || self.mode == "sslip.io";
+        let port = if https {
+            self.https_port
         } else {
-            "FERRIX_WEBSITE_HTTP_PORT"
+            self.http_port
         };
-        let port = std::env::var(port_key)
-            .unwrap_or_else(|_| if https { "443".into() } else { "9080".into() })
-            .parse::<u16>()
-            .map_err(|_| "Invalid FERRIX_WEBSITE_HTTP_PORT.")?;
         if port == 0 {
-            return Err("Website HTTP port must be nonzero.".into());
+            return Err("Listener ports must be between 1 and 65535.".into());
         }
-        Ok(Self {
+        Ok(GatewayConfig {
             suffix: Some(suffix),
             port,
             local,
             https,
-            network: Some(network),
+            network: Some(self.network.clone()),
             private_ip,
         })
     }
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Resource {
+    Application(Uuid),
+}
+impl GatewayConfig {
+    pub fn from_env() -> Result<Self, String> {
+        GatewaySettings::from_env().build()
+    }
     pub(crate) fn url(&self, resource: Resource) -> Option<String> {
-        let host = self.hostname(resource)?;
+        Some(self.url_for_host(&self.hostname(resource)?))
+    }
+    fn url_for_host(&self, host: &str) -> String {
         let secure = (!self.local && self.private_ip.is_none()) || self.https;
         let scheme = if secure { "https" } else { "http" };
         let standard_port = if secure { 443 } else { 80 };
-        Some(
-            if (self.local || self.private_ip.is_some()) && self.port != standard_port {
-                format!("{scheme}://{host}:{}/", self.port)
-            } else {
-                format!("{scheme}://{host}/")
-            },
-        )
+        if (self.local || self.private_ip.is_some()) && self.port != standard_port {
+            format!("{scheme}://{host}:{}/", self.port)
+        } else {
+            format!("{scheme}://{host}/")
+        }
     }
 
+    pub(crate) fn named_url(&self, label: &str) -> Option<String> {
+        let host = format!("{label}.{}", self.suffix.as_ref()?);
+        Some(self.url_for_host(&host))
+    }
+    fn automatic_label<'a>(&self, host: &'a str) -> Option<&'a str> {
+        let label = host.strip_suffix(&format!(".{}", self.suffix.as_ref()?))?;
+        (!label.is_empty() && !label.contains('.')).then_some(label)
+    }
     pub(crate) fn domain_target(&self) -> Option<(IpAddr, u16, bool, bool)> {
         let suffix = self.suffix.as_ref()?;
         let ip = if let Some(ip) = self.private_ip {
@@ -243,6 +319,13 @@ async fn resolve_resource(state: &AppState, name: &str) -> Result<Option<Resourc
     if state.gateway.domain_target().is_none() {
         return Ok(None);
     }
+    if let Some(label) = state.gateway.automatic_label(name) {
+        let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM applications WHERE automatic_domain_label=$1 AND service_kind='application'")
+            .bind(label).fetch_optional(&state.pool).await?;
+        if let Some(id) = id {
+            return Ok(Some(Resource::Application(id)));
+        }
+    }
     let id: Option<Uuid> = sqlx::query_scalar("SELECT application_id FROM application_domains WHERE hostname=$1 AND verified_at IS NOT NULL AND dns_status='ready'")
         .bind(name).fetch_optional(&state.pool).await?;
     Ok(id.map(Resource::Application))
@@ -271,7 +354,8 @@ async fn route(State(state): State<AppState>, headers: HeaderMap) -> Result<Resp
         if info.state.and_then(|s| s.running) != Some(true) {
             return Err(unavailable());
         }
-        let network = state.gateway.network.as_ref().ok_or_else(unavailable)?;
+        let gateway = state.gateway.snapshot();
+        let network = gateway.network.as_ref().ok_or_else(unavailable)?;
         let ip = info
             .network_settings
             .and_then(|n| n.networks)
@@ -302,7 +386,8 @@ pub(crate) async fn attach(
     state: &AppState,
     config: &mut ContainerCreateBody,
 ) -> Result<(), String> {
-    let Some(name) = state.gateway.network.as_ref() else {
+    let gateway = state.gateway.snapshot();
+    let Some(name) = gateway.network.as_ref() else {
         return Ok(());
     };
     let network = tokio::time::timeout(
@@ -381,5 +466,65 @@ mod tests {
                 .unwrap()
                 .starts_with("https://app-")
         );
+    }
+}
+
+#[cfg(test)]
+mod live_settings_tests {
+    use super::*;
+    #[test]
+    fn hot_configuration_changes_preserve_revision_order_and_exclude_unrelated_hosts() {
+        let mut settings = GatewaySettings {
+            mode: "tunnel".into(),
+            public_ip: String::new(),
+            ingress_ip: "127.0.0.1".into(),
+            domain_suffix: "apps.example.com".into(),
+            network: "ferrix_ingress".into(),
+            https: true,
+            http_port: 80,
+            https_port: 443,
+        };
+        let gateway = Gateway::new(GatewayConfig::default());
+        let resource = Resource::Application(Uuid::new_v4());
+        gateway.apply(2, settings.build().unwrap());
+        assert!(gateway.url(resource).unwrap().starts_with("https://app-"));
+        assert!(gateway.resource("dashboard.apps.example.com").is_none());
+        gateway.apply(1, GatewayConfig::default());
+        assert!(gateway.url(resource).is_some());
+        settings.domain_suffix = "other.example.com".into();
+        gateway.apply(3, settings.build().unwrap());
+        assert!(gateway.url(resource).unwrap().contains("other.example.com"));
+        gateway.apply(4, GatewayConfig::default());
+        assert!(gateway.url(resource).is_none());
+    }
+    #[test]
+    fn rejects_unsafe_domain_settings() {
+        let mut config = GatewaySettings {
+            mode: "sslip.io".into(),
+            public_ip: "127.0.0.1".into(),
+            ingress_ip: "127.0.0.1".into(),
+            domain_suffix: "example.com".into(),
+            network: "ferrix_ingress".into(),
+            https: true,
+            http_port: 80,
+            https_port: 443,
+        };
+        assert!(config.build().is_err());
+        config.public_ip = "8.8.8.8".into();
+        assert!(config.build().is_ok());
+        config.mode = "tunnel".into();
+        for suffix in [
+            "*.example.com",
+            "https://example.com",
+            "bad\n.example.com",
+            "localhost",
+            "-bad.example.com",
+        ] {
+            config.domain_suffix = suffix.into();
+            assert!(config.build().is_err());
+        }
+        config.domain_suffix = "example.com".into();
+        config.network = "other/network".into();
+        assert!(config.build().is_err());
     }
 }

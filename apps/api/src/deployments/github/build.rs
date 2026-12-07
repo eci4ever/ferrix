@@ -369,6 +369,7 @@ pub(super) async fn run(
             .ok_or("Missing GitHub source snapshot.")?,
     )
     .map_err(|_| "Could not decrypt GitHub source credentials.")?;
+    let source=app::authorize_source(state,job.application_id,source).await.map_err(|_|"GitHub App access is unavailable. Check the installation and repository permissions.")?;
     worker::phase(conn, job.id, "Resolving the latest GitHub branch commit…").await?;
     let sha = resolve(&source).await?;
     sqlx::query("UPDATE deployments SET git_commit=$2 WHERE id=$1 AND status='running'")
@@ -507,6 +508,7 @@ mod tests {
     }
     fn source() -> Source {
         Source {
+            connection_id: None,
             repository: "owner/repository".into(),
             branch: "main".into(),
             dockerfile: "Dockerfile".into(),

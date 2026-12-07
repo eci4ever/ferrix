@@ -129,7 +129,7 @@ async fn create(
             "Project bundles do not yet recover managed database mappings. Back up each logical database explicitly; a configured-database backup does not include sibling databases.",
         ));
     }
-    let busy:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_maintenance WHERE project_id=$1) OR EXISTS(SELECT 1 FROM applications a JOIN environments e ON e.id=a.environment_id WHERE e.project_id=$1 AND (a.restore_blocked OR a.cutover_pending OR EXISTS(SELECT 1 FROM terminal_connections t WHERE t.service_id=a.id AND t.closed_at IS NULL AND t.expires_at>now()) OR EXISTS(SELECT 1 FROM deployments d WHERE d.application_id=a.id AND (d.status IN ('queued','running') OR d.restore_container_id IS NOT NULL)) OR EXISTS(SELECT 1 FROM database_jobs j WHERE (j.application_id=a.id OR j.source_application_id=a.id) AND j.status IN ('queued','running'))))").bind(project).fetch_one(&mut *tx).await?;
+    let busy:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_maintenance WHERE project_id=$1) OR EXISTS(SELECT 1 FROM applications a JOIN environments e ON e.id=a.environment_id WHERE e.project_id=$1 AND (a.restore_blocked OR a.cutover_pending OR EXISTS(SELECT 1 FROM container_job_runs c WHERE c.application_id=a.id AND c.status='running') OR EXISTS(SELECT 1 FROM terminal_connections t WHERE t.service_id=a.id AND t.closed_at IS NULL AND t.expires_at>now()) OR EXISTS(SELECT 1 FROM deployments d WHERE d.application_id=a.id AND (d.status IN ('queued','running') OR d.restore_container_id IS NOT NULL)) OR EXISTS(SELECT 1 FROM database_jobs j WHERE (j.application_id=a.id OR j.source_application_id=a.id) AND j.status IN ('queued','running'))))").bind(project).fetch_one(&mut *tx).await?;
     if busy {
         return Err(ApiError(
             StatusCode::CONFLICT,
@@ -151,7 +151,7 @@ async fn create(
         Option<String>,
         Option<String>,
     );
-    let rows:Vec<Row>=sqlx::query_as("SELECT a.id,COALESCE(a.data_origin_id,a.id),a.name,e.name,a.service_kind,d.image,d.image_id,d.container_port,d.service_cipher,d.env_cipher,d.source_repository,d.git_commit,d.source_archive_sha256 FROM applications a JOIN environments e ON e.id=a.environment_id LEFT JOIN deployments d ON d.id=a.active_deployment_id WHERE e.project_id=$1 ORDER BY a.id").bind(project).fetch_all(&mut *tx).await.map_err(|_|invalid("Deploy every service successfully before creating a project bundle."))?;
+    let rows:Vec<Row>=sqlx::query_as("SELECT a.id,COALESCE(a.data_origin_id,a.id),a.name,e.name,a.service_kind,d.image,d.image_id,d.container_port,d.service_cipher,COALESCE(d.resolved_env_cipher,d.env_cipher),d.source_repository,d.git_commit,d.source_archive_sha256 FROM applications a JOIN environments e ON e.id=a.environment_id LEFT JOIN deployments d ON d.id=a.active_deployment_id WHERE e.project_id=$1 ORDER BY a.id").bind(project).fetch_all(&mut *tx).await.map_err(|_|invalid("Deploy every service successfully before creating a project bundle."))?;
     if rows.is_empty() || rows.len() > 20 {
         return Err(invalid("Project bundles support 1–20 deployed services."));
     }
@@ -381,7 +381,7 @@ async fn cutover(
     let target = row.target_project_id.ok_or_else(missing)?;
     let mut tx = s.pool.begin().await?;
     let projects:Vec<Uuid>=sqlx::query_scalar("SELECT id FROM projects WHERE organization_id=$1 AND (id=$2 OR id=$3) ORDER BY id FOR UPDATE").bind(id.organization_id).bind(target).bind(manifest.project_id).fetch_all(&mut *tx).await?;
-    let busy:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_maintenance WHERE project_id=ANY($1)) OR EXISTS(SELECT 1 FROM applications a JOIN environments e ON e.id=a.environment_id WHERE e.project_id=ANY($1) AND (EXISTS(SELECT 1 FROM deployments d WHERE d.application_id=a.id AND d.status IN ('queued','running')) OR EXISTS(SELECT 1 FROM database_jobs j WHERE (j.application_id=a.id OR j.source_application_id=a.id) AND j.status IN ('queued','running')) OR EXISTS(SELECT 1 FROM terminal_connections t WHERE t.service_id=a.id AND t.closed_at IS NULL AND t.expires_at>now())))").bind(&projects).fetch_one(&mut *tx).await?;
+    let busy:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_maintenance WHERE project_id=ANY($1)) OR EXISTS(SELECT 1 FROM applications a JOIN environments e ON e.id=a.environment_id WHERE e.project_id=ANY($1) AND (EXISTS(SELECT 1 FROM deployments d WHERE d.application_id=a.id AND d.status IN ('queued','running')) OR EXISTS(SELECT 1 FROM database_jobs j WHERE (j.application_id=a.id OR j.source_application_id=a.id) AND j.status IN ('queued','running')) OR EXISTS(SELECT 1 FROM container_job_runs c WHERE c.application_id=a.id AND c.status='running') OR EXISTS(SELECT 1 FROM terminal_connections t WHERE t.service_id=a.id AND t.closed_at IS NULL AND t.expires_at>now())))").bind(&projects).fetch_one(&mut *tx).await?;
     if busy {
         return Err(ApiError(
             StatusCode::CONFLICT,

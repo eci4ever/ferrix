@@ -161,7 +161,7 @@ async fn backup(
         } else {
             "postgres"
         };
-        sqlx::query("INSERT INTO database_jobs(id,application_id,requested_by,operation,engine,image,image_id,config_cipher,env_cipher,application_port,project_bundle_id,deployment_id) SELECT $1,a.id,$2,'backup',$3,d.image,d.image_id,d.service_cipher,d.env_cipher,d.container_port,$4,d.id FROM applications a JOIN deployments d ON d.id=a.active_deployment_id WHERE a.id=$5").bind(child).bind(job.requested_by).bind(engine).bind(job.id).bind(service.id).execute(&mut *conn).await.map_err(failure)?;
+        sqlx::query("INSERT INTO database_jobs(id,application_id,requested_by,operation,engine,image,image_id,config_cipher,env_cipher,application_port,project_bundle_id,deployment_id) SELECT $1,a.id,$2,'backup',$3,d.image,d.image_id,d.service_cipher,COALESCE(d.resolved_env_cipher,d.env_cipher),d.container_port,$4,d.id FROM applications a JOIN deployments d ON d.id=a.active_deployment_id WHERE a.id=$5").bind(child).bind(job.requested_by).bind(engine).bind(job.id).bind(service.id).execute(&mut *conn).await.map_err(failure)?;
         sqlx::query("UPDATE project_bundle_members SET backup_id=$3 WHERE job_id=$1 AND source_service_id=$2").bind(job.id).bind(service.id).bind(child).execute(&mut *conn).await.map_err(failure)?;
         backups::cycle_for(state, conn, shutdown, Some(child)).await?;
         let (saved, size, checksum): (String, Option<i64>, Option<String>) =

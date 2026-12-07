@@ -352,6 +352,7 @@ pub(super) async fn build_image(
     )
     .await?;
     let source = github::Source {
+        connection_id: None,
         repository: String::new(),
         branch: String::new(),
         context,

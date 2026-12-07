@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+base64 = "0.22"
 sysinfo = { version = "0.37", default-features = false, features = ["system", "disk", "network"] }
 argon2 = "0.5"
 rand = "0.8"
@@ -12,6 +13,7 @@ sha2 = "0.10"
 subtle = "2"
 hex = "0.4"
 hmac = "0.12"
+jsonwebtoken = "9.3"
 flate2 = "1"
 globset = "0.4"
 futures-util = "0.3"
@@ -20,7 +22,7 @@ totp-rs = { version = "5.7", features = ["otpauth"] }
 url = "2"
 axum = { version = "0.8", features = ["ws"] }
 bollard = { version = "0.20", features = ["buildkit_providerless", "chrono"] }
-reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls-native-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls-native-roots"] }
 croner = "5"
 rust-s3 = { version = "0.38", default-features = false, features = ["tokio-rustls-tls-ring", "fail-on-err"] }
 tempfile = "3"

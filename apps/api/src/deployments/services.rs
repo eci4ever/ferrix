@@ -1,15 +1,77 @@
 use super::*;
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
+#[cfg(test)]
+mod image_selection_tests {
+    use super::*;
+
+    fn config(engine: DatabaseEngine, image_id: Option<String>) -> DatabaseConfig {
+        DatabaseConfig {
+            security: super::super::container_security::Security {
+                stop_grace_seconds: 30,
+                non_root_user: None,
+                read_only_rootfs: false,
+            },
+            engine,
+            image_id,
+            root_password: None,
+            database_name: "kessel".into(),
+            username: "kessel".into(),
+            password: "test-password-long-enough".into(),
+        }
+    }
+
+    #[test]
+    fn postgres_accepts_patched_immutable_image() {
+        let selected = config(
+            DatabaseEngine::Postgres,
+            Some(format!("sha256:{}", "a".repeat(64))),
+        );
+        assert!(selected.validate().is_ok());
+        let roundtrip: DatabaseConfig =
+            serde_json::from_value(serde_json::to_value(&selected).unwrap()).unwrap();
+        assert!(roundtrip == selected);
+        assert!(config(DatabaseEngine::Postgres, None).validate().is_ok());
+    }
+
+    #[test]
+    fn postgres_rejects_mutable_or_malformed_image_ids() {
+        for image in ["postgres:17", "sha256:abc", "sha256:../../etc", ""] {
+            assert!(
+                config(DatabaseEngine::Postgres, Some(image.into()))
+                    .validate()
+                    .is_err()
+            );
+        }
+        assert!(
+            config(
+                DatabaseEngine::Postgres,
+                Some(format!("sha256:{}", "A".repeat(64)))
+            )
+            .validate()
+            .is_err()
+        );
+        assert!(
+            config(
+                DatabaseEngine::Mongodb,
+                Some(format!("sha256:{}", "a".repeat(64)))
+            )
+            .validate()
+            .is_err()
+        );
+    }
+}
 mod control;
 pub(super) mod database;
 mod notes;
-mod removal;
+pub(super) mod removal;
 pub(super) mod replacement;
+pub(super) mod schedules;
 mod transfer;
 
 pub(super) fn routes(state: AppState) -> Router<AppState> {
     Router::new()
+        .merge(schedules::routes(state.clone()))
         .route("/environments/{id}/services", get(list))
         .route("/environments/{id}/service-status", get(control::statuses))
         .route("/services/{id}/environment", get(control::environment))
@@ -102,6 +164,8 @@ pub(super) struct DatabaseConfig {
     pub security: super::container_security::Security,
     #[serde(default)]
     pub engine: DatabaseEngine,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_id: Option<String>,
     #[serde(default)]
     pub root_password: Option<String>,
     pub database_name: String,
@@ -111,6 +175,21 @@ pub(super) struct DatabaseConfig {
 impl DatabaseConfig {
     pub(super) fn validate(&self) -> Result<(), ApiError> {
         self.security.validate()?;
+        if let Some(image_id) = &self.image_id
+            && (!matches!(
+                self.engine,
+                DatabaseEngine::Mariadb | DatabaseEngine::Postgres
+            ) || !image_id.strip_prefix("sha256:").is_some_and(|digest| {
+                digest.len() == 64
+                    && digest
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            }))
+        {
+            return Err(invalid(
+                "For PostgreSQL or MariaDB, enter a local Docker image ID as sha256 followed by 64 lowercase hex digits.",
+            ));
+        }
         if self.engine == DatabaseEngine::Redis {
             if self.database_name != "0" || self.username != "default" {
                 return Err(invalid(
@@ -224,6 +303,8 @@ enum NewService {
         read_only_rootfs: bool,
         #[serde(default)]
         engine: DatabaseEngine,
+        #[serde(default)]
+        image_id: Option<String>,
         #[serde(default = "default_database")]
         database_name: String,
         #[serde(default = "default_database")]
@@ -262,6 +343,7 @@ async fn create(
             non_root_user,
             read_only_rootfs,
             engine,
+            image_id,
             database_name,
             username,
         } => {
@@ -272,6 +354,7 @@ async fn create(
                     read_only_rootfs,
                 },
                 engine,
+                image_id,
                 database_name: if engine == DatabaseEngine::Redis {
                     "0".into()
                 } else {
@@ -347,7 +430,7 @@ async fn configuration(
                 url.query_pairs_mut().append_pair("authSource", "admin");
             }
             Ok(Json(
-                json!({"stop_grace_seconds":config.security.stop_grace_seconds,"non_root_user":config.security.non_root_user,"read_only_rootfs":config.security.read_only_rootfs,"kind":"database","name":app.name,"engine":config.engine,"root_password":config.root_password,"database_name":config.database_name,"username":config.username,"password":config.password,"connection_uri":url.as_str(),"credentials_locked":locked}),
+                json!({"stop_grace_seconds":config.security.stop_grace_seconds,"non_root_user":config.security.non_root_user,"read_only_rootfs":config.security.read_only_rootfs,"kind":"database","name":app.name,"engine":config.engine,"image_id":config.image_id,"root_password":config.root_password,"database_name":config.database_name,"username":config.username,"password":config.password,"connection_uri":url.as_str(),"credentials_locked":locked}),
             ))
         }
         _ => Err(missing()),
@@ -381,9 +464,9 @@ async fn save(
             .await;
         }
         "database" => {
-            let edit: DatabaseEdit = serde_json::from_value(value)
+            let image_supplied = value.get("image_id").is_some();
+            let mut edit: DatabaseEdit = serde_json::from_value(value)
                 .map_err(|_| invalid("Invalid database configuration."))?;
-            edit.config.validate()?;
             let mut tx = state.pool.begin().await?;
             let old: Vec<u8> = sqlx::query_scalar(
                 "SELECT service_cipher FROM applications WHERE id=$1 FOR UPDATE",
@@ -398,7 +481,12 @@ async fn save(
             .fetch_one(&mut *tx)
             .await?;
             let mut previous = open::<DatabaseConfig>(&state, service, &old)?;
-            // Runtime security remains editable; initialization credentials stay locked.
+            if !image_supplied {
+                edit.config.image_id = previous.image_id.clone();
+            }
+            edit.config.validate()?;
+            // Image and runtime security remain editable; initialization credentials stay locked.
+            previous.image_id = edit.config.image_id.clone();
             previous.security = edit.config.security.clone();
             if previous.engine != edit.config.engine {
                 return Err(invalid(

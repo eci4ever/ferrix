@@ -67,6 +67,7 @@ async fn open(
         .execute(&mut *tx)
         .await?;
     project_bundles::lock_app(&mut tx, service, id.organization_id).await?;
+    backups::ensure_idle(&mut tx, service).await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
         .bind(format!("terminal:{}", id.user_id))
         .execute(&mut *tx)

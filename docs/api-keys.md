@@ -183,3 +183,24 @@ Application and Database configuration support `stop_grace_seconds` (1–60),
 `read_only_rootfs` (boolean). These settings take effect on deploy and are retained
 in deployment snapshots. A fixable HIGH/CRITICAL scan finding or scanner error
 blocks deployment, including deployments initiated by API keys.
+
+Application configuration also accepts `readiness`:
+
+```json
+{"mode":"http","path":"/health","command":[],"timeout_seconds":120}
+```
+
+`mode` is `image` (default), `http`, `tcp` or `command`. Timeout must be 5–300
+seconds. Command checks use a non-empty literal argument array; workers cannot
+use HTTP/TCP checks. Only organization managers can change runtime settings.
+Rollback uses the selected deployment's readiness snapshot. The deployment is
+marked failed if readiness times out; the active instance is preserved/restored.
+
+### Preview and schedule automation
+
+`GET /api/v1/services/{id}/schedule` and `GET /api/v1/services/{id}/previews`
+require `read` scope and organization-manager access. Their POST endpoints require
+both `manage` and `deploy`; existing project scoping still applies. Runtime controls,
+maintenance exclusions and single-writer checks also apply to scheduled operations.
+Platform configuration backup and organization notification destination settings
+require a browser session and cannot be configured using API keys.

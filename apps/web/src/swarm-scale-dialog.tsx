@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { request } from '@/lib/api'
@@ -9,7 +10,7 @@ import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 
 export type ScalableService = { id: string; name: string | null; replicas: number | null; version: number | null }
 
-export function SwarmScaleDialog({ service, onClose, onScaled }: { service: ScalableService; onClose: () => void; onScaled: (replicas: number) => void }) {
+export function SwarmScaleDialog({ service, onCloseAutoFocus, onClose, onScaled }: { onCloseAutoFocus: ComponentProps<typeof DialogContent>['onCloseAutoFocus']; service: ScalableService; onClose: () => void; onScaled: (replicas: number) => void }) {
   const [value, setValue] = useState(String(service.replicas ?? ''))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -24,7 +25,7 @@ export function SwarmScaleDialog({ service, onClose, onScaled }: { service: Scal
       onScaled(replicas)
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not scale service.'); setBusy(false) }
   }
-  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose() }}><DialogContent showCloseButton={!busy} onEscapeKeyDown={event => { if (busy) event.preventDefault() }} onInteractOutside={event => { if (busy) event.preventDefault() }}>
+  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose() }}><DialogContent onCloseAutoFocus={onCloseAutoFocus} showCloseButton={!busy} onEscapeKeyDown={event => { if (busy) event.preventDefault() }} onInteractOutside={event => { if (busy) event.preventDefault() }}>
     <DialogHeader><DialogTitle>Scale {service.name || service.id}</DialogTitle><DialogDescription>Change the desired replica count for this Swarm service. Docker schedules or removes tasks to match the new count.</DialogDescription></DialogHeader>
     {error && <Alert variant="destructive"><AlertTitle>Service could not be scaled</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
     <form className="grid gap-5" onSubmit={submit}>

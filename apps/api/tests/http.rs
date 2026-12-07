@@ -85,6 +85,12 @@ async fn liveness_and_unauthenticated_access() {
         .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")
         .unwrap());
     assert_eq!(get(&app, "/health", "").await.0, StatusCode::OK);
+    let jobs = "/api/v1/services/11111111-1111-4111-8111-111111111111/jobs";
+    assert_eq!(get(&app, jobs, "").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        post(&app, jobs, json!({}), "").await.0,
+        StatusCode::UNAUTHORIZED
+    );
     assert_eq!(
         get(&app, "/api/v1/releases/update", "").await.0,
         StatusCode::UNAUTHORIZED
@@ -92,6 +98,23 @@ async fn liveness_and_unauthenticated_access() {
     assert_eq!(
         post(&app, "/api/v1/releases/update", json!({}), "").await.0,
         StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post(&app, "/api/v1/releases/check", json!({}), "").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/v1/releases/check",
+            json!({}),
+            "",
+            Some("https://evil.example")
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
     );
     assert_eq!(
         get(&app, "/api/v1/releases/latest", "").await.0,
@@ -498,6 +521,12 @@ async fn postgres_auth_security_and_tenant_isolation() {
     );
     let (_, member_id, _) = get(&app, "/api/v1/auth/session", &member).await;
     assert_eq!(member_id["system_role"], "user");
+    assert_eq!(
+        post(&app, "/api/v1/releases/check", json!({}), &member)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(
         get(&app, "/api/v1/monitoring", &member).await.0,
         StatusCode::OK

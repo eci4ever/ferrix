@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import type { FormEvent } from 'react'
 import { request } from '@/lib/api'
@@ -17,7 +17,12 @@ export function PlatformOrganizations({ admin, activeOrganization, refreshVersio
   const [version,setVersion] = useState(0)
   const [dialogError,setDialogError] = useState(''), [message,setMessage] = useState('')
   const [operation,setOperation] = useState<Operation | null>(null), [busy,setBusy] = useState(false)
-  function open(value: Operation) { setDialogError(''); setOperation(value) }
+  const dialogTriggerId = useRef('')
+  function open(value: Operation, triggerId: string) {
+    dialogTriggerId.current = triggerId
+    setDialogError('')
+    setOperation(value)
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!operation) return
@@ -32,16 +37,19 @@ export function PlatformOrganizations({ admin, activeOrganization, refreshVersio
   }
   if (!admin) return <Alert><AlertTitle>Platform administrator access required</AlertTitle><AlertDescription>Only platform administrators can manage all organizations.</AlertDescription></Alert>
   return <div className="flex min-w-0 flex-col gap-6">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div className="space-y-1"><h1 className="text-2xl font-semibold">Organizations</h1><p className="text-sm text-muted-foreground">Manage every organization on this Ferrix installation.</p></div><Button disabled={busy} onClick={() => open({ kind: 'create' })}>Create organization</Button></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div className="space-y-1"><h1 className="text-2xl font-semibold">Organizations</h1><p className="text-sm text-muted-foreground">Manage every organization on this Ferrix installation.</p></div><Button id="platform-create-organization" disabled={busy} onClick={event => open({ kind: 'create' }, event.currentTarget.id)}>Create organization</Button></div>
     {message ? <Alert role="status"><AlertTitle>{message}</AlertTitle></Alert> : null}
     <PagedTable<Organization> pagedUrl={pagedUrl} label="Platform organizations" path="/auth/admin/organizations/search" refreshVersion={refreshVersion + version} columns={[
       { id: 'name', label: 'Organization', value: org => org.name, cell: org => <div className="flex flex-wrap items-center gap-2"><Link className="break-words font-medium underline underline-offset-4" to="/platform/organizations/$organizationId" params={{ organizationId: org.id }}>{org.name}</Link>{org.is_default ? <Badge variant="secondary">Default</Badge> : null}{org.id === activeOrganization ? <Badge variant="outline">Current</Badge> : null}</div> },
       { id: 'members', label: 'Members', cell: org => org.member_count },
       { id: 'projects', label: 'Projects', cell: org => org.project_count },
-      { id: 'actions', label: 'Actions', cell: org => <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} aria-label={`Edit ${org.name}`} onClick={() => open({ kind: 'edit', org })}>Edit</Button><Button variant="outline" disabled={busy || org.is_default || org.project_count > 0 || org.id === activeOrganization} title={org.is_default ? 'Default organization cannot be deleted' : org.project_count > 0 ? 'Delete its projects first' : org.id === activeOrganization ? 'Switch to another organization first' : undefined} aria-label={`Delete ${org.name}`} onClick={() => open({ kind: 'delete', org })}>Delete</Button></div> },
+      { id: 'actions', label: 'Actions', cell: org => <div className="flex flex-wrap gap-2"><Button id={`platform-edit-organization-${org.id}`} variant="outline" disabled={busy} aria-label={`Edit ${org.name}`} onClick={event => open({ kind: 'edit', org }, event.currentTarget.id)}>Edit</Button><Button id={`platform-delete-organization-${org.id}`} variant="outline" disabled={busy || org.is_default || org.project_count > 0 || org.id === activeOrganization} title={org.is_default ? 'Default organization cannot be deleted' : org.project_count > 0 ? 'Delete its projects first' : org.id === activeOrganization ? 'Switch to another organization first' : undefined} aria-label={`Delete ${org.name}`} onClick={event => open({ kind: 'delete', org }, event.currentTarget.id)}>Delete</Button></div> },
     ]} />
     <p className="text-sm text-muted-foreground">Deleting an organization retains user accounts and signs out sessions using that organization. Default organizations and organizations with projects are protected.</p>
-    <FormDialog open={!!operation} onOpenChange={open => { if (!open) setOperation(null) }} title={operation?.kind === 'create' ? 'Create organization' : operation?.kind === 'edit' ? 'Edit organization' : 'Delete organization?'} description={operation?.kind === 'create' ? 'Creates an organization with you as its owner. Your current organization stays selected.' : operation?.kind === 'edit' ? 'Update the name and logo without changing organization memberships.' : 'Permanently deletes memberships and invitations. User accounts are retained. Enter the exact organization name to confirm.'} busy={busy}>
+    <FormDialog onCloseAutoFocus={event => {
+      event.preventDefault()
+      document.getElementById(dialogTriggerId.current)?.focus()
+    }} open={!!operation} onOpenChange={open => { if (!open) setOperation(null) }} title={operation?.kind === 'create' ? 'Create organization' : operation?.kind === 'edit' ? 'Edit organization' : 'Delete organization?'} description={operation?.kind === 'create' ? 'Creates an organization with you as its owner. Your current organization stays selected.' : operation?.kind === 'edit' ? 'Update the name and logo without changing organization memberships.' : 'Permanently deletes memberships and invitations. User accounts are retained. Enter the exact organization name to confirm.'} busy={busy}>
       {dialogError ? <Alert variant="destructive"><AlertTitle>Organization could not be updated</AlertTitle><AlertDescription>{dialogError}</AlertDescription></Alert> : null}
       {operation ? <form key={operation.kind === 'create' ? 'create' : `${operation.kind}:${operation.org.id}`} className="flex flex-col gap-4" onSubmit={event => void submit(event)}><fieldset disabled={busy} className="flex flex-col gap-4">
         {operation.kind === 'delete' ? <Field><FieldLabel htmlFor="platform-org-confirmation">Type {operation.org.name} to confirm</FieldLabel><Input id="platform-org-confirmation" name="confirmation" required autoFocus /></Field> : <><Field><FieldLabel htmlFor="platform-org-name">Organization name</FieldLabel><Input id="platform-org-name" name="name" defaultValue={operation.kind === 'edit' ? operation.org.name : ''} maxLength={80} required autoFocus /></Field>{operation.kind === 'edit' ? <Field><FieldLabel htmlFor="platform-org-logo">Logo URL</FieldLabel><Input id="platform-org-logo" name="logo_url" type="url" maxLength={2048} defaultValue={operation.org.logo_url ?? ''} /></Field> : null}</>}

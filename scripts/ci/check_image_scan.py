@@ -34,7 +34,7 @@ def main():
     try:
         parser = argparse.ArgumentParser()
         parser.add_argument('report')
-        parser.add_argument('--artifact-type', choices=['container_image', 'filesystem'], default='container_image')
+        parser.add_argument('--artifact-type', choices=['container_image', 'filesystem', 'repository'], default='container_image')
         args = parser.parse_args()
         blocking, unresolved = check(json.loads(Path(args.report).read_text()), args.artifact_type)
     except (OSError, ValueError, IndexError, TypeError, AttributeError) as error:

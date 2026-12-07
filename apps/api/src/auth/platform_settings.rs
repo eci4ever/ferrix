@@ -1,4 +1,5 @@
 //! Installation-scoped configuration. OAuth remains inactive.
+pub(crate) mod ingress;
 use super::*;
 use axum::{
     Json,
@@ -18,7 +19,7 @@ fn invalid() -> ApiError {
         "Check the setting values and try again.",
     )
 }
-fn crypt(
+pub(crate) fn crypt(
     state: &AppState,
     section: &str,
     bytes: &[u8],
@@ -104,6 +105,10 @@ struct Social {
 }
 fn defaults(section: &str) -> Result<Value, ApiError> {
     match section {
+        "ingress" => Ok(ingress::defaults()),
+        "ai" => Ok(
+            json!({"enabled":false,"api_url":"https://api.openai.com/v1","model":"","api_key":null}),
+        ),
         "timezone" => Ok(json!({"timezone":""})),
         "email" => Ok(
             json!({"provider":"smtp","resend_api_key":null,"host":"","port":587,"security":"starttls","username":"","from_address":"","from_name":"","reply_to":"","password":null}),
@@ -122,7 +127,7 @@ fn decode(state: &AppState, section: &str, bytes: Option<Vec<u8>>) -> Result<Val
         })
         .unwrap_or_else(|| defaults(section))
 }
-async fn read(state: &AppState, section: &str) -> Result<(i64, Value), ApiError> {
+pub(crate) async fn read(state: &AppState, section: &str) -> Result<(i64, Value), ApiError> {
     let row: Option<(i64, Option<Vec<u8>>)> =
         sqlx::query_as("SELECT revision,config_cipher FROM platform_settings WHERE section=$1")
             .bind(section)
@@ -146,10 +151,12 @@ pub(crate) async fn timezone(state: &AppState) -> Result<Option<chrono_tz::Tz>, 
 }
 fn public(mut value: Value, revision: i64) -> Value {
     for key in [
+        "api_key",
         "password",
         "resend_api_key",
         "google_client_secret",
         "github_client_secret",
+        "tunnel_token",
     ] {
         if let Some(secret) = value.as_object_mut().unwrap().remove(key) {
             value[format!("{key}_configured")] =
@@ -165,7 +172,7 @@ pub(crate) async fn get(
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     id.admin()?;
     let mut result = json!({"email_delivery_available":true,"social_login_available":false,"timezones":chrono_tz::TZ_VARIANTS.iter().map(|zone|zone.name()).collect::<Vec<_>>()});
-    for section in ["timezone", "email", "social"] {
+    for section in ["timezone", "email", "social", "ai"] {
         let (revision, value) = read(&state, section).await?;
         result[section] = public(value, revision);
     }
@@ -200,6 +207,8 @@ fn secret(value: &mut Option<String>, previous: &Value, key: &str) -> Result<(),
 }
 fn prepare(section: &str, values: Value, previous: &Value) -> Result<Value, ApiError> {
     match section {
+        "ingress" => ingress::prepare(values, previous),
+        "ai" => crate::ai::prepare(values, previous),
         "timezone" => {
             let config: Timezone = serde_json::from_value(values).map_err(|_| invalid())?;
             if !config.timezone.is_empty() && config.timezone.parse::<chrono_tz::Tz>().is_err() {
@@ -295,6 +304,20 @@ pub(crate) async fn save(
     }
     let previous = decode(&state, &section, bytes)?;
     let config = prepare(&section, input.values, &previous)?;
+    if section == "ingress" {
+        let settings = serde_json::from_value(config.clone()).map_err(|_| invalid())?;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            ingress::preflight(&state, &settings),
+        )
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::GATEWAY_TIMEOUT,
+                "Ingress checks timed out. Check Docker and Caddy before retrying.",
+            )
+        })??;
+    }
     let bytes = crypt(
         &state,
         &section,
@@ -310,6 +333,13 @@ pub(crate) async fn save(
     )
     .await?;
     tx.commit().await?;
+    if section == "ingress" {
+        let settings: ingress::Config = serde_json::from_value(config).map_err(|_| internal())?;
+        state.gateway.apply(
+            revision + 1,
+            settings.gateway.build().map_err(|_| internal())?,
+        );
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 #[derive(Deserialize)]
