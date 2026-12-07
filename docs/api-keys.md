@@ -76,7 +76,7 @@ do not authorize the requested work. The response never returns the credential.
    Add an environment with `POST` to the same URL and `{"name":"staging"}`.
 3. `GET /api/v1/environments/{environment_id}/services` lists services. Create an
    application with `POST` and
-   `{"kind":"application","name":"web","image":"nginx:alpine","container_port":80,"environment":""}`.
+   `{"kind":"application","name":"web","image":"ghcr.io/eci4ever/ferrix-application-nginx@sha256:1c4677932569cb86dc4f80eb88c03eb564cae9b3b318583c7a756a24e8e03b9e","container_port":80,"environment":""}`.
    For MariaDB use `{"kind":"database","name":"db","engine":"mariadb","database_name":"app","username":"app"}`.
    Database credentials are generated server-side; reading them needs `secrets:read`.
 4. `POST /api/v1/services/{service_id}/deploy` with `{}` returns HTTP 202 and
@@ -111,7 +111,7 @@ After injecting `FERRIX_URL` and `FERRIX_API_KEY` into the agent's environment:
 
 ```sh
 python3 scripts/agents/deploy-image.py \
-  --project "Agent project" --application web --image nginx:alpine --port 80
+  --project "Agent project" --application web --image ghcr.io/eci4ever/ferrix-application-nginx@sha256:1c4677932569cb86dc4f80eb88c03eb564cae9b3b318583c7a756a24e8e03b9e --port 80
 ```
 
 For a project key, the client automatically uses the assigned project returned by
