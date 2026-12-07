@@ -831,3 +831,33 @@ confirmation are still required.
 Migration 0049 adds service-scoped job policies and history. See
 [Container scheduled jobs](container-jobs.md) for execution guarantees, GNU timeout
 requirements, manager-only browser access and isolated PostgreSQL/Docker tests.
+
+### Shared runtime environment variables
+
+Organization owners/admins manage **Shared variables** in a project's service list,
+with separate Project and Environment tabs. Each scope accepts up to 100 unique
+`KEY=value` entries and 16 KiB, encrypted using the installation key and bound to
+its scope UUID. Keep `FERRIX_AUTH_KEY` stable. Saves use a revision to reject stale
+edits and record an audit event without values. Shared configuration endpoints
+are manager-only; service developers cannot list the shared stores.
+
+Services opt in with `${{project.KEY}}` or `${{environment.KEY}}` in their own
+Environment values, including inside URLs. There is no automatic inheritance,
+shell expansion or recursive reference expansion. Shared stores accept literal
+values; reference syntax is reserved for service variables. Missing/invalid references or
+resolved values exceeding the existing limits reject deployment queueing. A
+service developer who can deploy or execute code can use referenced shared
+values; use separate projects/environments for different trust boundaries.
+Managed database initialization variables and secret-free GitHub preview services
+do not inherit these stores. This is runtime configuration, not Docker build args.
+
+Manual and GitHub auto-deploy queue transactions encrypt an immutable resolved
+snapshot separately from the editable template. Shared edits apply only to a new
+deployment; they do not restart containers or alter queued deployments. Referenced
+scope revisions mark active services as having pending changes. Rollback copies
+the original resolved snapshot. Application backups and portable project bundles
+capture resolved deployed values, retaining their previous restore semantics.
+Moving/cloning a service to another environment retains its template; review the
+destination's shared values before deploying. AI log redaction includes resolved
+snapshot values. Platform recovery preserves shared stores with the installation
+key as part of its encrypted control-plane backup.

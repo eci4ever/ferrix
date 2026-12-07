@@ -151,7 +151,7 @@ async fn create(
         Option<String>,
         Option<String>,
     );
-    let rows:Vec<Row>=sqlx::query_as("SELECT a.id,COALESCE(a.data_origin_id,a.id),a.name,e.name,a.service_kind,d.image,d.image_id,d.container_port,d.service_cipher,d.env_cipher,d.source_repository,d.git_commit,d.source_archive_sha256 FROM applications a JOIN environments e ON e.id=a.environment_id LEFT JOIN deployments d ON d.id=a.active_deployment_id WHERE e.project_id=$1 ORDER BY a.id").bind(project).fetch_all(&mut *tx).await.map_err(|_|invalid("Deploy every service successfully before creating a project bundle."))?;
+    let rows:Vec<Row>=sqlx::query_as("SELECT a.id,COALESCE(a.data_origin_id,a.id),a.name,e.name,a.service_kind,d.image,d.image_id,d.container_port,d.service_cipher,COALESCE(d.resolved_env_cipher,d.env_cipher),d.source_repository,d.git_commit,d.source_archive_sha256 FROM applications a JOIN environments e ON e.id=a.environment_id LEFT JOIN deployments d ON d.id=a.active_deployment_id WHERE e.project_id=$1 ORDER BY a.id").bind(project).fetch_all(&mut *tx).await.map_err(|_|invalid("Deploy every service successfully before creating a project bundle."))?;
     if rows.is_empty() || rows.len() > 20 {
         return Err(invalid("Project bundles support 1–20 deployed services."));
     }

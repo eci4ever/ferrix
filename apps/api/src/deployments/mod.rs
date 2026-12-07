@@ -19,6 +19,7 @@ mod managed_databases;
 pub(crate) mod observability;
 mod php_templates;
 mod services;
+mod shared_environment;
 mod terminal;
 mod worker;
 pub use quotas::run_worker as run_quota_worker;
@@ -69,6 +70,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(observability::routes(state.clone()))
         .merge(terminal::routes(state.clone()))
         .merge(container_jobs::routes(state.clone()))
+        .merge(shared_environment::routes(state.clone()))
         .merge(
             Router::new()
                 .route("/projects/{id}/environments", post(create_environment))
@@ -191,7 +193,7 @@ struct Deployment {
     started_at: Option<DateTime<Utc>>,
     finished_at: Option<DateTime<Utc>>,
 }
-const APP_COLUMNS: &str = "a.automatic_domain_label,(SELECT hostname FROM application_domains WHERE application_id=a.id AND canonical AND verified_at IS NOT NULL AND dns_status='ready') AS canonical_hostname,(SELECT route_kind FROM application_domains WHERE application_id=a.id AND canonical AND verified_at IS NOT NULL AND dns_status='ready') AS canonical_kind,CASE WHEN a.service_kind='database' THEN CASE WHEN a.image LIKE 'mongo:%' THEN 'mongodb' WHEN a.image LIKE 'mariadb:%' THEN 'mariadb' WHEN a.image LIKE 'redis:%' THEN 'redis' ELSE 'postgres' END END AS database_engine,CASE WHEN EXISTS(SELECT 1 FROM application_git_sources s WHERE s.application_id=a.id AND s.enabled) THEN 'github' WHEN a.source_upload_id IS NOT NULL THEN 'upload' ELSE 'image' END AS source_type,(SELECT repository FROM application_git_sources s WHERE s.application_id=a.id AND s.enabled) AS source_repository,a.service_kind AS kind,a.worker_mode,a.restore_blocked,a.traffic_enabled,a.cutover_pending,(a.active_deployment_id IS NOT NULL) AS deployed,a.active_deployment_id,(SELECT image FROM deployments WHERE id=a.active_deployment_id) AS active_image,EXISTS(SELECT 1 FROM deployments d WHERE d.id=a.active_deployment_id AND ((CASE WHEN EXISTS(SELECT 1 FROM application_git_sources s WHERE s.application_id=a.id AND s.enabled) THEN (SELECT revision FROM application_git_sources WHERE application_id=a.id) IS DISTINCT FROM d.source_revision WHEN a.source_upload_id IS NOT NULL THEN a.source_upload_id IS DISTINCT FROM d.source_revision ELSE d.source_revision IS NOT NULL OR a.image IS DISTINCT FROM d.image END) OR a.container_port IS DISTINCT FROM d.container_port OR a.env_cipher IS DISTINCT FROM d.env_cipher OR a.service_cipher IS DISTINCT FROM d.service_cipher)) AS pending_changes,EXISTS(SELECT 1 FROM database_jobs j WHERE j.status IN ('queued','running') AND (j.application_id=a.id OR j.source_application_id=a.id)) AS database_operation_pending,a.id,a.environment_id,(SELECT project_id FROM environments WHERE id=a.environment_id) AS project_id,a.name,a.image,a.container_port,a.active_container_id,a.host_port,a.created_at,a.updated_at";
+const APP_COLUMNS: &str = "a.automatic_domain_label,(SELECT hostname FROM application_domains WHERE application_id=a.id AND canonical AND verified_at IS NOT NULL AND dns_status='ready') AS canonical_hostname,(SELECT route_kind FROM application_domains WHERE application_id=a.id AND canonical AND verified_at IS NOT NULL AND dns_status='ready') AS canonical_kind,CASE WHEN a.service_kind='database' THEN CASE WHEN a.image LIKE 'mongo:%' THEN 'mongodb' WHEN a.image LIKE 'mariadb:%' THEN 'mariadb' WHEN a.image LIKE 'redis:%' THEN 'redis' ELSE 'postgres' END END AS database_engine,CASE WHEN EXISTS(SELECT 1 FROM application_git_sources s WHERE s.application_id=a.id AND s.enabled) THEN 'github' WHEN a.source_upload_id IS NOT NULL THEN 'upload' ELSE 'image' END AS source_type,(SELECT repository FROM application_git_sources s WHERE s.application_id=a.id AND s.enabled) AS source_repository,a.service_kind AS kind,a.worker_mode,a.restore_blocked,a.traffic_enabled,a.cutover_pending,(a.active_deployment_id IS NOT NULL) AS deployed,a.active_deployment_id,(SELECT image FROM deployments WHERE id=a.active_deployment_id) AS active_image,EXISTS(SELECT 1 FROM deployments d WHERE d.id=a.active_deployment_id AND ((CASE WHEN EXISTS(SELECT 1 FROM application_git_sources s WHERE s.application_id=a.id AND s.enabled) THEN (SELECT revision FROM application_git_sources WHERE application_id=a.id) IS DISTINCT FROM d.source_revision WHEN a.source_upload_id IS NOT NULL THEN a.source_upload_id IS DISTINCT FROM d.source_revision ELSE d.source_revision IS NOT NULL OR a.image IS DISTINCT FROM d.image END) OR a.container_port IS DISTINCT FROM d.container_port OR a.env_cipher IS DISTINCT FROM d.env_cipher OR (d.shared_project_revision IS NOT NULL AND d.shared_project_revision IS DISTINCT FROM (SELECT p.shared_env_revision FROM projects p JOIN environments e ON e.project_id=p.id WHERE e.id=a.environment_id)) OR (d.shared_environment_revision IS NOT NULL AND d.shared_environment_revision IS DISTINCT FROM (SELECT shared_env_revision FROM environments WHERE id=a.environment_id)) OR a.service_cipher IS DISTINCT FROM d.service_cipher)) AS pending_changes,EXISTS(SELECT 1 FROM database_jobs j WHERE j.status IN ('queued','running') AND (j.application_id=a.id OR j.source_application_id=a.id)) AS database_operation_pending,a.id,a.environment_id,(SELECT project_id FROM environments WHERE id=a.environment_id) AS project_id,a.name,a.image,a.container_port,a.active_container_id,a.host_port,a.created_at,a.updated_at";
 async fn project_access(state: &AppState, id: &Identity, project: Uuid) -> Result<(), ApiError> {
     crate::auth::permissions::project(state, id, project).await
 }
@@ -526,6 +528,7 @@ async fn deploy(
     let deployment = Uuid::new_v4();
     sqlx::query("INSERT INTO deployments(id,application_id,requested_by,image,container_port,env_cipher,service_kind,worker_mode,service_cipher,requested_by_name,requested_by_key_id,requested_by_key_name) SELECT $1,id,$2,image,container_port,env_cipher,service_kind,worker_mode,service_cipher,$4,$5,$6 FROM applications WHERE id=$3")
         .bind(deployment).bind(id.user_id).bind(app).bind(&id.name).bind(key.as_ref().map(|key|key.id)).bind(key.as_ref().map(|key|key.name.as_str())).execute(&mut *tx).await.map_err(database_error)?;
+    shared_environment::snapshot(&state, &mut tx, app, deployment).await?;
     github::snapshot(&mut tx, app, deployment).await?;
     quotas::check(&state, &mut tx, reserved).await?;
     tx.commit().await?;
@@ -561,7 +564,7 @@ async fn rollback(
     backups::ensure_idle(&mut tx, app).await?;
     backups::ensure_restored(&mut tx, app).await?;
     let deployment = Uuid::new_v4();
-    let inserted = sqlx::query("INSERT INTO deployments(id,application_id,requested_by,image,container_port,env_cipher,service_kind,worker_mode,service_cipher,rollback_of,pinned_image_id,requested_by_name,requested_by_key_id,requested_by_key_name) SELECT $1,application_id,$2,image,container_port,env_cipher,service_kind,worker_mode,service_cipher,id,image_id,$5,$6,$7 FROM deployments WHERE id=$3 AND application_id=$4 AND status='succeeded' AND service_kind='application' AND image_id IS NOT NULL")
+    let inserted = sqlx::query("INSERT INTO deployments(id,application_id,requested_by,image,container_port,env_cipher,service_kind,worker_mode,service_cipher,rollback_of,pinned_image_id,resolved_env_cipher,shared_project_revision,shared_environment_revision,requested_by_name,requested_by_key_id,requested_by_key_name) SELECT $1,application_id,$2,image,container_port,env_cipher,service_kind,worker_mode,service_cipher,id,image_id,resolved_env_cipher,shared_project_revision,shared_environment_revision,$5,$6,$7 FROM deployments WHERE id=$3 AND application_id=$4 AND status='succeeded' AND service_kind='application' AND image_id IS NOT NULL")
         .bind(deployment).bind(id.user_id).bind(input.deployment_id).bind(app).bind(&id.name).bind(key.as_ref().map(|key|key.id)).bind(key.as_ref().map(|key|key.name.as_str()))
         .execute(&mut *tx).await.map_err(database_error)?;
     if inserted.rows_affected() != 1 {
@@ -698,7 +701,7 @@ pub(crate) async fn ai_redact_environment(
     deployment: Option<Uuid>,
     text: &str,
 ) -> Result<String, ApiError> {
-    let ciphers: Vec<Option<Vec<u8>>> = sqlx::query_scalar("SELECT env_cipher FROM applications WHERE id=$1 UNION ALL SELECT env_cipher FROM deployments WHERE application_id=$1 AND (id=$2 OR ($2 IS NULL AND id=(SELECT active_deployment_id FROM applications WHERE id=$1)))")
+    let ciphers: Vec<Option<Vec<u8>>> = sqlx::query_scalar("SELECT env_cipher FROM applications WHERE id=$1 UNION ALL SELECT COALESCE(resolved_env_cipher,env_cipher) FROM deployments WHERE application_id=$1 AND (id=$2 OR ($2 IS NULL AND id=(SELECT active_deployment_id FROM applications WHERE id=$1)))")
         .bind(service).bind(deployment).fetch_all(&state.pool).await?;
     let mut text = text.to_owned();
     let mut values = Vec::new();
