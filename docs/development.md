@@ -863,3 +863,19 @@ Moving/cloning a service to another environment retains its template; review the
 destination's shared values before deploying. AI log redaction includes resolved
 snapshot values. Platform recovery preserves shared stores with the installation
 key as part of its encrypted control-plane backup.
+
+### In-app documentation
+
+Support → Documentation (`/documentation`) is available to every signed-in role.
+The sidebar entry stays above the account menu and version; page search also
+includes it. Six guides cover setup, deployment, configuration, operations,
+users/organizations and troubleshooting. Search matches all entered words against
+titles and guide contents without case sensitivity. It performs no API writes.
+Guides describe role restrictions rather than granting additional permissions.
+
+Maintain the guide content in `apps/web/src/documentation.tsx` when workflows or
+labels change. The page is lazy-loaded independently of Home. Regression coverage
+in `apps/web/e2e/documentation.spec.ts` uses mocked role sessions to exercise all
+organization roles, search, empty results, Refresh workspace and mobile overflow.
+Run with `FERRIX_E2E_URL` set to this user's frontend; use a user-owned Playwright
+`--output` directory on shared machines.

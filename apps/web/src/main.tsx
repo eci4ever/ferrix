@@ -42,6 +42,7 @@ import './index.css'
 import { Toaster } from '@/components/ui/sonner'
 
 const PlatformOrganizationDetail = lazy(() => import('./platform-organization-detail').then(module => ({ default: module.PlatformOrganizationDetail })))
+const DocumentationPage = lazy(() => import('./documentation').then(module => ({ default: module.DocumentationPage })))
 const AIPage = lazy(() => import('./ai').then(module => ({ default: module.AIPage })))
 const ActivityPage = lazy(() => import('./activity').then(module => ({ default: module.ActivityPage })))
 const ProfilePage = lazy(() => import('./profile').then(module => ({ default: module.ProfilePage })))
@@ -67,7 +68,7 @@ function ErrorNotice({ message }: { message: string }) {
 const WorkspaceRefresh = createContext(0)
 const WorkspaceReload = createContext<() => Promise<void>>(async () => {})
 
-const pageNames: Record<string, string> = { '/ai': 'AI', '/activity': 'Activity', '/dashboard': 'Home', '/monitoring': 'Monitoring', '/projects': 'Projects', '/containers': 'Docker', '/profile': 'Profile', '/security': 'Security', '/api-keys': 'API keys', '/organization': 'Organization', '/admin': 'Users', '/platform/settings': 'Platform Settings', '/platform/overview': 'Platform Overview', '/organization/members': 'Members', '/organization/invitations': 'Invitations', '/organization/settings': 'General', '/platform/organizations': 'Organizations' }
+const pageNames: Record<string, string> = { '/documentation': 'Documentation', '/ai': 'AI', '/activity': 'Activity', '/dashboard': 'Home', '/monitoring': 'Monitoring', '/projects': 'Projects', '/containers': 'Docker', '/profile': 'Profile', '/security': 'Security', '/api-keys': 'API keys', '/organization': 'Organization', '/admin': 'Users', '/platform/settings': 'Platform Settings', '/platform/overview': 'Platform Overview', '/organization/members': 'Members', '/organization/invitations': 'Invitations', '/organization/settings': 'General', '/platform/organizations': 'Organizations' }
 
 function Shell() {
   const { status, account, setup, organizations } = rootRoute.useLoaderData()
@@ -488,7 +489,9 @@ const aiRoute = createRoute({ getParentRoute: () => rootRoute, path: '/ai', vali
   const search = aiRoute.useSearch()
   return account.data ? <AIPage key={account.data.organization_id} search={search} refreshVersion={refreshVersion} /> : null
 } })
-const router = createRouter({ routeTree: rootRoute.addChildren([aiRoute, platformOverviewRoute, platformOrganizationDetailRoute, activityRoute, landingRoute, loginRoute, signupRoute, homeRoute, projectsRoute, projectRoute, applicationRoute, serviceRoute, monitoringRoute, containersRoute, profileRoute, securityRoute, teamRoute, organizationMembersRoute, organizationInvitationsRoute, organizationSettingsRoute, platformSettingsRoute, platformOrganizationsRoute, apiKeysRoute, adminRoute]), defaultPendingComponent: Pending, defaultPendingMs: 150, defaultPendingMinMs: 200 })
+const documentationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/documentation', component: DocumentationPage })
+
+const router = createRouter({ routeTree: rootRoute.addChildren([documentationRoute, aiRoute, platformOverviewRoute, platformOrganizationDetailRoute, activityRoute, landingRoute, loginRoute, signupRoute, homeRoute, projectsRoute, projectRoute, applicationRoute, serviceRoute, monitoringRoute, containersRoute, profileRoute, securityRoute, teamRoute, organizationMembersRoute, organizationInvitationsRoute, organizationSettingsRoute, platformSettingsRoute, platformOrganizationsRoute, apiKeysRoute, adminRoute]), defaultPendingComponent: Pending, defaultPendingMs: 150, defaultPendingMinMs: 200 })
 declare module '@tanstack/react-router' { interface Register { router: typeof router } }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><Suspense fallback={<Pending />}><RouterProvider router={router} /></Suspense><Toaster /></StrictMode>)
