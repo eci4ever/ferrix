@@ -230,7 +230,8 @@ test('Deleting an organization refreshes into the fallback without a login page'
   await expect(remove).toHaveCount(0)
   await expect(switcher).toContainText('Test organization')
   await expect(page.getByLabel('Organization name', { exact: true })).toHaveValue('Test organization')
-  await expect(page).toHaveURL(/\/organization$/)
+  // The tab is URL state; fallback must retain the organization route, not force an empty search.
+  expect(new URL(page.url()).pathname).toBe('/organization')
   await switcher.click()
   await expect(page.getByRole('menuitem', { name: 'Disposable organization', exact: true })).toHaveCount(0)
 })

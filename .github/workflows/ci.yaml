@@ -103,5 +103,7 @@ jobs:
         run: npm ci
       - name: Security regression tests
         run: npm run test:security
+      - name: State and cache regression tests
+        run: npm run test:state
       - name: Build frontend
         run: npm run build

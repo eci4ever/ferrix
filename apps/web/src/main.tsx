@@ -1,3 +1,6 @@
+import { useMutation } from '@tanstack/react-query'
+import { createWorkspaceCache, workspaceKey } from '@/lib/workspace-cache'
+import { WorkspaceCacheProvider, WorkspaceQueryPage, useWorkspaceCache, useWorkspaceQuery } from './workspace-queries'
 import { TableText } from '@/components/table-text'
 import { aiSearch } from '@/lib/ai-search'
 import { monitoringSearch, type MonitoringSearch } from '@/lib/monitoring-search'
@@ -11,7 +14,7 @@ import type { PagedTableState } from '@/components/paged-table'
 import { FormDialog } from '@/components/form-dialog'
 import { DialogFooter } from '@/components/ui/dialog'
 import type { Profile } from './profile'
-import { createContext, useCallback, useContext, StrictMode, lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, StrictMode, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createRootRoute, createRoute, createRouter, RouterProvider, Outlet, Link, Navigate, useRouter, useRouterState } from '@tanstack/react-router'
@@ -75,6 +78,24 @@ function Shell() {
   const { status, account, setup, organizations } = rootRoute.useLoaderData()
   const router = useRouter()
   const pathname = useRouterState({ select: state => state.location.pathname })
+  const authenticatedPage = !['/', '/login', '/signup'].includes(pathname)
+  const cacheIdentity = account.data && authenticatedPage ? JSON.stringify(workspaceKey(account.data)) : ''
+  // Identity fields are captured only when the complete cache scope changes.
+  const cache = useMemo(() => account.data && cacheIdentity ? createWorkspaceCache(account.data) : null, [cacheIdentity])
+  const cacheRef = useRef(cache)
+  useLayoutEffect(() => {
+    // Clear committed scope changes before paint, not StrictMode cleanup replay.
+    if (cacheRef.current && cacheRef.current !== cache) {
+      void cacheRef.current.suspend()
+      router.clearCache()
+    }
+    cacheRef.current = cache
+  }, [cache, router])
+  useEffect(() => {
+    const checkSession = () => { void router.invalidate() }
+    window.addEventListener('focus', checkSession)
+    return () => window.removeEventListener('focus', checkSession)
+  }, [router])
   const pageName = pageNames[pathname] ?? (pathname.startsWith('/platform/organizations/') ? 'Organization detail' : pathname.startsWith('/projects/') ? 'Projects' : 'Page not found')
   const title = pathname === '/' ? 'Ferrix — Deployment workspace'
     : pathname === '/login' ? 'Sign in · Ferrix'
@@ -98,17 +119,33 @@ function Shell() {
   async function refresh() {
     setRefreshing(true); setRefreshError('')
     setRefreshVersion(version => version + 1)
-    try { await router.invalidate({ sync: true }) }
+    try {
+      // Revalidate authentication before fetching cookie-scoped API data.
+      await router.invalidate({ sync: true })
+      const identity = router.state.matches.find(match => match.routeId === rootRoute.id)?.loaderData?.account.data
+      const current = cacheRef.current
+      if (current && identity && JSON.stringify(current.key) === JSON.stringify(workspaceKey(identity))) await current.invalidate()
+    }
     catch { setRefreshError('Refresh failed. Please try again.') }
     finally { setRefreshing(false) }
   }
   async function accountAction(path: string, body = {}) {
     setAccountBusy(true); setRefreshError('')
+    await cache?.suspend()
     try {
       await request(`/auth/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      await router.invalidate()
-    } catch (error) { setRefreshError(error instanceof Error ? error.message : 'Account operation failed.') }
-    finally { setAccountBusy(false) }
+      router.clearCache()
+      await router.invalidate({ sync: true })
+    } catch (error) {
+      setRefreshError(error instanceof Error ? error.message : 'Account operation failed.')
+      // A failed response may still follow a completed server-side logout/switch.
+      await router.invalidate({ sync: true }).catch(() => {})
+    }
+    finally {
+      const identity = router.state.matches.find(match => match.routeId === rootRoute.id)?.loaderData?.account.data
+      if (cache && cache === cacheRef.current && identity && JSON.stringify(cache.key) === JSON.stringify(workspaceKey(identity))) cache.resume()
+      setAccountBusy(false)
+    }
   }
   if (pathname === '/') return <Suspense fallback={<Pending />}><Outlet /></Suspense>
   if (pathname === '/login' || pathname === '/signup') {
@@ -116,8 +153,8 @@ function Shell() {
     if (setup.data === null) return <main className="mx-auto max-w-md p-6"><ErrorNotice message={setup.error} /><Button onClick={refresh} disabled={refreshing}>Retry</Button></main>
     return <LoginPage key={pathname} setupRequired={pathname === '/signup' && setup.data.setup_required} initialMode={pathname === '/signup' ? 'signup' : 'login'} refresh={() => router.invalidate()} />
   }
-  if (!account.data) return <Navigate to="/login" replace />
-  return <TooltipProvider><SidebarProvider>
+  if (!account.data || !cache) return <Navigate to="/login" replace />
+  return <WorkspaceCacheProvider cache={cache}><TooltipProvider><SidebarProvider>
     <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:bg-background focus:p-4">Skip to content</a>
     <AppSidebar identity={account.data} organizations={organizations.data ?? []} theme={theme} busy={accountBusy} onSwitch={id => accountAction('organizations/switch', { organization_id: id })} onSignOut={() => accountAction('sign-out')} onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} version={status.data?.version} />
     <SidebarInset id="main" tabIndex={-1} className="min-w-0">
@@ -128,18 +165,22 @@ function Shell() {
       <div className="flex min-w-0 flex-1 flex-col gap-6 p-4 pt-2 md:p-6 md:pt-2">
         {refreshError ? <ErrorNotice message={refreshError} /> : null}
         {organizations.error ? <ErrorNotice message={organizations.error} /> : null}
-        <WorkspaceRefresh.Provider value={refreshVersion}><WorkspaceReload.Provider value={refresh}><Suspense fallback={<Pending />}><Outlet /></Suspense></WorkspaceReload.Provider></WorkspaceRefresh.Provider>
+        <WorkspaceRefresh.Provider value={refreshVersion}><WorkspaceReload.Provider value={refresh}><Suspense fallback={<Pending />}>{accountBusy ? <Pending /> : <Outlet />}</Suspense></WorkspaceReload.Provider></WorkspaceRefresh.Provider>
       </div>
     </SidebarInset>
-  </SidebarProvider></TooltipProvider>
+  </SidebarProvider></TooltipProvider></WorkspaceCacheProvider>
 }
 
 function HomePage() {
-  const { projects, summary } = homeRoute.useLoaderData()
+  const projectsQuery = useWorkspaceQuery('projects')
+  const summaryQuery = useWorkspaceQuery('home-summary')
+  const projects = { data: projectsQuery.isError ? null : projectsQuery.data ?? null, error: projectsQuery.error?.message ?? null }
+  const summary = { data: summaryQuery.isError ? null : summaryQuery.data ?? null, error: summaryQuery.error?.message ?? null }
   const totals: HomeSummary | null = summary.data
   const { account, status } = rootRoute.useLoaderData()
   if (!account.data) return null
   const recent: Project[] = projects.data ?? []
+  if (projectsQuery.isPending || summaryQuery.isPending) return <WorkspaceSkeleton />
   return <div className="flex flex-1 flex-col gap-6">
     <div className="flex flex-wrap items-start justify-between gap-4"><div className="min-w-0"><h1 className="break-words text-2xl font-semibold tracking-tight md:text-3xl">Welcome back, {account.data.name}</h1><p className="mt-1 text-sm text-muted-foreground">Your deployment workspace at a glance.</p></div><Button asChild variant="secondary"><Link to="/projects">Go to projects<ArrowRight data-icon="inline-end" /></Link></Button></div>
     <div className="flex flex-col gap-6">
@@ -167,7 +208,12 @@ function Connection({ name, connected }: { name: string; connected: boolean }) {
 
 function ProjectsPage() {
   const { account } = rootRoute.useLoaderData()
-  const { projects } = projectsRoute.useLoaderData()
+  const projectsQuery = useWorkspaceQuery('projects')
+  const projects = { data: projectsQuery.isError ? null : projectsQuery.data ?? null, error: projectsQuery.error?.message ?? 'Could not load projects.' }
+  const workspace = useWorkspaceCache()
+  const create = useMutation({
+    mutationFn: (values: { name: string; description: FormDataEntryValue | null }) => request<Project>('/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values) }),
+  })
   const search = projectsRoute.useSearch()
   const navigate = projectsRoute.useNavigate()
   const updateList = useCallback((patch: Partial<ProjectsListState>) => {
@@ -176,7 +222,6 @@ function ProjectsPage() {
       return validateProjectsSearch({ q: next.filter, sort: next.sort, view: next.view, page: next.page + 1, size: next.pageSize })
     } })
   }, [navigate])
-  const router = useRouter()
   const [creating, setCreating] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -193,10 +238,11 @@ function ProjectsPage() {
     if (!name) { setError('Enter a project name.'); return }
     setSaving(true); setError(''); setNotice('')
     try {
-      await request<Project>('/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, description: form.get('description') }) })
+      await create.mutateAsync({ name, description: form.get('description') })
       closeForm()
       setNotice(`Project “${name}” created.`)
-      await router.invalidate()
+      try { await workspace.invalidate() }
+      catch { setNotice(`Project “${name}” created. Refresh workspace to reload the list.`) }
     } catch (error) { setError(error instanceof Error ? error.message : 'Could not create project.') }
     finally { setSaving(false) }
   }
@@ -214,7 +260,7 @@ function ProjectsPage() {
         <DialogFooter><Button variant="outline" type="button" onClick={closeForm} disabled={saving}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Creating…' : 'Create project'}</Button></DialogFooter>
       </form>
     </FormDialog>
-    {projects.data === null ? <ErrorNotice message={projects.error} /> : projects.data.length === 0 ? <section className="overflow-hidden rounded-xl border bg-card text-card-foreground [&>[data-slot=empty]]:min-h-72 [&_[data-slot=table-caption]]:p-4"><Empty><EmptyHeader><EmptyMedia variant="icon"><Folder /></EmptyMedia><EmptyTitle>Your first deployment starts here</EmptyTitle><EmptyDescription>Create a project to organise your applications. This workspace is ready for a fresh start.</EmptyDescription></EmptyHeader>{canManage ? <Button variant="outline" aria-haspopup="dialog" onClick={event => { createOrigin.current = event.currentTarget; setCreating(true); setError(''); setNotice('') }}><Plus data-icon="inline-start" />Create your first project</Button> : null}</Empty></section> : <ProjectList listState={projectsListState(search)} onListChange={updateList} projects={projects.data} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} />}
+    {projectsQuery.isPending ? <WorkspaceSkeleton /> : projects.data === null ? <ErrorNotice message={projects.error} /> : projects.data.length === 0 ? <section className="overflow-hidden rounded-xl border bg-card text-card-foreground [&>[data-slot=empty]]:min-h-72 [&_[data-slot=table-caption]]:p-4"><Empty><EmptyHeader><EmptyMedia variant="icon"><Folder /></EmptyMedia><EmptyTitle>Your first deployment starts here</EmptyTitle><EmptyDescription>Create a project to organise your applications. This workspace is ready for a fresh start.</EmptyDescription></EmptyHeader>{canManage ? <Button variant="outline" aria-haspopup="dialog" onClick={event => { createOrigin.current = event.currentTarget; setCreating(true); setError(''); setNotice('') }}><Plus data-icon="inline-start" />Create your first project</Button> : null}</Empty></section> : <ProjectList onChanged={() => workspace.invalidate()} listState={projectsListState(search)} onListChange={updateList} projects={projects.data} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} />}
     <div className="flex max-w-xl items-start gap-3 text-sm text-muted-foreground [&>svg]:size-5 [&>svg]:shrink-0 [&_h2]:font-medium [&_h2]:text-foreground [&_p]:mt-1"><Layers3 aria-hidden="true" /><div><h2>Built for your own infrastructure</h2><p>Create an environment, add an application and deploy its Docker image.</p></div></div>
   </>
 }
@@ -233,8 +279,8 @@ const rootRoute = createRootRoute({
 const landingRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: function Landing() { const { account } = rootRoute.useLoaderData(); return <LandingPage signedIn={!!account.data} /> } })
 const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login' })
 const signupRoute = createRoute({ getParentRoute: () => rootRoute, path: '/signup' })
-const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: '/dashboard', component: HomePage, loader: async () => { const [projects, summary] = await Promise.all([load<Project[]>('/projects'), load<HomeSummary>('/home-summary')]); return { projects, summary } } })
-const projectsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects', validateSearch: validateProjectsSearch, component: ProjectsPage, pendingComponent: WorkspaceSkeleton, loader: async () => ({ projects: await load<Project[]>('/projects') }) })
+const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: '/dashboard', component: () => <WorkspaceQueryPage><HomePage /></WorkspaceQueryPage> })
+const projectsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects', validateSearch: validateProjectsSearch, component: () => <WorkspaceQueryPage><ProjectsPage /></WorkspaceQueryPage>, pendingComponent: WorkspaceSkeleton })
 const projectRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/projects/$projectId',
