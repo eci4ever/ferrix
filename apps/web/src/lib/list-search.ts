@@ -9,10 +9,10 @@ function uuid(value: unknown) {
   return typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value) ? value : undefined
 }
 
-export type ActivitySearch = ReturnType<typeof listSearch> & { user_id?: string; organization_id?: string }
+export type ActivitySearch = ReturnType<typeof listSearch> & { user_id?: string; organization_id?: string; project_id?: string; service_id?: string; action?: string }
 
 export function activitySearch(input: Record<string, unknown>): ActivitySearch {
-  return { ...listSearch(input), user_id: uuid(input.user_id), organization_id: uuid(input.organization_id) }
+  return { ...listSearch(input), user_id: uuid(input.user_id), organization_id: uuid(input.organization_id), project_id: uuid(input.project_id), service_id: uuid(input.service_id), action: typeof input.action === 'string' ? input.action.slice(0, 160) || undefined : undefined }
 }
 
 export type ServiceListSearch = { q?: string; environment?: string; type?: 'application' | 'database'; sort?: 'name' }

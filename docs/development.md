@@ -906,3 +906,29 @@ keyboard and touch. Values in the dialog wrap unbroken strings and remain
 selectable if clipboard access fails. Escape restores trigger focus. Mobile
 scrolling remains within the labelled, keyboard-focusable table region.
 Regression coverage: `apps/web/e2e/table-long-text.spec.ts` and `tables.spec.ts`.
+
+### Deployment context in Activity
+
+Activity adds service, project/environment, trigger and version metadata to
+permitted service events. Migration 0052 links new queued/succeeded/failed audit
+events to the exact deployment in the same transaction. Existing audit rows are
+not heuristically matched to a deployment: they can show a live permitted service,
+but version/trigger/deployment links remain unavailable without an exact link.
+Deletion clears the deployment FK and retains the basic audit record.
+
+Project, service and activity-type filters share the existing organization/user
+scope. Service names and deployment metadata require live
+`ferrix_service_permission`; existing lifecycle events for an inaccessible service
+are excluded, including filter options and search. Members retain the existing
+own-activity restriction. Platform administration alone does not override service
+membership/assignment checks. Cross-organization links ask the reader to switch
+organization before opening. No environment values, credentials or logs are
+included in Activity responses.
+
+`/services/{id}/deployments?deployment=<uuid>` returns the latest 30 entries plus
+the selected historical revision, only from that authorized service. Activity
+links use `/projects/{project}/services/{service}?tab=deployments&deployment=…`
+to open its progress directly. Missing/removed revisions have an explicit message.
+Permission tests are in the PostgreSQL user/organization management integration;
+UI filters, refresh, legacy records and exact-revision navigation are covered by
+`apps/web/e2e/activity.spec.ts`.

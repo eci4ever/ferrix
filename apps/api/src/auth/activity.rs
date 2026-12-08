@@ -17,6 +17,9 @@ pub(super) struct Search {
     q: String,
     organization_id: Option<Uuid>,
     user_id: Option<Uuid>,
+    project_id: Option<Uuid>,
+    service_id: Option<Uuid>,
+    action: Option<String>,
     #[serde(default)]
     page: u32,
 }
@@ -25,7 +28,10 @@ pub(super) async fn list(
     id: Identity,
     Query(query): Query<Search>,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
-    if query.q.chars().count() > 120 || query.page > 100_000 {
+    if query.q.chars().count() > 120
+        || query.page > 100_000
+        || query.action.as_ref().is_some_and(|value| value.len() > 160)
+    {
         return Err(bad("Search is limited to 120 characters and 100000 pages."));
     }
     let platform = id.system_role == "admin";
@@ -52,16 +58,37 @@ pub(super) async fn list(
     };
     // One statement gives count and page the same snapshot, including empty/out-of-range pages.
     let result: Value=sqlx::query_scalar(r#"WITH visible AS (
-      SELECT id,actor_id AS user_id,COALESCE(actor_name,'Deleted or unknown user') AS user_name,
-      organization_ref AS organization_id,COALESCE(organization_name,'Deleted or unknown organization') AS organization_name,
-      action,outcome,target_id,created_at FROM auth_audit
-      WHERE ($3 OR organization_ref=$6) AND ($3 OR $7 OR actor_id=$8)
-      AND ($3 OR (action NOT LIKE 'admin.%' AND action NOT LIKE 'platform.%'))
+      SELECT aa.id,aa.actor_id AS user_id,COALESCE(aa.actor_name,'Deleted or unknown user') AS user_name,
+      aa.organization_ref AS organization_id,COALESCE(aa.organization_name,'Deleted or unknown organization') AS organization_name,
+      aa.action,aa.outcome,aa.target_id,aa.created_at,
+      a.id AS service_id,a.name AS service_name,p.id AS project_id,p.name AS project_name,e.name AS environment_name,
+      d.id AS deployment_id,d.trigger_kind,d.trigger_sender,d.requested_by_key_name AS api_key_name,
+      d.source_repository,d.source_branch,d.git_commit,d.image,d.source_archive_sha256,d.rollback_of
+      FROM auth_audit aa
+      LEFT JOIN applications a ON a.id=aa.target_id AND ferrix_service_permission($8,aa.organization_ref,a.id) IS NOT NULL
+      LEFT JOIN environments e ON e.id=a.environment_id
+      LEFT JOIN projects p ON p.id=e.project_id AND p.organization_id=aa.organization_ref
+      LEFT JOIN deployments d ON d.id=aa.deployment_id AND d.application_id=a.id
+      WHERE ($3 OR aa.organization_ref=$6) AND ($3 OR $7 OR aa.actor_id=$8)
+      AND ($3 OR (aa.action NOT LIKE 'admin.%' AND aa.action NOT LIKE 'platform.%'))
+      AND (aa.action NOT LIKE 'deployment.%' OR a.id IS NOT NULL OR NOT EXISTS(SELECT 1 FROM applications hidden WHERE hidden.id=aa.target_id))
     ), scoped AS (SELECT * FROM visible WHERE ($1::uuid IS NULL OR organization_id=$1) AND ($2::uuid IS NULL OR user_id=$2)
-      AND ($4='' OR position(lower($4) in lower(action||' '||COALESCE(user_name,'')||' '||COALESCE(organization_name,'')||' '||COALESCE(target_id::text,'')))>0)
-    ), paged AS (SELECT * FROM scoped ORDER BY created_at DESC,id DESC LIMIT 25 OFFSET $5)
-    SELECT json_build_object('items',COALESCE((SELECT json_agg(paged ORDER BY created_at DESC,id DESC) FROM paged),'[]'::json),'total',(SELECT count(*) FROM scoped),'users',COALESCE((SELECT json_agg(v) FROM (SELECT DISTINCT ON(user_id) user_id AS id,user_name AS name FROM visible WHERE user_id IS NOT NULL AND ($1::uuid IS NULL OR organization_id=$1) ORDER BY user_id,created_at DESC,id DESC LIMIT 500) v),'[]'::json),'organizations',COALESCE((SELECT json_agg(v) FROM (SELECT DISTINCT ON(organization_id) organization_id AS id,organization_name AS name FROM visible WHERE organization_id IS NOT NULL ORDER BY organization_id,created_at DESC,id DESC LIMIT 500) v),'[]'::json))::jsonb"#)
-      .bind(org).bind(user).bind(platform).bind(query.q.trim()).bind(i64::from(query.page)*25).bind(id.organization_id).bind(manager).bind(id.user_id).fetch_one(&state.pool).await?;
+      AND ($9::uuid IS NULL OR project_id=$9) AND ($10::uuid IS NULL OR service_id=$10) AND ($11::text IS NULL OR action=$11)
+      AND ($4='' OR position(lower($4) in lower(concat_ws(' ',action,user_name,organization_name,target_id::text,service_name,project_name,environment_name,trigger_kind,trigger_sender,api_key_name,source_repository,source_branch,git_commit,image)))>0)
+    ), paged AS (SELECT * FROM scoped ORDER BY created_at DESC,id DESC LIMIT 25 OFFSET $5), options AS (
+      SELECT * FROM visible WHERE ($1::uuid IS NULL OR organization_id=$1)
+    )
+    SELECT json_build_object(
+      'items',COALESCE((SELECT json_agg(paged ORDER BY created_at DESC,id DESC) FROM paged),'[]'::json),
+      'total',(SELECT count(*) FROM scoped),
+      'users',COALESCE((SELECT json_agg(v) FROM (SELECT DISTINCT ON(user_id) user_id AS id,user_name AS name FROM options WHERE user_id IS NOT NULL ORDER BY user_id,created_at DESC,id DESC LIMIT 500) v),'[]'::json),
+      'organizations',COALESCE((SELECT json_agg(v) FROM (SELECT DISTINCT ON(organization_id) organization_id AS id,organization_name AS name FROM visible WHERE organization_id IS NOT NULL ORDER BY organization_id,created_at DESC,id DESC LIMIT 500) v),'[]'::json),
+      'projects',COALESCE((SELECT json_agg(v) FROM (SELECT DISTINCT project_id AS id,project_name AS name FROM options WHERE project_id IS NOT NULL ORDER BY name,id LIMIT 500) v),'[]'::json),
+      'services',COALESCE((SELECT json_agg(v) FROM (SELECT DISTINCT service_id AS id,service_name AS name FROM options WHERE service_id IS NOT NULL AND ($9::uuid IS NULL OR project_id=$9) ORDER BY name,id LIMIT 500) v),'[]'::json),
+      'actions',COALESCE((SELECT json_agg(v.action) FROM (SELECT DISTINCT action FROM options ORDER BY action LIMIT 500) v),'[]'::json)
+    )::jsonb"#)
+      .bind(org).bind(user).bind(platform).bind(query.q.trim()).bind(i64::from(query.page)*25).bind(id.organization_id).bind(manager).bind(id.user_id)
+      .bind(query.project_id).bind(query.service_id).bind(query.action).fetch_one(&state.pool).await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
 }
 

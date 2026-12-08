@@ -275,12 +275,12 @@ const serviceRoute = createRoute({
     const { projectId, serviceId } = serviceRoute.useParams()
     const { account } = rootRoute.useLoaderData()
     const refreshVersion = useContext(WorkspaceRefresh)
-    const { tab } = serviceRoute.useSearch()
+    const { tab, deployment } = serviceRoute.useSearch()
     const navigate = serviceRoute.useNavigate()
     const setTab = useCallback((tab: string) => {
       void navigate({ replace: true, resetScroll: false, search: serviceTabSearch({ tab }) })
     }, [navigate])
-    return <ServiceWorkspace key={`${account.data?.organization_id}:${serviceId}`} projectId={projectId} serviceId={serviceId} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} refreshVersion={refreshVersion} tab={tab ?? 'general'} setTab={setTab} />
+    return <ServiceWorkspace key={`${account.data?.organization_id}:${serviceId}`} projectId={projectId} serviceId={serviceId} deploymentId={deployment} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} refreshVersion={refreshVersion} tab={tab ?? 'general'} setTab={setTab} />
   },
 })
 const monitoringRoute = createRoute({
