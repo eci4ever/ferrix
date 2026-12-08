@@ -217,3 +217,17 @@ test('permission changes replace cached listings and manager actions', async ({ 
   expect(data.reads.projects).toBeGreaterThan(before)
   expect(data.errors).toEqual([])
 })
+
+test('Refresh stays busy until all active reads settle after a sibling failure', async ({ page }) => {
+  const data = await workspace(page)
+  await page.goto('/dashboard')
+  await expect(page.getByText('11', { exact: true })).toBeVisible()
+  data.delayProjects(); data.failSummary(true)
+  const refresh = page.getByRole('button', { name: 'Refresh workspace', exact: true })
+  await refresh.click()
+  await expect(page.getByText('Summary unavailable. Use Refresh to retry.', { exact: true })).toBeVisible()
+  await expect(refresh).toBeDisabled()
+  data.releaseProjects()
+  await expect(refresh).toBeEnabled()
+  await expect(page.getByText('Refresh failed. Please try again.', { exact: true })).toBeVisible()
+})

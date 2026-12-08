@@ -34,8 +34,20 @@ export function createWorkspaceCache(identity: CacheIdentity) {
       if (!active || signal.aborted || started !== generation) throw new CancelledError({ silent: true })
       return value
     },
-    invalidate(refetchType: 'active' | 'none' = 'active') {
-      return active ? client.invalidateQueries({ queryKey: key, refetchType }, { throwOnError: true }) : Promise.resolve()
+    async invalidate(refetchType: 'active' | 'none' = 'active') {
+      if (!active) return
+      const started = generation
+      await client.invalidateQueries({ queryKey: key, refetchType: 'none' })
+      if (refetchType === 'none' || !active || started !== generation) return
+      // QueryClient's multi-query refetch rejects on the first error. Await
+      // each exact active query so a failed sibling cannot end Refresh early.
+      const queries = client.getQueryCache().findAll({ queryKey: key, type: 'active' })
+      const results = await Promise.allSettled(queries.map(query => client.refetchQueries(
+        { queryKey: query.queryKey, exact: true, type: 'active' }, { throwOnError: true },
+      )))
+      if (!active || started !== generation) return
+      const failure = results.find(result => result.status === 'rejected')
+      if (failure?.status === 'rejected') throw failure.reason
     },
   }
 }

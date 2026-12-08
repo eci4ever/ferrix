@@ -64,3 +64,23 @@ test('refresh waits for active queries and propagates refetch failures without r
   assert.equal(reads, 3)
   unsubscribe(); await cache.suspend()
 })
+
+test('refresh waits for a pending sibling query even when another fails immediately', async t => {
+  const cache = createWorkspaceCache(identity)
+  let held = null, fail = false
+  const project = options(cache, async () => held ? held.promise : ['initial'])
+  const summary = { queryKey: [...cache.key, 'home-summary'], queryFn: ({ signal }) => cache.read(signal, async () => { if (fail) throw new Error('Summary failed'); return { projects: 1 } }) }
+  const projectObserver = new QueryObserver(cache.client, project)
+  const summaryObserver = new QueryObserver(cache.client, summary)
+  const stopProject = projectObserver.subscribe(() => {}), stopSummary = summaryObserver.subscribe(() => {})
+  t.after(async () => { held?.resolve(['cleanup']); stopProject(); stopSummary(); await cache.suspend() })
+  await Promise.all([cache.client.fetchQuery(project), cache.client.fetchQuery(summary)])
+  held = deferred(); fail = true
+  let completed = false
+  const refresh = cache.invalidate().then(() => { completed = true; return null }, error => { completed = true; return error })
+  await tick()
+  assert.equal(completed, false, 'Refresh finished before the pending project query settled')
+  held.resolve(['updated'])
+  assert.match((await refresh).message, /Summary failed/)
+  assert.deepEqual(cache.client.getQueryData(project.queryKey), ['updated'])
+})
