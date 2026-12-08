@@ -2741,6 +2741,136 @@ async fn check_activity(app: &axum::Router, pool: &sqlx::PgPool) {
             .1["total"],
         0
     );
+    // Exact deployment context respects live service permission, including filter options.
+    let project = uuid::Uuid::new_v4();
+    let environment = uuid::Uuid::new_v4();
+    let service = uuid::Uuid::new_v4();
+    let hidden_service = uuid::Uuid::new_v4();
+    sqlx::query("UPDATE auth_organizations SET restrict_member_resources=true WHERE id=$1")
+        .bind(a)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO projects(id,name,organization_id) VALUES($1,'Crypto project',$2)")
+        .bind(project)
+        .bind(a)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO environments(id,project_id,name) VALUES($1,$2,'staging')")
+        .bind(environment)
+        .bind(project)
+        .execute(pool)
+        .await
+        .unwrap();
+    for (sid, name) in [(service, "Crypto app"), (hidden_service, "Private service")] {
+        sqlx::query("INSERT INTO applications(id,environment_id,name,image,container_port) VALUES($1,$2,$3,'nginx',80)").bind(sid).bind(environment).bind(name).execute(pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO service_assignments(service_id,user_id,organization_id,permission) VALUES($1,$2,$3,'viewer')").bind(service).bind(actors[3].0).bind(a).execute(pool).await.unwrap();
+    let deployment = uuid::Uuid::new_v4();
+    let hidden_deployment = uuid::Uuid::new_v4();
+    for (did, sid) in [(deployment, service), (hidden_deployment, hidden_service)] {
+        sqlx::query("INSERT INTO deployments(id,application_id,requested_by,requested_by_name,image,container_port,status,trigger_kind,trigger_sender,source_repository,source_branch,git_commit,logs) VALUES($1,$2,$3,'Audit user 4','nginx:test',80,'queued','webhook','octocat','owner/crypto','main',$4,'SECRET_LOG_MUST_NOT_LEAK')").bind(did).bind(sid).bind(actors[3].0).bind("a".repeat(40)).execute(pool).await.unwrap();
+        sqlx::query("UPDATE deployments SET status='succeeded' WHERE id=$1")
+            .bind(did)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    let url = format!("{base}?project_id={project}&action=deployment.succeeded");
+    let result = get(app, &url, &actors[3].1).await;
+    assert_eq!(result.0, StatusCode::OK);
+    assert_eq!(result.1["total"], 1);
+    let row = &result.1["items"][0];
+    assert_eq!(row["service_name"], "Crypto app");
+    assert_eq!(row["project_name"], "Crypto project");
+    assert_eq!(row["environment_name"], "staging");
+    assert_eq!(row["deployment_id"], deployment.to_string());
+    assert_eq!(row["trigger_sender"], "octocat");
+    assert_eq!(row["git_commit"], "a".repeat(40));
+    assert!(!result.1.to_string().contains("Private service"));
+    assert!(!result.1.to_string().contains("SECRET_LOG"));
+    assert_eq!(get(app, &url, &actors[1].1).await.1["total"], 2);
+    assert_eq!(
+        get(
+            app,
+            &format!("{base}?service_id={hidden_service}"),
+            &actors[3].1
+        )
+        .await
+        .1["total"],
+        0
+    );
+    assert_eq!(
+        get(
+            app,
+            &format!("{base}?service_id={service}&q=octocat"),
+            &actors[3].1
+        )
+        .await
+        .1["total"],
+        2
+    );
+    // Old selected revisions are included without allowing a different service's history.
+    sqlx::query("INSERT INTO deployments(id,application_id,requested_by,image,container_port,status) SELECT gen_random_uuid(),$1,$2,'nginx',80,'failed' FROM generate_series(1,31)")
+        .bind(service).bind(actors[1].0).execute(pool).await.unwrap();
+    let history_url = format!("/api/v1/services/{service}/deployments?deployment={deployment}");
+    let history = get(app, &history_url, &actors[3].1).await;
+    assert_eq!(history.0, StatusCode::OK);
+    assert_eq!(history.1.as_array().unwrap().len(), 31);
+    assert!(
+        history
+            .1
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == deployment.to_string())
+    );
+    let wrong = get(
+        app,
+        &format!("/api/v1/services/{service}/deployments?deployment={hidden_deployment}"),
+        &actors[3].1,
+    )
+    .await;
+    assert!(
+        !wrong
+            .1
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == hidden_deployment.to_string())
+    );
+    sqlx::query("DELETE FROM service_assignments WHERE service_id=$1")
+        .bind(service)
+        .execute(pool)
+        .await
+        .unwrap();
+    let revoked = get(app, &url, &actors[3].1).await.1;
+    assert_eq!(revoked["total"], 0);
+    assert_eq!(
+        get(app, &history_url, &actors[3].1).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(!revoked.to_string().contains("Crypto app"));
+    sqlx::query("DELETE FROM projects WHERE id=$1")
+        .bind(project)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(
+        get(
+            app,
+            &format!("{base}?action=deployment.succeeded"),
+            &actors[1].1
+        )
+        .await
+        .1["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["action"] == "deployment.succeeded" && row["deployment_id"].is_null())
+    );
+
     // Pagination and deletion preserve historical identities, even after FKs become NULL.
     sqlx::query("INSERT INTO auth_audit(id,user_id,organization_id,action) SELECT gen_random_uuid(),$1,$2,'audit.page' FROM generate_series(1,30)").bind(actors[4].0).bind(b).execute(pool).await.unwrap();
     assert_eq!(
@@ -2793,9 +2923,13 @@ async fn check_activity(app: &axum::Router, pool: &sqlx::PgPool) {
         .execute(pool)
         .await
         .unwrap();
-    let lifecycle = get(app, &format!("{base}?q=deployment."), &actors[0].1)
-        .await
-        .1;
+    let lifecycle = get(
+        app,
+        &format!("{base}?service_id={service}&q=deployment."),
+        &actors[1].1,
+    )
+    .await
+    .1;
     assert_eq!(lifecycle["total"], 2);
     assert!(
         lifecycle["items"]
@@ -2808,9 +2942,13 @@ async fn check_activity(app: &axum::Router, pool: &sqlx::PgPool) {
     sqlx::query("INSERT INTO deployments(id,application_id,image,container_port) VALUES($1,$2,'nginx:alpine',80)").bind(uuid::Uuid::new_v4()).bind(service).execute(&mut *tx).await.unwrap();
     tx.rollback().await.unwrap();
     assert_eq!(
-        get(app, &format!("{base}?q=deployment."), &actors[0].1)
-            .await
-            .1["total"],
+        get(
+            app,
+            &format!("{base}?service_id={service}&q=deployment."),
+            &actors[1].1
+        )
+        .await
+        .1["total"],
         2
     );
     pool.execute("CREATE FUNCTION reject_audit_fixture() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit unavailable'; END $$; CREATE TRIGGER reject_audit_fixture BEFORE INSERT ON auth_audit FOR EACH ROW EXECUTE FUNCTION reject_audit_fixture()").await.unwrap();

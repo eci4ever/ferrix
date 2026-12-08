@@ -583,13 +583,18 @@ async fn rollback(
         Json(json!({"id":deployment,"status":"queued"})),
     ))
 }
+#[derive(serde::Deserialize)]
+struct HistorySearch {
+    deployment: Option<Uuid>,
+}
 async fn history(
     State(state): State<AppState>,
     id: Identity,
     Path(app): Path<Uuid>,
+    axum::extract::Query(query): axum::extract::Query<HistorySearch>,
 ) -> Result<Json<Vec<Deployment>>, ApiError> {
     app_access(&state, &id, app).await?;
-    Ok(Json(sqlx::query_as("SELECT scan_status,scan_summary,id,application_id,image,container_port,status,logs,container_id,image_id,rollback_of,source_repository,source_branch,git_commit,source_archive_sha256,trigger_kind,trigger_sender,requested_by,requested_by_name,requested_by_key_id,requested_by_key_name,created_at,started_at,finished_at FROM deployments WHERE application_id=$1 ORDER BY created_at DESC,id DESC LIMIT 30").bind(app).fetch_all(&state.pool).await?))
+    Ok(Json(sqlx::query_as("SELECT scan_status,scan_summary,id,application_id,image,container_port,status,logs,container_id,image_id,rollback_of,source_repository,source_branch,git_commit,source_archive_sha256,trigger_kind,trigger_sender,requested_by,requested_by_name,requested_by_key_id,requested_by_key_name,created_at,started_at,finished_at FROM deployments WHERE application_id=$1 AND (id=$2 OR id IN (SELECT id FROM deployments WHERE application_id=$1 ORDER BY created_at DESC,id DESC LIMIT 30)) ORDER BY created_at DESC,id DESC").bind(app).bind(query.deployment).fetch_all(&state.pool).await?))
 }
 async fn runtime(
     State(state): State<AppState>,
