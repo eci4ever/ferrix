@@ -13,7 +13,7 @@ use uuid::Uuid;
 pub(super) fn equal(a: &[u8], b: &[u8]) -> bool {
     bool::from(a.ct_eq(b))
 }
-fn encrypt(state: &AppState, user: Uuid, plain: &[u8]) -> Result<Vec<u8>, ApiError> {
+pub(super) fn encrypt(state: &AppState, user: Uuid, plain: &[u8]) -> Result<Vec<u8>, ApiError> {
     let mut nonce = [0u8; 24];
     rand::rngs::OsRng.fill_bytes(&mut nonce);
     let cipher = XChaCha20Poly1305::new((&state.auth.key).into());
@@ -28,7 +28,7 @@ fn encrypt(state: &AppState, user: Uuid, plain: &[u8]) -> Result<Vec<u8>, ApiErr
         .map_err(|_| internal())?;
     Ok([nonce.to_vec(), ciphertext].concat())
 }
-fn decrypt(state: &AppState, user: Uuid, data: &[u8]) -> Result<Vec<u8>, ApiError> {
+pub(super) fn decrypt(state: &AppState, user: Uuid, data: &[u8]) -> Result<Vec<u8>, ApiError> {
     if data.len() < 40 {
         return Err(internal());
     }

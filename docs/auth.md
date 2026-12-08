@@ -96,7 +96,9 @@ The ignored integration test creates and removes an isolated schema in the speci
 
 Implemented: first owner, invitation-only additional accounts, system administration, fixed owner/admin/member organization roles, active organization, password login, TOTP/recovery codes, session and credential management.
 
-Not included: OAuth/social login, passkeys/WebAuthn, SSO/SCIM, custom dynamic roles, automatic email delivery/verification, impersonation, self-service account deletion and custom roles. These require separate workflows; no stub or bypass endpoint pretends to support them.
+Google and GitHub social login require invitation-created accounts and explicit linking after recent password verification; see [social login](social-login.md).
+
+Not included: passkeys/WebAuthn, SSO/SCIM, dynamic roles, email ownership verification, impersonation and self-service account deletion. These require separate workflows; no stub or bypass endpoint pretends to support them.
 
 Reference configuration reviewed: [Dokploy auth.ts on canary](https://github.com/Dokploy/dokploy/blob/canary/packages/server/src/lib/auth.ts), [Better Auth organization plugin](https://better-auth.com/docs/plugins/organization), [admin plugin](https://better-auth.com/docs/plugins/admin), and [OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html). Dokploy uses bcrypt; Ferrix uses Argon2id. Dokploy self-hosted configuration disables Secure cookies; Ferrix instead requires them for HTTPS origins. The 30-day absolute session cap is an additional Ferrix control.
 

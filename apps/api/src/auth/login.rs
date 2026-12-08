@@ -38,9 +38,19 @@ pub(super) async fn begin(
     password_hash: &str,
     factor: &[u8],
 ) -> Result<Response, ApiError> {
+    begin_with_method(tx, state, user, password_hash, factor, "password").await
+}
+pub(super) async fn begin_with_method(
+    tx: &mut sqlx::PgConnection,
+    state: &AppState,
+    user: Uuid,
+    password_hash: &str,
+    factor: &[u8],
+    auth_method: &str,
+) -> Result<Response, ApiError> {
     let value = token();
-    sqlx::query("INSERT INTO auth_login_challenges(token_hash,user_id,credential_hash,factor_hash) VALUES($1,$2,$3,$4)")
-        .bind(digest(&value)).bind(user).bind(digest(password_hash)).bind(digest(&hex::encode(factor)))
+    sqlx::query("INSERT INTO auth_login_challenges(token_hash,user_id,credential_hash,factor_hash,auth_method) VALUES($1,$2,$3,$4,$5)")
+        .bind(digest(&value)).bind(user).bind(digest(password_hash)).bind(digest(&hex::encode(factor))).bind(auth_method)
         .execute(tx).await?;
     let mut response =
         Json(serde_json::json!({"two_factor_required":true,"expires_in_seconds":300}))
@@ -77,10 +87,11 @@ pub async fn verify(
     accounts::throttle(&state.pool, &format!("mfa-login:{user}"), 10).await?;
     let mut tx = state.pool.begin().await?;
     // Lock the proof first so concurrent submissions can consume it only once.
-    let challenge: Option<(Uuid, String, String, i32, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT user_id,credential_hash,factor_hash,attempts,expires_at FROM auth_login_challenges WHERE token_hash=$1 FOR UPDATE")
+    let challenge: Option<(Uuid, String, String, i32, DateTime<Utc>, String)> = sqlx::query_as(
+        "SELECT user_id,credential_hash,factor_hash,attempts,expires_at,auth_method FROM auth_login_challenges WHERE token_hash=$1 FOR UPDATE")
         .bind(&hash).fetch_optional(&mut *tx).await?;
-    let (user, credential, factor, attempts, deadline) = challenge.ok_or_else(expired)?;
+    let (user, credential, factor, attempts, deadline, auth_method) =
+        challenge.ok_or_else(expired)?;
     if deadline <= Utc::now() || attempts >= 5 {
         return Err(expired());
     }
@@ -117,6 +128,10 @@ pub async fn verify(
         .execute(&mut *tx)
         .await?;
     let session = sessions::issue(&mut tx, user, org, &headers).await?;
+    if auth_method != "password" {
+        social::mark_session(&mut tx, &session, &auth_method).await?;
+        log(&mut tx, user, org, &format!("{auth_method}.authenticated")).await?;
+    }
     tx.commit().await?;
     Ok(sessions::signed_in(&state, &session))
 }

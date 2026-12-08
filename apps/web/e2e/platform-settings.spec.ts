@@ -8,7 +8,7 @@ async function workspace(page: Page, system = 'admin', role = 'owner') {
   const config = {
     timezone: { revision: 0, timezone: '', effective_timezone: 'UTC' },
     email: { revision: 0, provider: 'smtp', resend_api_key_configured: false, host: '', port: 587, security: 'starttls', username: '', from_address: '', from_name: '', password_configured: false },
-    social: { revision: 0, google_client_id: '', github_client_id: '', google_client_secret_configured: false, github_client_secret_configured: false },
+    social: { revision: 0, google_enabled: false, github_enabled: false, google_callback_url: 'https://ferrix.example/api/v1/auth/social/google/callback', github_callback_url: 'https://ferrix.example/api/v1/auth/social/github/callback', google_javascript_origin: 'https://ferrix.example', google_client_id: '', github_client_id: '', google_client_secret_configured: false, github_client_secret_configured: false },
     timezones: ['UTC', 'Asia/Kuala_Lumpur'],
   }
   await page.route('**/api/v1/**', route => {
@@ -122,11 +122,17 @@ test('Platform settings saves timezone and configuration without exposing saved 
   await page.getByRole('button', { name: 'Save email settings', exact: true }).click()
   await expect(page.getByLabel('Remove saved resend api key', { exact: true })).toHaveCount(0)
   await page.getByRole('tab', { name: 'Social Login', exact: true }).click()
-  await expect(page.getByText(/OAuth is not active yet/)).toBeVisible()
-  await page.getByLabel('Google client ID', { exact: true }).fill('google-client')
+  await expect(page.getByText(/Registration remains invitation-only/)).toBeVisible()
+  await expect(page.getByLabel('Google redirect URI', { exact: true })).toHaveValue('https://ferrix.example/api/v1/auth/social/google/callback')
+  await expect(page.getByLabel('GitHub callback URL', { exact: true })).toHaveAttribute('readonly', '')
+  await page.getByLabel('Enable Google login', { exact: true }).check()
+  await page.getByLabel('Google client ID', { exact: true }).fill('test.apps.googleusercontent.com')
   await page.getByLabel('Google client secret', { exact: true }).fill('disposable-google')
   await page.getByRole('button', { name: 'Save social login settings', exact: true }).click()
   await expect(page.getByLabel('Google client secret', { exact: true })).toHaveValue('')
+  expect(posted.at(-1)?.values.google_enabled).toBe(true)
+  expect(posted.at(-1)?.values.github_enabled).toBe(false)
+  expect(posted.at(-1)?.values).not.toHaveProperty('google_callback_url')
   await page.getByRole('button', { name: 'Refresh workspace', exact: true }).click()
   await expect(page.getByRole('tab', { name: 'Social Login', exact: true })).toHaveAttribute('aria-selected', 'true')
   for (const width of [320, 390, 1440]) {

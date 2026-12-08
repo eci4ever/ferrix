@@ -26,6 +26,7 @@ const TARGETS: &[(&str, &str, &str, &str)] = &[
     ),
     ("auth_throttles", "key", "reset_at", "true"),
     ("auth_api_key_requests", "id", "expires_at", "true"),
+    ("auth_social_flows", "id", "expires_at", "true"),
     ("auth_login_challenges", "token_hash", "expires_at", "true"),
     ("auth_password_resets", "user_id", "expires_at", "true"),
     ("auth_mfa", "user_id", "pending_expires_at", "NOT enabled"),
