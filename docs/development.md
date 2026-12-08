@@ -868,8 +868,8 @@ key as part of its encrypted control-plane backup.
 
 Support → Documentation (`/documentation`) is available to every signed-in role.
 The sidebar entry stays above the account menu and version; page search also
-includes it. Six guides cover setup, deployment, configuration, operations,
-users/organizations and troubleshooting. Search matches all entered words against
+includes it. Seven guides cover setup, deployment, configuration, operations,
+users/organizations, API keys/automation and troubleshooting. Search matches all entered words against
 titles and guide contents without case sensitivity. It performs no API writes.
 Guides describe role restrictions rather than granting additional permissions.
 
@@ -932,3 +932,8 @@ to open its progress directly. Missing/removed revisions have an explicit messag
 Permission tests are in the PostgreSQL user/organization management integration;
 UI filters, refresh, legacy records and exact-revision navigation are covered by
 `apps/web/e2e/activity.spec.ts`.
+
+Documentation search also indexes guide keywords, code samples and reference tables.
+The API keys guide at `/documentation?topic=api-keys` contains project scope,
+permissions, safe Bearer usage, agent workflow, expiry/revocation and HTTP error
+reference. Keep it aligned with `docs/api-keys.md` and the server key policy.

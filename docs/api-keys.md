@@ -6,7 +6,7 @@ browser's currently selected organization. Create a separate key per AI agent.
 
 ## Create and use a key
 
-Open **API keys** in the sidebar, choose a name, project access, expiry and permissions, then
+Open **Account menu → API Keys**, choose a name, project access, expiry and permissions, then
 save the credential shown once. Creation and revocation require browser login
 and identity verification within the last 15 minutes; use Security to verify
 password and TOTP if prompted. Store the key in the agent's secret store as
