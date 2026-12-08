@@ -27,7 +27,7 @@ for (const identity of [
     await expect(navigation.getByText('Support', { exact: true })).toBeVisible()
     await expect(navigation.getByRole('link', { name: 'Documentation', exact: true })).toBeVisible()
     const topics = page.getByRole('navigation', { name: 'Documentation topics' })
-    await expect(topics.getByRole('button')).toHaveCount(6)
+    await expect(topics.getByRole('button')).toHaveCount(7)
     await expect(page.getByRole('article', { name: 'Getting started' })).toBeVisible()
     await topics.getByRole('button', { name: 'Deployment', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Connect GitHub', exact: true })).toBeVisible()
@@ -42,7 +42,7 @@ for (const identity of [
     await search.fill('no-matching-topic-123')
     await expect(page.getByText('No topics found', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Clear search', exact: true }).click()
-    await expect(topics.getByRole('button')).toHaveCount(6)
+    await expect(topics.getByRole('button')).toHaveCount(7)
     await page.setViewportSize({ width: 390, height: 844 })
     await expect(page.getByRole('heading', { name: 'Documentation', exact: true })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
@@ -70,4 +70,41 @@ test('documentation topic links survive reload and unknown topics fall back safe
   await expect(page.getByRole('heading', { name: 'Application runtime details', exact: true })).toBeVisible()
   await page.goto('/documentation?topic=unknown')
   await expect(page.getByRole('article', { name: 'Getting started', exact: true })).toBeVisible()
+})
+
+test('API key guidance is searchable by aliases and opens from the key page', async ({ page }) => {
+  const writes: string[] = []
+  await page.route('**/api/v1/**', route => {
+    if (route.request().method() !== 'GET') writes.push(route.request().url())
+    const path = new URL(route.request().url()).pathname.replace('/api/v1', '')
+    const responses: Record<string, unknown> = {
+      '/auth/session': { user_id: 'reader', name: 'Reader', role: 'member', system_role: 'user', organization_id: 'org', organization_name: 'Lab' },
+      '/auth/profile': {}, '/auth/setup': { setup_required: false }, '/auth/organizations': [],
+      '/status': { version: 'test', database: true, docker: true },
+      '/auth/api-keys': { keys: [], projects: [], allowed_scopes: ['read'] },
+    }
+    return route.fulfill({ json: responses[path] ?? {} })
+  })
+  await page.goto('/documentation')
+  const search = page.getByRole('searchbox', { name: 'Search documentation' })
+  for (const term of ['API key', 'apikey', 'kunci api', 'Bearer', 'secrets:read', '429']) {
+    await search.fill(term)
+    await expect(page.getByRole('navigation', { name: 'Documentation topics' }).getByRole('button', { name: 'API keys & Automation', exact: true })).toBeVisible()
+  }
+  await search.fill('')
+  await page.getByRole('button', { name: 'API keys & Automation', exact: true }).click()
+  await expect(page).toHaveURL(/topic=api-keys/)
+  await expect(page.getByRole('table', { name: 'API key permissions', exact: true })).toContainText('secrets:read')
+  await expect(page.getByText('curl --fail-with-body', { exact: false })).toContainText('Authorization: Bearer $FERRIX_API_KEY')
+  await page.getByRole('link', { name: 'Manage API keys', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'API keys', exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'API key guide', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Create an API key', exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('article', { name: 'API keys & Automation', exact: true })).toBeVisible()
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+  expect(writes).toEqual([])
 })
