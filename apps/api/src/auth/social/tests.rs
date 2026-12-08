@@ -39,6 +39,35 @@ fn google_requires_signature_issuer_audience_nonce_and_verified_email() {
         changed[field] = value;
         assert!(!check(&changed), "accepted {field}");
     }
+    for field in [
+        "exp",
+        "iss",
+        "aud",
+        "sub",
+        "iat",
+        "nonce",
+        "email",
+        "email_verified",
+    ] {
+        let mut missing = claims.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(!check(&missing), "accepted missing {field}");
+    }
+    for field in ["iss", "aud"] {
+        for value in [Value::Null, json!(123), json!(true), json!({}), json!([])] {
+            let mut malformed = claims.clone();
+            malformed[field] = value;
+            assert!(!check(&malformed), "accepted malformed {field}");
+        }
+    }
+    let mut issuer_array = claims.clone();
+    issuer_array["iss"] = json!(["https://accounts.google.com"]);
+    assert!(!check(&issuer_array));
+    let mut audiences = claims.clone();
+    audiences["aud"] = json!(["test-client", "another-client"]);
+    assert!(!check(&audiences));
+    audiences["azp"] = json!("test-client");
+    assert!(check(&audiences));
     let token = jsonwebtoken::encode(
         &jsonwebtoken::Header::new(Algorithm::HS256),
         &claims,
@@ -645,5 +674,54 @@ async fn postgres_social_role_isolation_expiry_and_config_validation() {
             .await
             .unwrap();
     assert!(other_link);
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires current user's PostgreSQL"]
+async fn postgres_social_callback_needs_only_one_pool_connection() {
+    let f = Fixture::new().await;
+    configure(&f).await;
+    let namespace = f.schema.clone();
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_millis(250))
+        .after_connect(move |connection, _| {
+            let query = format!("SET search_path TO {namespace}");
+            Box::pin(async move {
+                sqlx::query(&query).execute(connection).await?;
+                Ok(())
+            })
+        })
+        .connect(&std::env::var("FERRIX_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let mut state = f.state.clone();
+    state.pool = pool;
+    for provider in [Provider::Google, Provider::Github] {
+        let (link, browser) = flow(&f, provider, true).await;
+        let linked = finish(
+            &state,
+            &browser,
+            provider,
+            &link,
+            &identity("single-connection"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(linked.status(), StatusCode::SEE_OTHER);
+        let (login, browser) = flow(&f, provider, false).await;
+        let signed_in = finish(
+            &state,
+            &browser,
+            provider,
+            &login,
+            &identity("single-connection"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(signed_in.status(), StatusCode::SEE_OTHER);
+    }
+    state.pool.close().await;
     f.finish().await;
 }

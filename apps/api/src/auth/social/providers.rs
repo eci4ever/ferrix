@@ -7,6 +7,8 @@ pub(super) struct VerifiedAccount {
 }
 #[derive(Clone, Deserialize)]
 struct GoogleClaims {
+    #[serde(rename = "iss")]
+    _issuer: String,
     sub: String,
     email: String,
     email_verified: bool,
@@ -30,6 +32,7 @@ pub(super) fn validate_token(
         .find(header.kid.as_deref().ok_or_else(invalid)?)
         .ok_or_else(invalid)?;
     let mut validation = Validation::new(Algorithm::RS256);
+    validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
     validation.set_audience(&[client]);
     validation.set_issuer(&["https://accounts.google.com", "accounts.google.com"]);
     validation.leeway = 30;

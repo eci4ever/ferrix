@@ -321,6 +321,10 @@ async fn finish(
     flow: &Flow,
     claims: &VerifiedAccount,
 ) -> Result<Response, ApiError> {
+    // Resolve before taking a transaction: callbacks must not need a second pool
+    // connection while holding the shared administration lock. Linking authority
+    // is rechecked on this transaction after acquiring the lock below.
+    let browser_identity = sessions::resolve(state, headers).await.ok();
     let mut tx = state.pool.begin().await?;
     management::lock(&mut tx).await?;
     let revision: Option<i64> = sqlx::query_scalar(
@@ -332,11 +336,11 @@ async fn finish(
         return Err(invalid());
     }
     if let Some(user) = flow.user_id {
-        let identity = sessions::resolve(state, headers).await?;
+        let identity = browser_identity.as_ref().ok_or_else(invalid)?;
         if identity.user_id != user || Some(identity.session_id) != flow.session_id {
             return Err(invalid());
         }
-        management::authorize(&mut tx, &identity, "member").await?;
+        management::authorize(&mut tx, identity, "member").await?;
         sqlx::query("SELECT id FROM auth_users WHERE id=$1 FOR UPDATE")
             .bind(user)
             .execute(&mut *tx)
@@ -366,7 +370,7 @@ async fn finish(
         tx.commit().await?;
         return Ok(Redirect::to("/security?social=linked").into_response());
     }
-    if sessions::resolve(state, headers).await.is_ok() {
+    if browser_identity.is_some() {
         return Err(invalid());
     }
     // Stable provider subject is the only login mapping. No email auto-link or user creation.
