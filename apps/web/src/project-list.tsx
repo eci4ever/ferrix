@@ -2,7 +2,7 @@ import { TableText } from '@/components/table-text'
 import { projectSorts, type ProjectsListState } from '@/lib/projects-search'
 import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card'
 import { useEffect, useState } from 'react'
-import { Link, useRouter } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { ArrowRight, ChevronDown, Folder, Info, Layers3, LayoutGrid, List, Search, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardAction, CardFooter } from '@/components/ui/card'
@@ -21,17 +21,17 @@ import type { ProjectRuntime } from './project-status-summary'
 
 const date = (value: string) => new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 
-export function ProjectList({ projects, canManage = false, listState, onListChange }: {
+export function ProjectList({ projects, canManage = false, listState, onListChange, onChanged }: {
+  onChanged: () => Promise<void>
   projects: Project[]
   canManage?: boolean
   listState: ProjectsListState
   onListChange: (patch: Partial<ProjectsListState>) => void
 }) {
-  const router = useRouter()
   const [deleting, setDeleting] = useState<Project | null>(null)
   const [removed, setRemoved] = useState<string[]>([])
   const [notice, setNotice] = useState('')
-  function deleted() { if (!deleting) return; setRemoved(ids => [...ids, deleting.id]); setNotice(`Project “${deleting.name}” deleted.`); setDeleting(null); void router.invalidate().catch(() => setNotice('Project deleted. Refresh to reload the project list.')) }
+  function deleted() { if (!deleting) return; setRemoved(ids => [...ids, deleting.id]); setNotice(`Project “${deleting.name}” deleted.`); setDeleting(null); void onChanged().catch(() => setNotice('Project deleted. Refresh to reload the project list.')) }
   function deleteButton(project: Project) { return canManage ? <Tooltip><TooltipTrigger asChild><Button id={`delete-project-${project.id}`} type="button" variant="ghost" size="icon" className="relative z-10 shrink-0" aria-label={`Delete ${project.name}`} onClick={() => setDeleting(project)}><Trash2 /></Button></TooltipTrigger><TooltipContent>Delete project</TooltipContent></Tooltip> : null }
   const [runtime, setRuntime] = useState<Record<string, ProjectRuntime>>({})
   const [runtimeError, setRuntimeError] = useState(false)

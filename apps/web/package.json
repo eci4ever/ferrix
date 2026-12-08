@@ -10,11 +10,13 @@
     "test:e2e": "playwright test",
     "test:security": "node --test tests/picomatch-security.test.cjs tests/dev-origin.test.mjs tests/tooling-security.test.cjs",
     "test:bundle": "npm run build && node --test tests/bundle-budget.test.mjs",
-    "test:charts": "node --test tests/monitoring-chart-data.test.mjs"
+    "test:charts": "node --test tests/monitoring-chart-data.test.mjs",
+    "test:state": "node --test tests/workspace-cache.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@fontsource-variable/geist": "^5.3.0",
+    "@tanstack/react-query": "^5.108.7",
     "@tanstack/react-router": "^1.139.3",
     "@tanstack/react-table": "^9.3.1",
     "@xterm/addon-fit": "^0.11.0",

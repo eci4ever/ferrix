@@ -10,6 +10,12 @@ export class ApiRequestError extends Error {
 
 type RequestOptions = RequestInit & { notifyOnError?: boolean }
 
+const writeListeners = new Set<() => void>()
+export function subscribeToApiWrites(listener: () => void) {
+  writeListeners.add(listener)
+  return () => { writeListeners.delete(listener) }
+}
+
 export async function request<T>(path: string, init?: RequestOptions): Promise<T> {
   const { notifyOnError = !['GET', 'HEAD'].includes((init?.method ?? 'GET').toUpperCase()) && !path.startsWith('/auth/'), ...options } = init ?? {}
   function fail(error: Error): never {
@@ -27,9 +33,12 @@ export async function request<T>(path: string, init?: RequestOptions): Promise<T
     const body = await response.json().catch(() => null)
     return fail(new ApiRequestError(body?.error ?? `Request failed (${response.status}). Check that the API is running.`, response.status))
   }
-  if (response.status === 204) return undefined as T
-  const body = await response.text()
-  return body.trim() ? JSON.parse(body) as T : undefined as T
+  const body = response.status === 204 ? '' : await response.text()
+  const value = body.trim() ? JSON.parse(body) as T : undefined as T
+  if (!['GET', 'HEAD'].includes((options.method ?? 'GET').toUpperCase())) {
+    for (const listener of writeListeners) listener()
+  }
+  return value
 }
 
 export async function load<T>(path: string): Promise<{ data: T; error: null } | { data: null; error: string }> {

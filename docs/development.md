@@ -938,3 +938,7 @@ Documentation search also indexes guide keywords, code samples and reference tab
 The API keys guide at `/documentation?topic=api-keys` contains project scope,
 permissions, safe Bearer usage, agent workflow, expiry/revocation and HTTP error
 reference. Keep it aligned with `docs/api-keys.md` and the server key policy.
+
+## Frontend query state
+
+Home and Projects use scoped TanStack Query clients. See [frontend state management](frontend-state.md) for cache boundaries, cancellation, mutation invalidation, Refresh workspace and regression tests. Other pages retain their existing loaders/effects during the initial migration.
