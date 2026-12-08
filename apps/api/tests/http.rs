@@ -2269,7 +2269,7 @@ async fn check_platform_settings(app: &axum::Router, pool: &sqlx::PgPool, owner:
     let (code, settings, _) = get(app, endpoint, owner).await;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(settings["email_delivery_available"], true);
-    assert_eq!(settings["social_login_available"], false);
+    assert_eq!(settings["social_login_available"], true);
     let timezone = format!("{endpoint}/timezone");
     assert_eq!(
         post(

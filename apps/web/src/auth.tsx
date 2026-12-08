@@ -1,4 +1,5 @@
-import { useId, useRef, useState } from 'react'
+import { SocialAccounts } from './social-accounts'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import type { FormEvent, ReactNode } from 'react'
 import { Eye, EyeOff, Layers3 } from 'lucide-react'
@@ -72,12 +73,19 @@ function LoginVerification({ busy, submit, cancel }: { busy: boolean; submit: (e
 }
 
 export function LoginPage({ setupRequired, refresh, initialMode = 'login' }: { setupRequired: boolean; refresh: Refresh; initialMode?: 'login' | 'signup' }) {
-  const [challenge, setChallenge] = useState(false)
+  const [challenge, setChallenge] = useState(() => new URLSearchParams(window.location.search).get('social') === 'mfa')
+  const [providers, setProviders] = useState<Record<string, boolean>>({})
+  useEffect(() => { const abort = new AbortController(); request<Record<string, boolean>>('/auth/social/providers', { signal: abort.signal }).then(setProviders).catch(() => {}); return () => abort.abort() }, [])
   const invitation = initialMode === 'signup' && !setupRequired
   const [reset, setReset] = useState(false)
   const [showCode, setShowCode] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState(() => new URLSearchParams(window.location.search).get('social') === 'failed' ? 'Social sign-in failed. Use your password or check your linked account in Security.' : '')
+  async function socialLogin(provider: string) {
+    setBusy(true); setMessage('')
+    try { const result = await request<{ url: string }>(`/auth/social/${provider}/start`, { method: 'POST' }); window.location.assign(result.url) }
+    catch (error) { setMessage(errorText(error)); setBusy(false) }
+  }
   const mode = setupRequired ? 'setup' : reset ? 'reset' : invitation ? 'invitation' : 'login'
   const title = challenge ? 'Two-factor authentication' : setupRequired ? 'Create your account' : reset ? 'Reset password' : invitation ? 'Create your account' : 'Welcome back'
   const description = challenge ? 'Verify your identity to finish signing in.' : setupRequired ? 'The first account becomes the platform administrator.' : reset ? 'Use the reset token provided by your administrator.' : invitation ? 'Use your team invitation to join your organization.' : 'Sign in to your Ferrix account'
@@ -116,16 +124,16 @@ export function LoginPage({ setupRequired, refresh, initialMode = 'login' }: { s
         <CardHeader className="gap-2 px-6 text-center"><CardTitle><h1 id="login-heading" className="text-2xl font-semibold tracking-tight">{title}</h1></CardTitle><CardDescription>{description}</CardDescription></CardHeader>
         <CardContent className="flex flex-col gap-6 px-6">
       <Message message={message} />
-      {!challenge && mode === 'login' ? <>
+      {!challenge && mode === 'login' && (providers.google || providers.github) ? <>
         <div className="flex flex-col gap-3">
-          <Button type="button" variant="outline" disabled={busy} onClick={() => setMessage('Google sign-in is not available yet. Use the form below.')}>
+          {providers.google ? <Button type="button" variant="outline" disabled={busy} onClick={() => void socialLogin('google')}>
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" data-icon="inline-start"><path d="M21.6 12.23c0-.71-.06-1.39-.18-2.05H12v3.88h5.38a4.6 4.6 0 0 1-2 3.02v2.51h3.24c1.9-1.75 2.98-4.33 2.98-7.36ZM12 22c2.7 0 4.96-.9 6.62-2.41l-3.24-2.51c-.9.6-2.06.96-3.38.96-2.6 0-4.8-1.76-5.59-4.12H3.07v2.59A10 10 0 0 0 12 22ZM6.41 13.92a6 6 0 0 1 0-3.84V7.49H3.07a10 10 0 0 0 0 9.02l3.34-2.59ZM12 5.96c1.47 0 2.79.51 3.82 1.51l2.87-2.87A9.6 9.6 0 0 0 12 2a10 10 0 0 0-8.93 5.49l3.34 2.59C7.2 7.72 9.4 5.96 12 5.96Z" /></svg>
             Continue with Google
-          </Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => setMessage('GitHub sign-in is not available yet. Use the form below.')}>
+          </Button> : null}
+          {providers.github ? <Button type="button" variant="outline" disabled={busy} onClick={() => void socialLogin('github')}>
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" data-icon="inline-start"><path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-2.1c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.73 1.16 1.73 1.16 1 1.72 2.63 1.22 3.27.93.1-.73.39-1.22.71-1.5-2.5-.29-5.13-1.25-5.13-5.56 0-1.23.44-2.23 1.16-3.02-.12-.29-.5-1.43.11-2.98 0 0 .95-.3 3.1 1.16a10.8 10.8 0 0 1 5.64 0c2.15-1.46 3.1-1.16 3.1-1.16.61 1.55.23 2.69.11 2.98.72.79 1.16 1.79 1.16 3.02 0 4.32-2.64 5.27-5.15 5.55.4.35.76 1.03.76 2.08v3.11c0 .3.2.65.78.54A11.25 11.25 0 0 0 12 .75Z" /></svg>
             Continue with GitHub
-          </Button>
+          </Button> : null}
         </div>
         <div className="flex items-center gap-3"><Separator className="flex-1" /><span className="shrink-0 text-xs text-muted-foreground">Or continue with</span><Separator className="flex-1" /></div>
       </> : null}
@@ -157,11 +165,11 @@ export function LoginPage({ setupRequired, refresh, initialMode = 'login' }: { s
   </main>
 }
 
-export function SecurityPage({ sessions, security, audit, refresh }: { sessions: Session[]; security: Security; audit: Audit[]; refresh: Refresh }) {
-  const [tab, setTab] = useState('verification')
+export function SecurityPage({ sessions, security, audit, refresh, refreshVersion = 0 }: { sessions: Session[]; security: Security; audit: Audit[]; refresh: Refresh; refreshVersion?: number }) {
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('social') ? 'connected' : 'verification')
   const tabClass = (value: string) => tab === value ? 'min-w-0' : 'hidden'
   const formClass = 'flex max-w-xl flex-col gap-4'
-  const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState(() => new URLSearchParams(window.location.search).get('social') === 'failed' ? 'Could not connect your social account. Verify your identity and try again.' : ''); const [busy, setBusy] = useState(false)
   const [enrollment, setEnrollment] = useState<{ secret: string; otpauth_url: string } | null>(null)
   const [codes, setCodes] = useState<string[]>([])
   const [setupOpen, setSetupOpen] = useState(false)
@@ -199,6 +207,7 @@ export function SecurityPage({ sessions, security, audit, refresh }: { sessions:
           <TabsTrigger value="verification" className="min-h-9 px-3">Verification</TabsTrigger>
           <TabsTrigger value="sessions" className="min-h-9 px-3">Sessions</TabsTrigger>
           <TabsTrigger value="two-factor" className="min-h-9 px-3">Two-factor</TabsTrigger>
+          <TabsTrigger value="connected" className="min-h-9 px-3">Connected accounts</TabsTrigger>
           <TabsTrigger value="password" className="min-h-9 px-3">Password</TabsTrigger>
           <TabsTrigger value="activity" className="min-h-9 px-3">Activity</TabsTrigger>
         </TabsList>
@@ -243,6 +252,7 @@ export function SecurityPage({ sessions, security, audit, refresh }: { sessions:
       </Dialog>
     </section>
       </TabsContent>
+      <TabsContent value="connected" forceMount className={tabClass('connected')}><SocialAccounts refresh={refresh} refreshVersion={refreshVersion}/></TabsContent>
       <TabsContent value="password" forceMount className={tabClass('password')}>
     <section className={panel}><h2 className="font-semibold">Change password</h2><p className="text-sm text-muted-foreground">Use at least 12 characters. Changing your password signs out every session, including this one.</p><form onSubmit={async e => { await action('change-password', data(e)) }} className={formClass}><FieldGroup><TextField name="password" label="Existing password" type="password" autoComplete="current-password" /><TextField name="new_password" label="New password" type="password" autoComplete="new-password" /><TextField name="code" label="Authenticator or recovery code (if enabled)" required={false} autoComplete="one-time-code" /></FieldGroup><Button className="self-start" disabled={busy} type="submit">Change password and sign out</Button></form></section>
       </TabsContent>

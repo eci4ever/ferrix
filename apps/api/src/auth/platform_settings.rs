@@ -1,4 +1,4 @@
-//! Installation-scoped configuration. OAuth remains inactive.
+//! Installation-scoped configuration with encrypted provider credentials.
 pub(crate) mod ingress;
 use super::*;
 use axum::{
@@ -96,6 +96,10 @@ pub(super) struct Email {
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Social {
+    #[serde(default)]
+    google_enabled: bool,
+    #[serde(default)]
+    github_enabled: bool,
     google_client_id: String,
     github_client_id: String,
     #[serde(default)]
@@ -114,7 +118,7 @@ fn defaults(section: &str) -> Result<Value, ApiError> {
             json!({"provider":"smtp","resend_api_key":null,"host":"","port":587,"security":"starttls","username":"","from_address":"","from_name":"","reply_to":"","password":null}),
         ),
         "social" => Ok(
-            json!({"google_client_id":"","github_client_id":"","google_client_secret":null,"github_client_secret":null}),
+            json!({"google_enabled":false,"github_enabled":false,"google_client_id":"","github_client_id":"","google_client_secret":null,"github_client_secret":null}),
         ),
         _ => Err(ApiError(StatusCode::NOT_FOUND, "Unknown settings section.")),
     }
@@ -171,11 +175,20 @@ pub(crate) async fn get(
     id: Identity,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     id.admin()?;
-    let mut result = json!({"email_delivery_available":true,"social_login_available":false,"timezones":chrono_tz::TZ_VARIANTS.iter().map(|zone|zone.name()).collect::<Vec<_>>()});
+    let mut result = json!({"email_delivery_available":true,"social_login_available":true,"timezones":chrono_tz::TZ_VARIANTS.iter().map(|zone|zone.name()).collect::<Vec<_>>()});
     for section in ["timezone", "email", "social", "ai"] {
         let (revision, value) = read(&state, section).await?;
         result[section] = public(value, revision);
     }
+    result["social"]["google_callback_url"] = json!(format!(
+        "{}/api/v1/auth/social/google/callback",
+        state.auth.origin
+    ));
+    result["social"]["github_callback_url"] = json!(format!(
+        "{}/api/v1/auth/social/github/callback",
+        state.auth.origin
+    ));
+    result["social"]["google_javascript_origin"] = json!(state.auth.origin);
     result["timezone"]["effective_timezone"] = json!(
         timezone(&state)
             .await?
@@ -270,6 +283,32 @@ fn prepare(section: &str, values: Value, previous: &Value) -> Result<Value, ApiE
                 previous,
                 "github_client_secret",
             )?;
+            if config.google_enabled
+                && (config.google_client_secret.is_none()
+                    || !config
+                        .google_client_id
+                        .ends_with(".apps.googleusercontent.com")
+                    || !config
+                        .google_client_id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b)))
+            {
+                return Err(bad(
+                    "Google login requires a valid Web client ID and client secret.",
+                ));
+            }
+            if config.github_enabled
+                && (config.github_client_secret.is_none()
+                    || config.github_client_id.is_empty()
+                    || !config
+                        .github_client_id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b)))
+            {
+                return Err(bad(
+                    "GitHub login requires an OAuth App client ID and client secret.",
+                ));
+            }
             Ok(json!(config))
         }
         _ => Err(ApiError(StatusCode::NOT_FOUND, "Unknown settings section.")),

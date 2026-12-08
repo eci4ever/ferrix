@@ -441,7 +441,8 @@ transaction commits. Google uses `smtp.gmail.com:587` with required STARTTLS and
 sender address as its username; enter a Google App Password. Resend uses the fixed
 `https://api.resend.com/emails` endpoint with a sender verified in Resend. Custom SMTP
 supports required STARTTLS or TLS with authentication and certificate verification.
-OAuth sign-in remains unavailable.
+Google and GitHub OAuth sign-in are available for explicitly linked accounts.
+See [social login](social-login.md) for provider configuration and callback URLs.
 
 Invitation responses include `email_delivery`: `sent` means the provider accepted
 the message (not proof of inbox delivery), `failed` means delivery could not be

@@ -11,6 +11,7 @@ mod platform_organization;
 pub(crate) mod platform_settings;
 mod security;
 pub(crate) mod sessions;
+mod social;
 use crate::{ApiError, AppState};
 use axum::{
     Router,
@@ -43,6 +44,9 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api-keys", get(api_keys::list).post(api_keys::create))
         .route("/api-keys/{id}/revoke", post(api_keys::revoke))
         .route("/api-keys/{id}/usage", get(api_keys::usage))
+        .route("/social/accounts", get(social::account))
+        .route("/social/{provider}/link", post(social::link))
+        .route("/social/{provider}/unlink", post(social::unlink))
         .route("/session", get(sessions::current))
         .route("/sign-out", post(sessions::sign_out))
         .route("/sessions", get(sessions::list))
@@ -159,6 +163,9 @@ pub fn routes(state: AppState) -> Router<AppState> {
             sessions::protect,
         ))
         .route("/setup", get(accounts::setup_status).post(accounts::setup))
+        .route("/social/providers", get(social::status))
+        .route("/social/{provider}/start", post(social::start))
+        .route("/social/{provider}/callback", get(social::callback))
         .route("/sign-in", post(accounts::sign_in))
         .route("/sign-in/verify", post(login::verify))
         .route("/sign-in/cancel", post(login::cancel))
