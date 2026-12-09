@@ -97,3 +97,49 @@ test('deployment activity shows context, filters and opens the exact revision', 
   await expect(page.getByText('Exact historical deployment output',{exact:true})).toBeVisible()
   expect(selectedHistory).toBe(true)
 })
+
+test('Activity reuses filter caches, waits for refresh and isolates organizations', async ({ page }) => {
+  let org = 'a', revision = 'initial', reads = 0
+  let release: (() => void) | undefined
+  let delayed = false
+  await page.route('**/api/v1/**', async route => {
+    const url = new URL(route.request().url()), path = url.pathname.replace('/api/v1', '')
+    if (path === '/auth/organizations/switch') {
+      org = route.request().postDataJSON().organization_id
+      return route.fulfill({ status: 204 })
+    }
+    if (path === '/auth/activity') {
+      reads++
+      const action = `${org}-${url.searchParams.get('q') || 'all'}-${revision}`
+      if (delayed) await new Promise<void>(resolve => { release = resolve })
+      return route.fulfill({ json: { items: [{ id: 'event', user_name: 'Actor', organization_name: org, action, outcome: 'succeeded', created_at: '2026-12-09T00:00:00Z' }], total: 1, users: [], organizations: [] } })
+    }
+    const responses: Record<string, unknown> = {
+      '/auth/session': { user_id: 'reader', session_id: 'session', organization_id: org, organization_name: `Organization ${org}`, name: 'Reader', role: 'owner', system_role: 'user' },
+      '/auth/organizations': [{ id: 'a', name: 'Organization a', role: 'owner' }, { id: 'b', name: 'Organization b', role: 'owner' }],
+      '/auth/setup': { setup_required: false }, '/auth/profile': {},
+      '/status': { database: true, docker: true, version: 'test' },
+      '/server-time': { unix_ms: Date.now(), timezone: 'UTC', utc_offset: 'UTC+00:00' },
+    }
+    return route.fulfill({ json: responses[path] ?? {} })
+  })
+  await page.goto('/activity')
+  const table = page.getByRole('table', { name: 'Activity', exact: true })
+  await expect(table).toContainText('a-all-initial')
+  await page.getByLabel('Search Activity', { exact: true }).fill('filtered')
+  await expect(table).toContainText('a-filtered-initial')
+  const before = reads
+  await page.getByLabel('Search Activity', { exact: true }).fill('')
+  await expect(table).toContainText('a-all-initial')
+  expect(reads).toBe(before)
+  revision = 'refreshed'; delayed = true
+  await page.getByRole('button', { name: 'Refresh workspace', exact: true }).click()
+  await expect.poll(() => Boolean(release)).toBe(true)
+  await expect(page.getByRole('button', { name: 'Refresh workspace', exact: true })).toBeDisabled()
+  delayed = false; release!()
+  await expect(table).toContainText('a-all-refreshed')
+  await page.getByRole('button', { name: 'Switch organization', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Organization b', exact: true }).click()
+  await expect(table).toContainText('b-all-refreshed')
+  await expect(table).not.toContainText('a-all')
+})
