@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { request } from '@/lib/api'
+import { useOperationalQuery, useWorkspaceCache } from './workspace-queries'
 import { DataTable } from '@/components/data-table'
 import { SwarmScaleDialog } from '@/swarm-scale-dialog'
 import { SwarmRestartDialog } from '@/swarm-restart-dialog'
@@ -91,35 +91,34 @@ function NodeCard({ node }: { node: SwarmNode }) {
   </Card>
 }
 
-export function SwarmInventory({ refreshVersion, canManage, view, onViewChange, table }: { refreshVersion: number; canManage: boolean; view: string; onViewChange: (view: string) => void; table: DockerTableControls }) {
-  const [data, setData] = useState<Swarm | null>(null)
-  const [error, setError] = useState('')
-  const [refresh, setRefresh] = useState(0)
+export function SwarmInventory({ canManage, view, onViewChange, table }: { canManage: boolean; view: string; onViewChange: (view: string) => void; table: DockerTableControls }) {
+  const cache = useWorkspaceCache()
+  const query = useOperationalQuery<Swarm>(['docker-inventory', 'swarm'], '/docker/swarm')
+  const data = query.data
+  const error = query.error?.message ?? ''
+  async function refreshAfterWrite() {
+    try { await cache.invalidate() }
+    catch { setNotice(previous => previous + ' Request accepted, but inventory refresh failed. Refresh swarm before retrying the action.') }
+  }
   const [scaling, setScaling] = useState<SwarmService | null>(null)
   const [restarting, setRestarting] = useState<SwarmService | null>(null)
   const [logging, setLogging] = useState<SwarmService | null>(null)
   const [notice, setNotice] = useState('')
+  useEffect(() => {
+    if (!data) { setScaling(null); setRestarting(null); setLogging(null) }
+  }, [data])
   const dialogTriggerId = useRef<string | null>(null)
   const restoreDialogFocus: ComponentProps<typeof DialogContent>['onCloseAutoFocus'] = event => {
     event.preventDefault()
     const triggerId = dialogTriggerId.current
     if (triggerId) document.getElementById(triggerId)?.focus()
   }
-  useEffect(() => {
-    const controller = new AbortController()
-    setData(null)
-    setError('')
-    request<Swarm>('/docker/swarm', { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]) })
-      .then(result => { if (!controller.signal.aborted) setData(result) })
-      .catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Docker inventory unavailable.') })
-    return () => controller.abort()
-  }, [refresh, refreshVersion])
   const nodes = data?.node_list
   const active = data?.state === 'active'
   return <Card className="min-w-0">
     <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="space-y-1.5"><CardTitle><h2 className="flex items-center gap-2"><Network aria-hidden="true" className="size-5" />Docker Swarm</h2></CardTitle><CardDescription>Cluster overview and node capacity from the connected Docker host.</CardDescription></div>
-      <Button variant="outline" disabled={!data && !error} onClick={() => setRefresh(value => value + 1)}><RefreshCw aria-hidden="true" />Refresh swarm</Button>
+      <Button variant="outline" disabled={query.isFetching} onClick={() => { void query.refetch() }}><RefreshCw aria-hidden="true" />Refresh swarm</Button>
     </CardHeader>
     <CardContent className="min-w-0 space-y-4">
       {notice && <ActionNotice message={notice} onDismiss={() => setNotice('')} />}
@@ -148,8 +147,8 @@ export function SwarmInventory({ refreshVersion, canManage, view, onViewChange, 
         </Tabs>
       </>}
     </CardContent>
-    {canManage && scaling && <SwarmScaleDialog onCloseAutoFocus={restoreDialogFocus} service={scaling} onClose={() => setScaling(null)} onScaled={replicas => { setNotice(`Scale requested for ${scaling.name || scaling.id}: ${replicas} replicas. Docker may take a moment to converge; refresh swarm to check task counts.`); setScaling(null); setRefresh(value => value + 1) }} />}
-    {canManage && restarting && <SwarmRestartDialog onCloseAutoFocus={restoreDialogFocus} service={restarting} onClose={() => setRestarting(null)} onRestarted={() => { setNotice(`Restart requested for ${restarting.name || restarting.id}. Docker is replacing tasks; refresh swarm to check the running/desired counts.`); setRestarting(null); setRefresh(value => value + 1) }} />}
-    {canManage && logging && <SwarmLogsDialog onCloseAutoFocus={restoreDialogFocus} service={logging} onClose={() => setLogging(null)} />}
+    {data && canManage && scaling && <SwarmScaleDialog onCloseAutoFocus={restoreDialogFocus} service={scaling} onClose={() => setScaling(null)} onScaled={replicas => { setNotice(`Scale requested for ${scaling.name || scaling.id}: ${replicas} replicas. Docker may take a moment to converge; refresh swarm to check task counts.`); setScaling(null); void refreshAfterWrite() }} />}
+    {data && canManage && restarting && <SwarmRestartDialog onCloseAutoFocus={restoreDialogFocus} service={restarting} onClose={() => setRestarting(null)} onRestarted={() => { setNotice(`Restart requested for ${restarting.name || restarting.id}. Docker is replacing tasks; refresh swarm to check the running/desired counts.`); setRestarting(null); void refreshAfterWrite() }} />}
+    {data && canManage && logging && <SwarmLogsDialog onCloseAutoFocus={restoreDialogFocus} service={logging} onClose={() => setLogging(null)} />}
   </Card>
 }

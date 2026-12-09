@@ -1,6 +1,6 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management and project/service details. TanStack
+Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker and Monitoring. TanStack
 Router owns navigation, URL filters/pagination and session validation. Other
 pages retain their existing loaders/effects during the incremental migration.
 
@@ -112,3 +112,34 @@ and lists. A saved write followed by a failed read reports the saved outcome and
 does not repeat the write. Tests: `project-service-query.spec.ts`, the opt-in
 `project-service-query-live.spec.ts` (disposable Services UI runner), and the cache
 unit tests including volatile-reader refresh waiting/cleanup.
+
+## Docker and Monitoring
+
+Docker inventory uses a separate scoped key for each tab, including Swarm. Only
+mounted tabs read; fresh inventory is reused on return. Table search, filters,
+pagination and the selected tabs remain URL state. Manual Refresh refetches its
+tab; workspace Refresh awaits all active scoped reads. Successful Swarm scale or
+restart invalidates inventory without repeating the write if the follow-up read
+fails. Swarm logs remain volatile dialog state, outside Query.
+
+Host snapshots poll every five seconds through Query, pausing in hidden tabs.
+Monitoring targets, retained history and opt-in telemetry settings use the same
+user/session/organization/role boundary. History keys include target and selected
+range; relative bounds are calculated at request time so Refresh advances the
+window without generating timestamp-based cache keys. History rechecks access on
+entry and hides cached readings while that read is pending. Fixed bounds stay
+fixed. Collapsed history and unopened settings do not issue reads. Settings drafts
+remain local DOM state during refresh; successful saves await invalidation and
+report saved-but-refresh-failed separately.
+
+401/403/404 responses hide prior operational snapshots; transient host failures
+retain explicitly marked previous readings. Access loss also closes Swarm action
+and log dialogs. Existing policy is preserved: Docker inventory/actions/logs and
+telemetry settings require platform admin; authenticated users can read host
+monitoring and only their permitted organization service targets/history. The API
+checks every request. No Docker environment values or log content enter Query.
+
+`docker-monitoring-query.spec.ts` covers tab reuse, active-only awaited Refresh,
+relative ranges, permission loss, drafts, saved-write failures and scope switches,
+including an old in-flight response. Existing Docker/Swarm and role UI tests
+remain part of regression validation.

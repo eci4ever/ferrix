@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -7,7 +7,7 @@ import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { TelemetryCard } from '@/components/telemetry-card'
-import { request } from '@/lib/api'
+import { useOperationalQuery } from './workspace-queries'
 import { fixedRange, historyBounds, type HistoryRange, type MonitoringSearch } from '@/lib/monitoring-search'
 import type { RetainedHistory } from '@/lib/monitoring-chart-data'
 import { RetainedHistoryDetails } from './telemetry-history'
@@ -55,40 +55,22 @@ function RangeFields({ search, onChange }: { search: MonitoringSearch; onChange:
   </form>
 }
 
-export function MonitoringHistory({ search, onChange, refreshVersion, organizationId }: { search: MonitoringSearch; onChange: Change; refreshVersion: number; organizationId: string }) {
+export function MonitoringHistory({ search, onChange }: { search: MonitoringSearch; onChange: Change }) {
   const { target, range, from, to } = search
   const [open, setOpen] = useState(Boolean(target || range))
-  const [targets, setTargets] = useState<Target[]>([])
-  const [targetError, setTargetError] = useState('')
-  const [history, setHistory] = useState<RetainedHistory | null>(null)
-  const [error, setError] = useState('')
   const [metric, setMetric] = useState('percent')
-
-  useEffect(() => {
-    if (!open) return
-    const controller = new AbortController()
-    setTargetError('')
-    request<Target[]>('/monitoring/targets', { signal: controller.signal }).then(rows => {
-      if (!controller.signal.aborted) setTargets(rows)
-    }).catch(reason => {
-      if (!controller.signal.aborted) setTargetError(reason.message)
-    })
-    return () => controller.abort()
-  }, [open, organizationId, refreshVersion])
-
-  useEffect(() => {
-    if (!open) return
-    const controller = new AbortController()
-    setHistory(null)
-    setError('')
-    const path = target ? `/services/${target}/history` : '/monitoring/history'
-    request<RetainedHistory>(`${path}?${new URLSearchParams(historyBounds({ range, from, to }))}`, { signal: controller.signal }).then(result => {
-      if (!controller.signal.aborted) setHistory(result)
-    }).catch(reason => {
-      if (!controller.signal.aborted) setError(reason.message)
-    })
-    return () => controller.abort()
-  }, [open, target, range, from, to, refreshVersion, organizationId])
+  const targetsQuery = useOperationalQuery<Target[]>(['monitoring-targets'], '/monitoring/targets', open, { staleTime: 0 })
+  const targets = targetsQuery.data ?? []
+  const targetError = targetsQuery.error?.message ?? ''
+  const path = target ? `/services/${target}/history` : '/monitoring/history'
+  // Key describes the chosen range. Relative bounds are computed for every read,
+  // including Refresh; putting Date.now() in the key would create endless reads.
+  const historyQuery = useOperationalQuery<RetainedHistory>(['monitoring-history', target ?? 'host', range ?? '1h', from ?? '', to ?? ''],
+    () => `${path}?${new URLSearchParams(historyBounds({ range, from, to }))}`, open, { staleTime: 0 })
+  // A service assignment may change without changing the session scope. Do not
+  // reveal a warm history snapshot until its fresh permission-checked read settles.
+  const history = historyQuery.isFetching ? undefined : historyQuery.data
+  const error = historyQuery.error?.message ?? ''
 
   const lastSample = history?.samples.filter(sample => !sample.error && !sample.marker && !sample.data.log_gap).at(-1)
   return <TelemetryCard title="Monitoring history" description="View retained readings for the API host or a service in your active organization." collapsible open={open} onOpenChange={setOpen}>
