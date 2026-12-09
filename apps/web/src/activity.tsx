@@ -3,7 +3,7 @@ import { TableText } from '@/components/table-text'
 import type { ActivitySearch } from '@/lib/list-search'
 import { useCallback, useEffect, useState } from 'react'
 import type { Identity } from './auth'
-import { request } from '@/lib/api'
+import { WorkspaceQueryPage, useScopedWorkspaceQuery } from './workspace-queries'
 import { DataTable } from '@/components/data-table'
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -14,7 +14,11 @@ import { Badge } from '@/components/ui/badge'
 type Option = { id: string; name: string }
 type Event = { id: string; user_id: string | null; user_name: string; organization_id: string | null; organization_name: string; action: string; target_id: string | null; outcome: string; created_at: string; service_id?: string; service_name?: string; project_id?: string; project_name?: string; environment_name?: string; deployment_id?: string; trigger_kind?: string; trigger_sender?: string; api_key_name?: string; source_repository?: string; source_branch?: string; git_commit?: string; image?: string; source_archive_sha256?: string; rollback_of?: string }
 type Result = { items: Event[]; total: number; users: Option[]; organizations: Option[]; projects?: Option[]; services?: Option[]; actions?: string[] }
-export function ActivityPage({ identity, refreshVersion, organizationId, urlState, onUrlChange }: { identity: Identity; refreshVersion: number; organizationId?: string; urlState?: ActivitySearch; onUrlChange?: (patch: ActivitySearch) => void }) {
+type ActivityProps = { identity: Identity; refreshVersion: number; organizationId?: string; urlState?: ActivitySearch; onUrlChange?: (patch: ActivitySearch) => void }
+export function ActivityPage(props: ActivityProps) {
+  return <WorkspaceQueryPage><ActivityContent {...props} /></WorkspaceQueryPage>
+}
+function ActivityContent({ identity, organizationId, urlState, onUrlChange }: ActivityProps) {
   const [localState, setLocalState] = useState<ActivitySearch>({})
   const state = urlState ?? localState
   const search = state.q ?? '', organization = state.organization_id ?? '', user = state.user_id ?? '', project = state.project_id ?? '', service = state.service_id ?? '', action = state.action ?? '', page = (state.page ?? 1) - 1
@@ -22,29 +26,31 @@ export function ActivityPage({ identity, refreshVersion, organizationId, urlStat
     if (onUrlChange) onUrlChange(patch)
     else setLocalState(current => ({ ...current, ...patch }))
   }, [onUrlChange])
-  const [result, setResult] = useState<Result | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(true), [retry, setRetry] = useState(0)
+  const query = new URLSearchParams({ q: search, page: String(page) })
+  if (organizationId || organization) query.set('organization_id', organizationId || organization)
+  if (user) query.set('user_id', user)
+  if (project) query.set('project_id', project)
+  if (service) query.set('service_id', service)
+  if (action) query.set('action', action)
+  const parameters = query.toString()
+  const [debounced, setDebounced] = useState(parameters)
   useEffect(() => {
-    const abort = new AbortController(); setLoading(true); setError('')
-    const timer = setTimeout(() => {
-      const query = new URLSearchParams({ q: search, page: String(page) })
-      if (organizationId || organization) query.set('organization_id', organizationId || organization)
-      if (user) query.set('user_id', user)
-      if (project) query.set('project_id', project)
-      if (service) query.set('service_id', service)
-      if (action) query.set('action', action)
-      request<Result>(`/auth/activity?${query}`, { signal: abort.signal }).then(value => {
-        if (abort.signal.aborted) return
-        if (page && page * 25 >= value.total) { update({ page: Math.max(1, Math.ceil(value.total / 25)) }); return }
-        setResult(value); setLoading(false)
-      }).catch(reason => { if (!abort.signal.aborted) { setError(reason.message); setLoading(false) } })
-    }, 250)
-    return () => { clearTimeout(timer); abort.abort() }
-  }, [search, organization, user, project, service, action, page, refreshVersion, retry, identity.organization_id, organizationId, update])
+    const timer = setTimeout(() => setDebounced(parameters), 250)
+    return () => clearTimeout(timer)
+  }, [parameters])
+  const activity = useScopedWorkspaceQuery<Result>(['activity', debounced], `/auth/activity?${debounced}`)
+  const transitioning = parameters !== debounced
+  const result = transitioning ? undefined : activity.data
+  const error = !transitioning && activity.error ? activity.error.message : ''
+  const loading = transitioning || activity.isPending
+  useEffect(() => {
+    if (result && page && page * 25 >= result.total) update({ page: Math.max(1, Math.ceil(result.total / 25)) })
+  }, [result, page, update])
   const platform = identity.system_role === 'admin'
   const manager = identity.role === 'owner' || identity.role === 'admin'
   return <div className="flex min-w-0 flex-col gap-6">
     <div className="space-y-1">{organizationId ? <h2 className="text-xl font-semibold">Activity</h2> : <h1 className="text-2xl font-semibold">Activity</h1>}<p className="text-sm text-muted-foreground">{organizationId ? 'Activity in this organization.' : platform ? 'Activity across all organizations.' : manager ? 'Activity in your active organization.' : 'Your activity in your active organization.'} Pending events have an unconfirmed outcome; accepted operations may still run in the background.</p></div>
-    {error ? <Alert variant="destructive"><AlertTitle>Activity could not be loaded</AlertTitle><AlertDescription>{error}<Button variant="outline" onClick={() => setRetry(value => value + 1)}>Retry activity</Button></AlertDescription></Alert> : null}
+    {error ? <Alert variant="destructive"><AlertTitle>Activity could not be loaded</AlertTitle><AlertDescription>{error}<Button variant="outline" onClick={() => { void activity.refetch() }}>Retry activity</Button></AlertDescription></Alert> : null}
     <div className="flex flex-wrap gap-4">
       {platform && !organizationId ? <Field className="w-full sm:w-64"><FieldLabel htmlFor="activity-org">Organization</FieldLabel><NativeSelect id="activity-org" value={organization} onChange={event => update({ organization_id: event.target.value, user_id: undefined, project_id: undefined, service_id: undefined, page: undefined })}><NativeSelectOption value="">All organizations</NativeSelectOption>{(result?.organizations ?? []).map(option => <NativeSelectOption key={option.id} value={option.id}>{option.name}</NativeSelectOption>)}</NativeSelect></Field> : null}
       {platform || manager ? <Field className="w-full sm:w-64"><FieldLabel htmlFor="activity-user">User</FieldLabel><NativeSelect id="activity-user" value={user} onChange={event => update({ user_id: event.target.value, page: undefined })}><NativeSelectOption value="">All users</NativeSelectOption>{(result?.users ?? []).map(option => <NativeSelectOption key={option.id} value={option.id}>{option.name}</NativeSelectOption>)}</NativeSelect></Field> : null}

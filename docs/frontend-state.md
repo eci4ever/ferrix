@@ -1,8 +1,8 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries and project listings. TanStack
+Ferrix uses TanStack Query for Home summaries, project listings and Activity. TanStack
 Router owns navigation, URL filters/pagination and session validation. Other
-pages retain their existing loaders/effects during this first migration stage.
+pages retain their existing loaders/effects during the incremental migration.
 
 ## Cache boundaries
 
@@ -45,3 +45,13 @@ organization switches, user/session changes, logout and mutations with mocked
 HTTP responses. Existing Home, Projects deletion and other workspace tests cover
 compatibility. The state unit tests also run in the existing release CI workflow;
 no new PR-triggered CI is added.
+
+## Activity
+
+Activity (including Organization Detail) caches each filter/page query separately
+within the authenticated scope. Search/filter changes debounce for 250 ms; old
+filter rows are hidden while switching parameters. No previous-page placeholder
+data crosses filter or organization boundaries. Fresh filters can be revisited
+without a duplicate read. Refresh workspace awaits the active Activity query;
+Retry activity explicitly refetches failed reads. URL state continues to own
+search, filters and pagination. Only audit display metadata enters this cache.

@@ -27,11 +27,15 @@ export function WorkspaceQueryPage({ children }: { children: ReactNode }) {
 }
 type WorkspaceData = { projects: Project[]; 'home-summary': HomeSummary }
 export function useWorkspaceQuery<K extends keyof WorkspaceData>(resource: K) {
+  return useScopedWorkspaceQuery<WorkspaceData[K]>([resource], `/${resource}`)
+}
+
+export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string) {
   const cache = useWorkspaceCache()
   const router = useRouter()
   const query = useQuery({
-    queryKey: [...cache.key, resource],
-    queryFn: ({ signal }) => cache.read(signal, signal => request<WorkspaceData[K]>(`/${resource}`, { signal })),
+    queryKey: [...cache.key, ...key],
+    queryFn: ({ signal }) => cache.read(signal, signal => request<T>(path, { signal })),
     enabled: cache.active,
   })
   useEffect(() => {
