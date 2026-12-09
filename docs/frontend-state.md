@@ -1,6 +1,6 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker and Monitoring. TanStack
+Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring and AI. TanStack
 Router owns navigation, URL filters/pagination and session validation. Other
 pages retain their existing loaders/effects during the incremental migration.
 
@@ -143,3 +143,31 @@ checks every request. No Docker environment values or log content enter Query.
 relative ranges, permission loss, drafts, saved-write failures and scope switches,
 including an old in-flight response. Existing Docker/Swarm and role UI tests
 remain part of regression validation.
+
+## AI Assistant and History
+
+Provider display status, accessible services, deployment selector metadata and
+personal history pages use the authenticated scoped Query client. History keys
+include the page; fresh pages can be revisited without a duplicate list read.
+Services/provider status and selected service access are rechecked on entry.
+Deployment responses contain logs, so the selector whitelists only ID, status and
+creation time **before** Query stores data. Provider credentials are never read
+by this page. History listings contain metadata only.
+
+Questions, consent and decrypted questions/answers remain local component state.
+Opening an analysis always performs a fresh permission-checked GET, including
+reopening the same entry. Its volatile reader participates in workspace Refresh;
+Refresh waits for both metadata and the open answer, hides the old answer while
+checking access and never sends another analysis POST. Leaving the tab/context
+or changing scope aborts/discards obsolete content. Refresh preserves the draft
+question and selectors; a provider revision change clears its sharing consent.
+Read failures block submission until revalidated. Backend resource permissions
+remain authoritative, including direct log/deployment links and personal history.
+
+Analysis submission is an explicit, non-retrying POST, outside Query mutation
+storage. Success invalidates metadata and reports saved-but-refresh-failed
+separately. Neither Refresh nor a failed follow-up read repeats the provider
+request. In-flight responses cannot update a different user, organization or log
+context. `ai-query.spec.ts` covers these boundaries with mocked HTTP responses;
+`ai.spec.ts` retains provider/consent, read-only and link regressions. No paid
+provider is used. `test:state` includes the deployment cache minimization test.

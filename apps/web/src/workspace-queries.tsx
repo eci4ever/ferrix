@@ -30,15 +30,17 @@ export function useWorkspaceQuery<K extends keyof WorkspaceData>(resource: K) {
   return useScopedWorkspaceQuery<WorkspaceData[K]>([resource], `/${resource}`)
 }
 
-export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string | (() => string), enabled = true, delayMs = 0, options: { refetchInterval?: number; staleTime?: number } = {}) {
+export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string | (() => string), enabled = true, delayMs = 0, options: { refetchInterval?: number; staleTime?: number; sanitize?: (data: T) => T } = {}) {
   const cache = useWorkspaceCache()
   const router = useRouter()
+  const { sanitize, ...queryOptions } = options
   const query = useQuery({
-    ...options,
+    ...queryOptions,
     queryKey: [...cache.key, ...key],
     queryFn: ({ signal }) => cache.read(signal, async signal => {
       if (delayMs) await waitForQuery(signal, delayMs)
-      return request<T>(typeof path === 'function' ? path() : path, { signal })
+      const data = await request<T>(typeof path === 'function' ? path() : path, { signal })
+      return sanitize ? sanitize(data) : data
     }),
     enabled: cache.active && enabled,
   })
@@ -84,7 +86,7 @@ export function useWorkspaceRefreshRead(read: (signal: AbortSignal) => Promise<v
 }
 
 // Operational snapshots may survive transient failures, but never access loss.
-export function useOperationalQuery<T>(key: readonly string[], path: string | (() => string), enabled = true, options: { refetchInterval?: number; staleTime?: number } = {}) {
+export function useOperationalQuery<T>(key: readonly string[], path: string | (() => string), enabled = true, options: { refetchInterval?: number; staleTime?: number; sanitize?: (data: T) => T } = {}) {
   const query = useScopedWorkspaceQuery<T>(key, path, enabled, 0, options)
   const denied = query.error instanceof ApiRequestError && [401, 403, 404].includes(query.error.status)
   return { ...query, data: enabled && !denied ? query.data : undefined }
