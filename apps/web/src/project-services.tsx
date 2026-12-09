@@ -197,8 +197,11 @@ function ServiceWorkspaceContent({ projectId, serviceId, canManage, refreshVersi
   const [verified, setVerified] = useState(canManage)
   useEffect(() => { if (accessQuery.isSuccess && !accessQuery.isFetching) setVerified(true) }, [accessQuery.isSuccess, accessQuery.isFetching])
   const service = metadata.data, project = projectQuery.data, access = accessQuery.data
-  const error = metadata.error || (!canManage ? accessQuery.error : null)
-  if (error && (!service || error === accessQuery.error || (error instanceof ApiRequestError && [401, 403, 404].includes(error.status)))) return <ErrorNotice error={error.message} />
+  // Access failures must not be masked by a simultaneous transient metadata error.
+  const accessError = !canManage ? accessQuery.error : null
+  if (accessError) return <ErrorNotice error={accessError.message} />
+  const error = metadata.error
+  if (error && (!service || (error instanceof ApiRequestError && [401, 403, 404].includes(error.status)))) return <ErrorNotice error={error.message} />
   if (service && service.project_id !== projectId) return <ErrorNotice error="Service not found in this project." />
   if (!service || !verified) return <WorkspaceSkeleton kind="service" />
   return <><ErrorNotice error={metadata.error?.message || projectQuery.error?.message || ''} /><ProjectBreadcrumb projectId={projectId} projectName={project?.project_name} environmentId={service.environment_id} environmentName={project?.environments.find(e => e.id === service.environment_id)?.name} serviceName={service.name} /><p className="text-sm text-muted-foreground">Access: {canManage ? 'Organization manager' : access?.permission ?? 'Checking…'}</p><ManagedService key={`${serviceId}:${canManage}:${access?.permission}:${access?.can_develop}`} initial={service} deploymentId={deploymentId} refreshVersion={refreshVersion} requestedTab={tab} setTab={setTab} projectId={projectId} canManage={canManage || access?.can_develop === true} canAdmin={canManage} /><ResourceAccess resource={`/services/${serviceId}`} canManage={canManage} /></>
@@ -227,7 +230,7 @@ function ManagedService({ initial, projectId, canManage, canAdmin, refreshVersio
   const [queuedDeployment, setQueuedDeployment] = useState<string | null>(null)
   const actionLock = useRef(false)
   const [error, setError] = useState('')
-  const [historyError, setPollError] = useState('')
+  const [historyError, setHistoryError] = useState('')
   const pollError = runtimeQuery.error?.message || historyError
   const [notice, setNotice] = useState('')
   const rollbackTriggerId = useRef('')
@@ -245,26 +248,26 @@ function ManagedService({ initial, projectId, canManage, canAdmin, refreshVersio
   const [confirmStop, setConfirmStop] = useState(false)
   const inFlight = useRef<{ promise: Promise<void>; signal?: AbortSignal } | null>(null)
   const configurationButton = useRef<HTMLButtonElement>(null)
-  const refresh = useCallback((signal?: AbortSignal): Promise<void> => {
+  const refreshDeploymentHistory = useCallback((signal?: AbortSignal): Promise<void> => {
     if (inFlight.current && !inFlight.current.signal?.aborted) return inFlight.current.promise
     const pending = request<Deployment[]>(`/services/${initial.id}/deployments${deploymentId ? `?deployment=${deploymentId}` : ''}`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000) }).then(history => {
       if (signal?.aborted) return
       setDeployments(history)
       setQueuedDeployment(id => id && history.some(deployment => deployment.id === id && !['queued', 'running'].includes(deployment.status)) ? null : id)
-      setPollError('')
+      setHistoryError('')
     }).finally(() => { if (inFlight.current?.promise === pending) inFlight.current = null })
     inFlight.current = { promise: pending, signal }
     return pending
   }, [initial.id, deploymentId])
-  useWorkspaceRefreshRead(refresh)
+  useWorkspaceRefreshRead(refreshDeploymentHistory)
   useEffect(() => {
     const controller = new AbortController()
-    const poll = () => { if (!document.hidden) void refresh(controller.signal).catch(e => { if (!controller.signal.aborted) setPollError(message(e)) }) }
+    const poll = () => { if (!document.hidden) void refreshDeploymentHistory(controller.signal).catch(e => { if (!controller.signal.aborted) setHistoryError(message(e)) }) }
     poll()
     const timer = window.setInterval(poll, 3000)
     document.addEventListener('visibilitychange', poll)
     return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', poll) }
-  }, [refresh])
+  }, [refreshDeploymentHistory])
   async function action(operation: () => Promise<void>, label: string | null = null) { if (actionLock.current) return; actionLock.current = true; setActiveAction(label); setBusy(true); setError(''); setNotice(''); try { await operation(); try { if (label) await cache.invalidate() } catch { setNotice('Saved. Refresh workspace to reload service data.') } } catch (e) { setError(message(e)) } finally { actionLock.current = false; setActiveAction(null); setBusy(false) } }
   function configure() { void action(async () => { setSettings(await request<Settings>(`/services/${service.id}/configuration`)); setEditing(true); setTab('configuration') }) }
   async function save(event: FormEvent<HTMLFormElement>) {

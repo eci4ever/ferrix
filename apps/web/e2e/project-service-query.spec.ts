@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 const prod = '11111111-1111-4111-8111-111111111111', stage = '22222222-2222-4222-8222-222222222222'
 async function setup(page: Page) {
-  const state = { user: 'alice', org: 'a', role: 'owner', permission: 'developer', revision: 0, signedIn: true, failProject: false, denyService: false, failMetadata: false, failServices: false, created: false }
+  const state = { user: 'alice', org: 'a', role: 'owner', permission: 'developer', revision: 0, signedIn: true, failProject: false, denyService: false, failMetadata: false, failServices: false, created: false, denyAccess: false }
   const reads: string[] = [], writes: string[] = [], gates = new Map<string, Promise<void>>()
   await page.route('**/api/v1/**', async route => {
     const path = new URL(route.request().url()).pathname.replace('/api/v1', '')
@@ -20,6 +20,7 @@ async function setup(page: Page) {
     const service = { id: 'service', project_id: 'project', environment_id: prod, name: `${marker} service`, image: 'nginx:alpine', kind: 'application', deployed: true, created_at: '2026-12-09T00:00:00Z' }
     if (path === `/environments/${prod}/services` && state.failServices) return route.fulfill({ status: 503, json: { error: 'Service list temporarily unavailable' } })
     if (path === '/projects/project/environments' && state.failProject) return route.fulfill({ status: 503, json: { error: 'Project read failed' } })
+    if (path === '/services/service/access' && state.denyAccess) return route.fulfill({ status: 403, json: { error: 'Access revoked' } })
     if (path === '/services/service' && state.failMetadata) return route.fulfill({ status: 503, json: { error: 'Metadata temporarily unavailable' } })
     if (path === '/services/service' && state.denyService) return route.fulfill({ status: 403, json: { error: 'Service not permitted' } })
     const data: Record<string, unknown> = {
@@ -213,4 +214,19 @@ test('permission changes during Refresh cancel obsolete output without a false r
     await expect(page.getByText('Refresh failed. Please try again.', { exact: true })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Deploy', exact: true })).toHaveCount(0)
   } finally { release() }
+})
+
+
+test('access denial wins over a simultaneous transient metadata error', async ({ page }) => {
+  const { state } = await setup(page); state.role = 'member'
+  await page.goto('/projects/project/services/service')
+  await page.getByRole('tab', { name: 'Configuration', exact: true }).click()
+  await page.getByRole('button', { name: 'Load configuration', exact: true }).click()
+  await expect(page.getByLabel('Application name', { exact: true })).toBeVisible()
+  state.failMetadata = true; state.denyAccess = true
+  await page.getByRole('button', { name: 'Refresh workspace', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Refresh workspace', exact: true })).toBeEnabled()
+  await expect(page.getByText('Access revoked', { exact: true })).toBeVisible({ timeout: 2000 })
+  await expect(page.getByLabel('Application name', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Deploy', exact: true })).toHaveCount(0)
 })
