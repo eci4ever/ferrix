@@ -1,6 +1,5 @@
 import { dockerTableClient, type DockerTableControls } from '@/lib/containers-search'
 import { DataTableFilter } from '@/components/data-table-filter'
-import { useEffect, useState } from 'react'
 import { RefreshCw, X } from 'lucide-react'
 import { DataTable } from '@/components/data-table'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -8,7 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, ScrollableTabsList, TabsTrigger } from '@/components/ui/tabs'
-import { request } from '@/lib/api'
+import { useOperationalQuery } from './workspace-queries'
 import { SwarmInventory } from '@/swarm'
 
 const sections = [
@@ -37,27 +36,15 @@ function formatValue(key: string, value: DockerRecord[string]) {
   return String(value)
 }
 
-function Inventory({ section, refreshVersion, containers }: { section: Section; refreshVersion: number; containers: DockerTableControls }) {
-  const [data, setData] = useState<DockerRecord | DockerRecord[] | null>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [refresh, setRefresh] = useState(0)
+function Inventory({ section, containers }: { section: Section; containers: DockerTableControls }) {
+  const path = section.id === 'containers' ? '/containers' : '/docker/' + section.id
+  const query = useOperationalQuery<DockerRecord | DockerRecord[]>(['docker-inventory', section.id], path)
+  const data = query.data
+  const error = query.error?.message ?? ''
+  const loading = query.isFetching
   const controls = containers.tableState
   const state = section.id === 'containers' ? controls.status : ''
   const onTableChange = containers.onTableChange
-  useEffect(() => {
-    const controller = new AbortController()
-    setError('')
-    setLoading(true)
-    const path = section.id === 'containers' ? '/containers' : '/docker/' + section.id
-    request<DockerRecord | DockerRecord[]>(path, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]) })
-      .then(result => { if (!controller.signal.aborted) setData(result) })
-      .catch((reason: unknown) => {
-        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Docker inventory unavailable.')
-      }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
-    return () => controller.abort()
-  }, [section.id, refresh, refreshVersion])
-
   const rows = Array.isArray(data) ? data : []
   const states = Array.from(new Set(rows.map(row => String(row.state || 'unknown')))).sort()
   const filtered = state ? rows.filter(row => String(row.state || 'unknown') === state) : rows
@@ -68,7 +55,7 @@ function Inventory({ section, refreshVersion, containers }: { section: Section; 
     </CardHeader>
     <CardContent className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" onClick={() => setRefresh(previous => previous + 1)} disabled={loading}>
+        <Button variant="outline" onClick={() => { void query.refetch() }} disabled={loading}>
           <RefreshCw aria-hidden="true" /> Refresh {section.label.toLowerCase()}
         </Button>
 
@@ -97,7 +84,7 @@ function Inventory({ section, refreshVersion, containers }: { section: Section; 
   </Card>
 }
 
-export function DockerPage({ admin, refreshVersion, tab, swarm, onTabChange, onSwarmChange, tableState, onTableChange }: { admin: boolean; refreshVersion: number; tab: string; swarm: string; onTabChange: (tab: string) => void; onSwarmChange: (tab: string) => void } & DockerTableControls) {
+export function DockerPage({ admin, tab, swarm, onTabChange, onSwarmChange, tableState, onTableChange }: { admin: boolean; tab: string; swarm: string; onTabChange: (tab: string) => void; onSwarmChange: (tab: string) => void } & DockerTableControls) {
 
   return <section className="flex min-w-0 flex-col gap-4">
     <div><h1 className="text-2xl font-semibold tracking-tight">Docker</h1><p className="text-sm text-muted-foreground">Inventory and diagnostics for the connected Docker host.</p></div>
@@ -106,7 +93,7 @@ export function DockerPage({ admin, refreshVersion, tab, swarm, onTabChange, onS
         {sections.map(section => <TabsTrigger key={section.id} value={section.id}>{section.label}</TabsTrigger>)}
       </ScrollableTabsList>
       {sections.map(section => <TabsContent key={section.id} value={section.id} className="min-w-0">
-        {section.id === 'swarm' ? <SwarmInventory refreshVersion={refreshVersion} canManage={admin} view={swarm} onViewChange={onSwarmChange} table={{ tableState, onTableChange }} /> : <Inventory section={section} refreshVersion={refreshVersion} containers={{ tableState, onTableChange }} />}
+        {section.id === 'swarm' ? <SwarmInventory canManage={admin} view={swarm} onViewChange={onSwarmChange} table={{ tableState, onTableChange }} /> : <Inventory section={section} containers={{ tableState, onTableChange }} />}
       </TabsContent>)}
     </Tabs>
   </section>

@@ -335,13 +335,12 @@ const monitoringRoute = createRoute({
   validateSearch: monitoringSearch,
   component: function Monitoring() {
     const { account } = rootRoute.useLoaderData()
-    const refreshVersion = useContext(WorkspaceRefresh)
     const search = monitoringRoute.useSearch()
     const navigate = monitoringRoute.useNavigate()
     const onSearchChange = useCallback((next: MonitoringSearch) => {
       void navigate({ replace: true, resetScroll: false, search: monitoringSearch(next) })
     }, [navigate])
-    return <MonitoringPage admin={account.data?.system_role === 'admin'} organizationId={account.data?.organization_id ?? ''} search={search} onSearchChange={onSearchChange} refreshVersion={refreshVersion} />
+    return <WorkspaceQueryPage><MonitoringPage admin={account.data?.system_role === 'admin'} organizationId={account.data?.organization_id ?? ''} search={search} onSearchChange={onSearchChange} /></WorkspaceQueryPage>
   },
 })
 const containersRoute = createRoute({
@@ -350,7 +349,6 @@ const containersRoute = createRoute({
   validateSearch: validateContainersSearch,
   component: function Docker() {
     const { account } = rootRoute.useLoaderData()
-    const refreshVersion = useContext(WorkspaceRefresh)
     const search = containersRoute.useSearch()
     const navigate = containersRoute.useNavigate()
     const updateTable = useCallback((patch: Partial<ContainersTableState>) => {
@@ -360,10 +358,10 @@ const containersRoute = createRoute({
       } })
     }, [navigate])
     if (account.data?.system_role !== 'admin') return <p role="alert">Platform administrator access required.</p>
-    return <DockerPage admin tab={search.tab ?? 'containers'} swarm={search.swarm ?? 'overview'}
+    return <WorkspaceQueryPage><DockerPage admin tab={search.tab ?? 'containers'} swarm={search.swarm ?? 'overview'}
       onTabChange={tab => { void navigate({ search: validateContainersSearch({ tab }), resetScroll: false }) }}
       onSwarmChange={swarm => { void navigate({ search: validateContainersSearch({ tab: 'swarm', swarm }), resetScroll: false }) }}
-      refreshVersion={refreshVersion} tableState={containersTableState(search)} onTableChange={updateTable} />
+      tableState={containersTableState(search)} onTableChange={updateTable} /></WorkspaceQueryPage>
   },
 })
 const profileRoute = createRoute({

@@ -6,13 +6,13 @@ import { formatBytes as bytes } from '@/lib/format-bytes'
 import { MonitoringHistory } from './monitoring-history'
 import type { MonitoringSearch } from '@/lib/monitoring-search'
 import { TelemetrySettings } from './telemetry-settings'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense } from 'react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { request } from '@/lib/api'
+import { useOperationalQuery } from './workspace-queries'
 
 const MonitoringChart = lazy(() => import('@/components/monitoring-chart').then(module => ({ default: module.MonitoringChart })))
 const StorageChart = lazy(() => import('@/components/monitoring-chart').then(module => ({ default: module.StorageChart })))
@@ -55,28 +55,11 @@ function DockerStorage({ storage, now, refreshFailed }: { storage: Storage; now:
 
   </CardContent></Card>
 }
-export function MonitoringPage({ admin, search, onSearchChange, refreshVersion, organizationId }: { admin: boolean; search: MonitoringSearch; onSearchChange: (search: MonitoringSearch) => void; refreshVersion: number; organizationId: string }) {
-  const [data, setData] = useState<Snapshot | null>(null)
-  const [error, setError] = useState('')
-  const [retry, setRetry] = useState(0)
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    let stopped = false; let timer: ReturnType<typeof setTimeout>; let controller: AbortController | undefined
-    async function poll() {
-      if (stopped) return
-      if (!document.hidden) {
-        controller = new AbortController()
-        const timeout = setTimeout(() => controller?.abort(), 8000)
-        try { const next = await request<Snapshot>('/monitoring', { signal: controller.signal }); if (!stopped) { setData(next); setError(''); setNow(Date.now()) } }
-        catch (e) { if (!stopped) { setError(e instanceof Error ? e.message : 'Monitoring unavailable.'); setNow(Date.now()) } }
-        finally { clearTimeout(timeout) }
-      }
-      if (!stopped) timer = setTimeout(poll, 5000)
-    }
-    void poll()
-    return () => { stopped = true; clearTimeout(timer); controller?.abort() }
-  }, [retry, refreshVersion])
-
+export function MonitoringPage({ admin, search, onSearchChange, organizationId }: { admin: boolean; search: MonitoringSearch; onSearchChange: (search: MonitoringSearch) => void; organizationId: string }) {
+  const query = useOperationalQuery<Snapshot>(['monitoring-snapshot'], '/monitoring', true, { refetchInterval: 5000, staleTime: 0 })
+  const data = query.data
+  const error = query.error?.message ?? ''
+  const now = Math.max(query.dataUpdatedAt, query.errorUpdatedAt, Date.now())
   const samples = data?.samples ?? []
   const latest = samples.at(-1)
   const staleAfter = (data?.interval_seconds ?? 5) * 4
@@ -88,7 +71,7 @@ export function MonitoringPage({ admin, search, onSearchChange, refreshVersion, 
   return <>
     {admin?<DiskAlert/>:null}
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-semibold tracking-tight">Monitoring</h1><p className="mt-1 text-sm text-muted-foreground">Watch your server’s CPU, memory, storage and I/O.</p></div><Badge variant="outline">Host scope</Badge></div>
-    {error ? <Alert variant="destructive"><AlertTitle>Monitoring refresh failed</AlertTitle><AlertDescription>{error} {data ? 'Previous readings remain visible.' : ''}<Button variant="outline" size="sm" onClick={() => setRetry(v => v + 1)}>Retry</Button></AlertDescription></Alert> : null}
+    {error ? <Alert variant="destructive"><AlertTitle>Monitoring refresh failed</AlertTitle><AlertDescription>{error} {data ? 'Previous readings remain visible.' : ''}<Button variant="outline" size="sm" onClick={() => { void query.refetch() }}>Retry</Button></AlertDescription></Alert> : null}
     <ReadingStatus sampleAt={latest?.at} stale={late || !!error} loading={!error && !data} reason={reason} />
     {data ? <><div className="text-sm text-muted-foreground"><p><span className="font-medium text-foreground">{data.host}</span> · {data.os} · every {data.interval_seconds}s</p><p className="mt-1">API host metrics. In containers, CPU and memory reflect the visible OS, not container limits. Docker storage comes from the connected daemon, which may run in a VM.</p></div>
     <div className="grid min-w-0 gap-6 lg:grid-cols-2">
@@ -100,7 +83,7 @@ export function MonitoringPage({ admin, search, onSearchChange, refreshVersion, 
       <Card><CardHeader><CardTitle>Network I/O</CardTitle><CardDescription>In: {rate(latest?.receive_bps)} · Out: {rate(latest?.transmit_bps)}</CardDescription></CardHeader><CardContent><History intervalSeconds={data.interval_seconds} samples={samples} format={rate} series={[{ name: 'Received', key: 'receive_bps', color: colors[0] }, { name: 'Transmitted', key: 'transmit_bps', color: colors[1], dash: '6 4' }]} /><p className="mt-2 text-xs text-muted-foreground">API host · non-loopback interfaces · bytes per second.</p></CardContent></Card>
     </div><p className="text-xs text-muted-foreground">Last 15 minutes · up to 180 samples · history resets when the API restarts</p></> : !error ? <div role="status" aria-label="Loading monitoring" className="grid gap-6 lg:grid-cols-2">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-72 w-full" />)}</div> : null}
     <section aria-label="Monitoring history and settings" className="flex min-w-0 flex-col gap-6">
-      <MonitoringHistory key={organizationId} organizationId={organizationId} search={search} onChange={onSearchChange} refreshVersion={refreshVersion} />
+      <MonitoringHistory key={organizationId} search={search} onChange={onSearchChange} />
       {admin ? <TelemetrySettings collapsible /> : null}
     </section>
   </>
