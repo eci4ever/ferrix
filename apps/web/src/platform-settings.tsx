@@ -1,3 +1,5 @@
+import { usePlatformSettings, useAccountRefresh } from './account-settings-queries'
+import { clearSecretInputs, type Values } from '@/lib/account-settings-metadata'
 import { DocumentationLink } from '@/components/documentation-link'
 import { FerrixUpdates } from '@/components/ferrix-updates'
 import { AIProviderSettings } from './ai-provider-settings'
@@ -19,8 +21,6 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Tabs, ScrollableTabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 
 type Section = 'timezone' | 'email' | 'social'
-type Values = Record<string, string | number | boolean>
-type Snapshot = Record<Section, Values & { revision: number }> & { timezones: string[] }
 const fields: Record<'email' | 'social', [string, string, string?][]> = {
   email: [['host', 'SMTP host'], ['port', 'SMTP port', 'number'], ['username', 'SMTP username'], ['from_address', 'Sender email', 'email'], ['from_name', 'Sender name'], ['reply_to', 'Reply-To', 'email']],
   social: [['google_client_id', 'Google client ID'], ['github_client_id', 'GitHub client ID']],
@@ -28,24 +28,22 @@ const fields: Record<'email' | 'social', [string, string, string?][]> = {
 const secrets: Record<'email' | 'social', [string, string][]> = {
   email: [['password', 'SMTP password'], ['resend_api_key', 'Resend API key']], social: [['google_client_secret', 'Google client secret'], ['github_client_secret', 'GitHub client secret']],
 }
-export function PlatformSettings({ admin, refreshVersion, refresh }: { admin: boolean; refreshVersion: number; refresh: () => Promise<void> }) {
+export function PlatformSettings({ admin }: { admin: boolean }) {
   const testPending = useRef(false)
   const [activeTab, setActiveTab] = useState('timezone')
   const [testing, setTesting] = useState(false)
   const [emailProvider, setEmailProvider] = useState('smtp')
-  const [settings, setSettings] = useState<Snapshot | null>(null)
-  const [error, setError] = useState(''), [message, setMessage] = useState(''), [busy, setBusy] = useState(false), [retry, setRetry] = useState(0)
-  useEffect(() => {
-    if (!admin) return
-    const abort = new AbortController()
-    setError('')
-    request<Snapshot>('/auth/platform-settings', { signal: abort.signal }).then(value => { if (!abort.signal.aborted) { setSettings(value); setEmailProvider(String(value.email.provider ?? 'smtp')) } }).catch(reason => { if (!abort.signal.aborted) setError(reason.message) })
-    return () => abort.abort()
-  }, [admin, refreshVersion, retry])
+  const query = usePlatformSettings(admin)
+  const settings = query.data
+  const refresh = useAccountRefresh()
+  const [error, setError] = useState(''), [message, setMessage] = useState(''), [working, setBusy] = useState(false)
+  const busy = working || query.isFetching || !!query.error
+  useEffect(() => { if (settings) setEmailProvider(String(settings.email.provider ?? 'smtp')) }, [settings?.email.revision])
   async function save(section: Section, event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!settings) return
-    const input = new FormData(event.currentTarget), values: Values = {}
+    const form = event.currentTarget
+    const input = new FormData(form), values: Values = {}
     for (const [key, value] of input.entries()) if (!key.startsWith('clear_')) values[key] = String(value)
     if (section !== 'timezone') for (const [key] of secrets[section]) {
       if (input.get(`clear_${key}`)) values[key] = ''
@@ -56,8 +54,8 @@ export function PlatformSettings({ admin, refreshVersion, refresh }: { admin: bo
     setBusy(true); setMessage(''); setError('')
     try {
       await request(`/auth/platform-settings/${section}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: settings[section].revision, values }) })
-      setMessage('Settings saved.')
-      await refresh()
+      clearSecretInputs(form); setMessage('Settings saved.')
+      try { await refresh() } catch { setError('Settings saved, but refresh failed. Reload settings before making further changes.') }
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save settings.') }
     finally { setBusy(false) }
   }
@@ -77,11 +75,11 @@ export function PlatformSettings({ admin, refreshVersion, refresh }: { admin: bo
     <div className="space-y-1"><h1 className="text-2xl font-semibold">Platform Settings</h1><p className="text-sm text-muted-foreground">Installation-wide settings.</p><DocumentationLink topic="users">Platform settings guide</DocumentationLink></div>
     <p className="text-sm text-muted-foreground">Saving requires recent identity verification. <Link className="text-foreground underline underline-offset-4" to="/security">Verify your identity in Security</Link>.</p>
     {message ? <Alert role="status"><AlertTitle>{message}</AlertTitle></Alert> : null}
-    {error ? <Alert variant="destructive"><AlertTitle>Settings need attention</AlertTitle><AlertDescription>{error}<Button variant="outline" disabled={busy} onClick={() => setRetry(value => value + 1)}>Reload settings</Button></AlertDescription></Alert> : null}
+    {error || query.error ? <Alert variant="destructive"><AlertTitle>Settings need attention</AlertTitle><AlertDescription>{error || query.error?.message}<Button variant="outline" disabled={query.isFetching || working} onClick={() => { void query.refetch() }}>Reload settings</Button></AlertDescription></Alert> : null}
     {!settings ? <p role="status">Loading platform settings…</p> : <Tabs value={activeTab} onValueChange={setActiveTab} className="min-w-0 gap-6">
       <ScrollableTabsList activeValue={activeTab} aria-label="Platform settings sections" className="h-auto min-h-10"><TabsTrigger value="timezone" className="min-h-9 px-3">General</TabsTrigger><TabsTrigger value="email" className="min-h-9 px-3">Email</TabsTrigger><TabsTrigger value="social" className="min-h-9 px-3">Social Login</TabsTrigger><TabsTrigger value="ai">AI</TabsTrigger><TabsTrigger value="ingress">Domains & Tunnel</TabsTrigger><TabsTrigger value="recovery">Backup & recovery</TabsTrigger></ScrollableTabsList>
-      <TabsContent value="ai"><AIProviderSettings refreshVersion={refreshVersion} refresh={refresh}/></TabsContent>
-      <TabsContent value="ingress"><IngressSettings refreshVersion={refreshVersion} refresh={refresh}/></TabsContent>
+      <TabsContent value="ai"><AIProviderSettings refresh={refresh}/></TabsContent>
+      <TabsContent value="ingress"><IngressSettings refresh={refresh}/></TabsContent>
       <TabsContent value="recovery"><PlatformBackup/></TabsContent>
       <TabsContent value="timezone" className="flex flex-col gap-6"><FerrixUpdates/><DiskAlert/><Card><CardHeader><CardTitle><h2>Platform timezone</h2></CardTitle><CardDescription>Server clock timezone. Backup schedules keep their own timezone.</CardDescription></CardHeader><CardContent>
         <form key={settings.timezone.revision} className="flex max-w-xl flex-col gap-4" onSubmit={event => void save('timezone', event)}><fieldset disabled={busy}><Field><FieldLabel htmlFor="platform-timezone">Timezone</FieldLabel><NativeSelect id="platform-timezone" name="timezone" defaultValue={String(settings.timezone.timezone)}><NativeSelectOption value="">Server default</NativeSelectOption>{settings.timezones.map(zone => <NativeSelectOption key={zone} value={zone}>{zone}</NativeSelectOption>)}</NativeSelect><FieldDescription>Current effective timezone: {settings.timezone.effective_timezone}</FieldDescription></Field></fieldset><Button disabled={busy} className="self-start">Save timezone</Button></form>

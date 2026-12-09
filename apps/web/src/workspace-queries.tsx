@@ -6,6 +6,8 @@ import { ApiRequestError, request, subscribeToApiWrites } from '@/lib/api'
 import type { HomeSummary, Project } from '@/lib/api'
 import type { WorkspaceCache } from '@/lib/workspace-cache'
 
+export const WorkspaceWriteRefresh = createContext<() => Promise<void>>(async () => { throw new Error('Workspace refresh requires an authenticated scope.') })
+
 const WorkspaceCacheContext = createContext<WorkspaceCache | null>(null)
 export function WorkspaceCacheProvider({ cache, children }: { cache: WorkspaceCache; children: ReactNode }) {
   useEffect(() => {

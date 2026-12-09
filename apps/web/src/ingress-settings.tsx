@@ -1,3 +1,5 @@
+import { useOperationalQuery } from './workspace-queries'
+import { ingressMetadata, type Gateway, type IngressSnapshot as Snapshot } from '@/lib/account-settings-metadata'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { request } from '@/lib/api'
@@ -12,28 +14,25 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 
-type Gateway = { mode: string; public_ip: string; ingress_ip: string; domain_suffix: string; network: string; https: boolean; http_port: number; https_port: number }
-type Snapshot = { gateway: Gateway; revision: number; source: string; tunnel_enabled: boolean; tunnel_token_configured: boolean; tunnel_id: string | null; example_url: string | null; tunnel_rule: unknown; listener_available: boolean; connector: { state: string; message: string } }
-export function IngressSettings({ refreshVersion, refresh }: { refreshVersion: number; refresh: () => Promise<void> }) {
+export function IngressSettings({ refresh }: { refresh: () => Promise<void> }) {
   const reviewButton = useRef<HTMLButtonElement>(null)
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
+  const query = useOperationalQuery<Snapshot>(['platform-ingress'], '/auth/ingress', true, { staleTime: 0, sanitize: ingressMetadata })
+  const snapshot = query.data
   const [draft, setDraft] = useState<Gateway | null>(null)
   const [token, setToken] = useState(''), [enabled, setEnabled] = useState(false), [clear, setClear] = useState(false)
-  const [error, setError] = useState(''), [busy, setBusy] = useState(false), [confirm, setConfirm] = useState(false), [retry, setRetry] = useState(0)
+  const [error, setError] = useState(''), [working, setBusy] = useState(false), [confirm, setConfirm] = useState(false)
+  const busy = working || query.isFetching || !!query.error
   useEffect(() => {
-    const abort = new AbortController()
-    request<Snapshot>('/auth/ingress', { signal: abort.signal }).then(value => {
-      if (!abort.signal.aborted) { setSnapshot(value); setDraft(value.gateway); setEnabled(value.tunnel_enabled); setToken(''); setClear(false); setError('') }
-    }).catch(reason => { if (!abort.signal.aborted) setError(reason.message) })
-    return () => abort.abort()
-  }, [refreshVersion, retry])
+    if (snapshot) { setDraft(snapshot.gateway); setEnabled(snapshot.tunnel_enabled); setToken(''); setClear(false) }
+    // Unchanged revisions retain local edits and replacement credentials.
+  }, [snapshot?.revision])
   async function save() {
     if (!snapshot || !draft || busy) return
     setBusy(true); setError('')
     try {
       await request('/auth/platform-settings/ingress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: snapshot.revision, values: { gateway: draft, tunnel_enabled: enabled, ...(clear ? { tunnel_token: '' } : token ? { tunnel_token: token } : {}) } }) })
       setConfirm(false); toast.success('Domain settings saved', { description: 'New deployments use these settings immediately. Redeploy older applications once. Connector changes are reconciled within 20 seconds.' })
-      setRetry(value => value + 1); await refresh()
+      setToken(''); setClear(false); try { await refresh() } catch { setError('Domain settings saved, but refresh failed. Reload settings before making further changes.') }
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save domain settings.'); setConfirm(false) }
     finally { setBusy(false) }
   }
@@ -41,10 +40,11 @@ export function IngressSettings({ refreshVersion, refresh }: { refreshVersion: n
     try { await navigator.clipboard.writeText(value); toast.success('Copied') } catch { toast.error('Could not copy. Select and copy the value manually.') }
   }
   function update<K extends keyof Gateway>(key: K, value: Gateway[K]) { setDraft(previous => previous ? { ...previous, [key]: value } : previous) }
-  if (!snapshot || !draft) return <Alert role="status"><AlertTitle>{error || 'Loading domain settings…'}</AlertTitle><AlertDescription><Button variant="outline" onClick={() => setRetry(value => value + 1)}>Reload settings</Button></AlertDescription></Alert>
+  useEffect(() => { if (!snapshot) { setDraft(null); setToken(''); setClear(false); setConfirm(false) } }, [snapshot])
+  if (!snapshot || !draft) return <Alert role="status"><AlertTitle>{error || query.error?.message || 'Loading domain settings…'}</AlertTitle><AlertDescription><Button variant="outline" onClick={() => { void query.refetch() }}>Reload settings</Button></AlertDescription></Alert>
   const tunnel = draft.mode === 'tunnel', privateMode = draft.mode === 'private', local = draft.mode === 'localhost', active = draft.mode !== 'off'
   return <div className="flex min-w-0 flex-col gap-6">
-    {error ? <Alert variant="destructive"><AlertTitle>Domain settings need attention</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
+    {error || query.error ? <Alert variant="destructive"><AlertTitle>Domain settings need attention</AlertTitle><AlertDescription>{error || query.error?.message}</AlertDescription></Alert> : null}
     {!snapshot.listener_available ? <Alert><AlertTitle>Website listener unavailable</AlertTitle><AlertDescription>Use the matching Ferrix production Compose and Caddyfile before enabling domains. The installer supplies the required private listener and ingress network.</AlertDescription></Alert> : null}
     <Card><CardHeader><CardTitle><h2>Automatic domains & HTTPS</h2></CardTitle><CardDescription>One installation-wide setup for every web application. Databases and background workers stay private. Dashboard sign-in and its hostname are unchanged.</CardDescription></CardHeader><CardContent>
       <form onSubmit={event => { event.preventDefault(); setConfirm(true) }} className="flex max-w-2xl flex-col gap-6"><fieldset disabled={busy}><FieldGroup>
@@ -57,7 +57,7 @@ export function IngressSettings({ refreshVersion, refresh }: { refreshVersion: n
         {tunnel ? <><Field><FieldLabel htmlFor="ingress-token">Cloudflare Tunnel connector token</FieldLabel><Input id="ingress-token" type="password" value={token} onChange={event => setToken(event.target.value)} autoComplete="new-password" maxLength={4096} /><FieldDescription>{snapshot.tunnel_token_configured ? 'A token is saved. Leave blank to keep it, or paste a replacement.' : 'Create a dedicated, remotely managed Application tunnel and paste its connector token. Do not reuse a dashboard or SSH tunnel with host-based origin addresses. This is not a Cloudflare API token.'} Stored encrypted and never returned to the browser.</FieldDescription></Field>{snapshot.tunnel_token_configured ? <Field orientation="horizontal"><Checkbox id="ingress-clear-token" checked={clear} onCheckedChange={value => { setClear(value === true); if (value) setEnabled(false) }} /><FieldLabel htmlFor="ingress-clear-token">Remove saved connector token</FieldLabel></Field> : null}<Field orientation="horizontal"><Checkbox id="ingress-enable-tunnel" checked={enabled} disabled={clear} onCheckedChange={value => setEnabled(value === true)} /><FieldLabel htmlFor="ingress-enable-tunnel">Run the Cloudflare connector in Ferrix</FieldLabel></Field><FieldDescription>Requires the matching Caddyfile with the private HTTP origin on port 8082. This port must not be published to the host. Public browser traffic uses HTTPS; the connector-to-Caddy hop uses trusted Docker-network HTTP. Ferrix runs an isolated connector with a 128 MiB memory limit. Allow outgoing Cloudflare Tunnel traffic. Disable the connector here before moving the same tunnel to another operator.</FieldDescription></> : null}
       </FieldGroup></fieldset><Button ref={reviewButton} disabled={busy} className="self-start">Review changes</Button></form>
     </CardContent></Card>
-    <Card><CardHeader><CardTitle><h2>Saved configuration</h2></CardTitle><CardDescription>These values reflect the settings currently used by Ferrix.</CardDescription></CardHeader><CardContent className="flex flex-col gap-4"><p className="text-sm">Source: {snapshot.source === 'environment' ? 'Initial environment settings' : 'Platform Settings'}</p><p className="break-all text-sm">Example: {snapshot.example_url || 'Automatic domains disabled'}</p><div className="flex flex-wrap items-center gap-2"><span className="text-sm">Connector</span><Badge variant="secondary">{snapshot.connector.state}</Badge><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setRetry(value => value + 1)}>Refresh settings</Button></div><p className="text-sm text-muted-foreground">{snapshot.connector.message} Refreshing reloads the saved settings.</p></CardContent></Card>
+    <Card><CardHeader><CardTitle><h2>Saved configuration</h2></CardTitle><CardDescription>These values reflect the settings currently used by Ferrix.</CardDescription></CardHeader><CardContent className="flex flex-col gap-4"><p className="text-sm">Source: {snapshot.source === 'environment' ? 'Initial environment settings' : 'Platform Settings'}</p><p className="break-all text-sm">Example: {snapshot.example_url || 'Automatic domains disabled'}</p><div className="flex flex-wrap items-center gap-2"><span className="text-sm">Connector</span><Badge variant="secondary">{snapshot.connector.state}</Badge><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { void query.refetch() }}>Refresh settings</Button></div><p className="text-sm text-muted-foreground">{snapshot.connector.message} Refreshing reloads the saved settings.</p></CardContent></Card>
     {snapshot.gateway.mode === 'tunnel' ? <Card><CardHeader><CardTitle><h2>Cloudflare setup · once per installation</h2></CardTitle><CardDescription>Use a dedicated Application tunnel, separate from any dashboard or SSH tunnel. DNS and published hostname settings stay in Cloudflare; Ferrix does not need an account API token.</CardDescription></CardHeader><CardContent className="flex min-w-0 flex-col gap-4"><ol className="flex list-decimal flex-col gap-3 pl-5 text-sm"><li>In Cloudflare DNS, add a proxied CNAME named <strong>*.{snapshot.gateway.domain_suffix}</strong> pointing to the target below. Preserve existing hostname records.</li><li>In this Tunnel's Published application routes, add <strong>*.{snapshot.gateway.domain_suffix}</strong> with origin <strong>http://proxy:8082</strong>. Do not add an HTTP Host Header override: Caddy needs the incoming application hostname. Preserve existing routes.</li><li>Deploy a web application, then use Open website in Ferrix. Older applications need one redeploy to join ingress.</li></ol><Field><FieldLabel htmlFor="ingress-dns-target">Wildcard CNAME target</FieldLabel><Input id="ingress-dns-target" readOnly value={snapshot.tunnel_id ? `${snapshot.tunnel_id}.cfargotunnel.com` : 'Save a connector token to show the tunnel target'} /><Button type="button" variant="outline" className="self-start" disabled={!snapshot.tunnel_id} onClick={() => void copy(`${snapshot.tunnel_id}.cfargotunnel.com`)}>Copy DNS target</Button></Field><Field><FieldLabel htmlFor="ingress-tunnel-rule">Published hostname reference</FieldLabel><Textarea id="ingress-tunnel-rule" readOnly rows={10} value={JSON.stringify(snapshot.tunnel_rule, null, 2)} /><FieldDescription>This rule is a reference for Cloudflare's published hostname settings. It is not applied to your account automatically.</FieldDescription></Field></CardContent></Card> : null}
     <Dialog open={confirm} onOpenChange={value => { if (!busy) setConfirm(value) }}><DialogContent onCloseAutoFocus={event => {
       event.preventDefault()

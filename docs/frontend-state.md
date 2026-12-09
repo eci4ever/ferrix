@@ -1,6 +1,6 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring and AI. TanStack
+Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security and Platform Settings. TanStack
 Router owns navigation, URL filters/pagination and session validation. Other
 pages retain their existing loaders/effects during the incremental migration.
 
@@ -171,3 +171,38 @@ request. In-flight responses cannot update a different user, organization or log
 context. `ai-query.spec.ts` covers these boundaries with mocked HTTP responses;
 `ai.spec.ts` retains provider/consent, read-only and link regressions. No paid
 provider is used. `test:state` includes the deployment cache minimization test.
+
+## Profile, Security and Platform Settings
+
+Profile, session display metadata, MFA status/counts, organization security audit
+and linked-account display metadata now use the same user/session/organization/
+role client. Profile can reuse fresh data; sensitive security reads revalidate on
+entry. Platform settings require the live platform-admin identity before any
+protected read. General/email/social/AI tabs share one redacted settings query;
+ingress, disk capacity, release metadata and updater status use separate keys.
+Mounted diagnostic reads participate in Refresh and poll only while visible.
+Update checks/install actions remain explicit POSTs, outside mutation storage.
+
+All new snapshots whitelist display fields before cache insertion, including
+nested provider and ingress objects. Passwords, authentication freshness, MFA
+seeds/QR payloads/recovery codes, one-time OAuth authorization URLs, replacement API keys, SMTP
+passwords and tunnel tokens never enter Query. Backup archives and recovery keys
+remain volatile; late backup results are discarded after page/scope departure.
+Secrets from enroll/link/backup actions are not mutation-cache results.
+
+Unchanged responses preserve local form drafts, including replacement secrets.
+Changed settings revisions remount editors and clear stale credentials. Scope or
+permission loss removes the forms. Pristine Profile fields follow refreshed data;
+dirty fields retain their edits. Successful profile/security/settings writes use
+the shell refresh coordinator to revalidate identity, await active reads and
+refresh the legacy clock. Saved-write/read-failure messages do not imply the POST
+failed or repeat it. Secret inputs clear after successful settings writes even
+when the subsequent read fails. Query errors block sensitive form actions until
+revalidated, and the backend still requires recent identity verification.
+
+`account-settings-query.spec.ts` covers cache reuse, drafts, delayed Refresh,
+saved-write failures, scope/role changes, admin gating and diagnostic reads. The
+cache metadata unit test injects credential fields and verifies they are not
+stored. Existing Profile, Security/MFA, social, provider/ingress and release tests
+remain part of validation; real MFA tests require the disposable Services UI
+runner so development accounts are not changed.
