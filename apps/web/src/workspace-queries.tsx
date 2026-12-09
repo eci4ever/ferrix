@@ -30,10 +30,11 @@ export function useWorkspaceQuery<K extends keyof WorkspaceData>(resource: K) {
   return useScopedWorkspaceQuery<WorkspaceData[K]>([resource], `/${resource}`)
 }
 
-export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string, enabled = true, delayMs = 0) {
+export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string, enabled = true, delayMs = 0, options: { refetchInterval?: number; staleTime?: number } = {}) {
   const cache = useWorkspaceCache()
   const router = useRouter()
   const query = useQuery({
+    ...options,
     queryKey: [...cache.key, ...key],
     queryFn: ({ signal }) => cache.read(signal, async signal => {
       if (delayMs) await waitForQuery(signal, delayMs)
@@ -67,4 +68,17 @@ function waitForQuery(signal: AbortSignal, delayMs: number) {
     }
     signal.addEventListener('abort', abort, { once: true })
   })
+}
+
+// Volatile output stays in component state, but participates in shell Refresh.
+export function useWorkspaceRefreshRead(read: (signal: AbortSignal) => Promise<void>) {
+  const cache = useWorkspaceCache()
+  useEffect(() => {
+    const controller = new AbortController()
+    const unregister = cache.registerRefreshRead(async () => {
+      try { await cache.read(controller.signal, read) }
+      catch (error) { if (!controller.signal.aborted) throw error }
+    })
+    return () => { unregister(); controller.abort() }
+  }, [cache, read])
 }

@@ -84,3 +84,21 @@ test('refresh waits for a pending sibling query even when another fails immediat
   assert.match((await refresh).message, /Summary failed/)
   assert.deepEqual(cache.client.getQueryData(project.queryKey), ['updated'])
 })
+
+test('Refresh awaits volatile readers without caching output and unregisters them', async () => {
+  const cache = createWorkspaceCache(identity)
+  const gate = deferred()
+  let reads = 0, done = false
+  const unregister = cache.registerRefreshRead(async () => { reads++; await gate.promise })
+  const refresh = cache.invalidate().then(() => { done = true })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(done, false)
+  assert.equal(reads, 1)
+  assert.equal(cache.client.getQueryCache().getAll().length, 0)
+  gate.resolve()
+  await refresh
+  unregister()
+  await cache.invalidate()
+  assert.equal(reads, 1)
+  await cache.suspend()
+})

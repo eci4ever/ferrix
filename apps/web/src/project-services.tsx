@@ -1,3 +1,4 @@
+import { WorkspaceQueryPage, useScopedWorkspaceQuery, useWorkspaceCache, useWorkspaceRefreshRead } from './workspace-queries'
 import { TableText } from '@/components/table-text'
 import { SharedEnvironment } from './shared-environment'
 import { AnalyzeWithAI } from '@/components/analyze-with-ai'
@@ -37,7 +38,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { DataTable } from '@/components/data-table'
 import { ActionNotice } from '@/components/action-notice'
-import { request } from '@/lib/api'
+import { ApiRequestError, request } from '@/lib/api'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -102,15 +103,19 @@ function serviceForm(form: HTMLFormElement) {
   return { ...securityFrom(data,30), engine: String(data.get('engine') ?? 'postgres'), root_password: data.has('root_password') ? String(data.get('root_password')) : null, name: String(data.get('name')), database_name: String(data.get('database_name')), username: String(data.get('username')), ...(data.has('image_id') ? { image_id: String(data.get('image_id')).trim() || null } : {}), ...(data.has('password') ? { password: String(data.get('password')) } : {}) }
 }
 
-export function ProjectServices({ projectId, canManage, canAdmin=false, refreshVersion, urlState, onUrlChange }: { projectId: string; canManage: boolean; canAdmin?:boolean; refreshVersion: number; urlState: ServiceListSearch; onUrlChange: (patch: ServiceListSearch) => void }) {
-  const [data, setData] = useState<EnvironmentList | null>(null)
+function ProjectServicesContent({ projectId, canManage, canAdmin=false, refreshVersion, urlState, onUrlChange }: { projectId: string; canManage: boolean; canAdmin?:boolean; refreshVersion: number; urlState: ServiceListSearch; onUrlChange: (patch: ServiceListSearch) => void }) {
+  const cache = useWorkspaceCache()
+  const projectQuery = useScopedWorkspaceQuery<EnvironmentList>(['project-environments', projectId], `/projects/${projectId}/environments`)
+  const data = projectQuery.error ? undefined : projectQuery.data
   const selected = data?.environments.find(environment => environment.id === urlState.environment)?.id ?? data?.environments.find(environment => environment.name === 'production')?.id ?? data?.environments[0]?.id ?? ''
   const { q: filter = '', type = '', sort = 'recent' } = urlState
   const clearFilters = () => onUrlChange({ q: undefined, type: undefined, sort: undefined, environment: undefined })
-  const [statuses, setStatuses] = useState<Record<string, string>>({})
-  const [checkedAt, setCheckedAt] = useState<Date | null>(null)
-  const [statusError, setStatusError] = useState(false)
-  const [services, setServices] = useState<Service[] | null>(null)
+  const servicesQuery = useScopedWorkspaceQuery<Service[]>(['environment-services', selected], `/environments/${selected}/services`, !!selected && !!data)
+  const services = servicesQuery.error ? undefined : servicesQuery.data
+  const statusQuery = useScopedWorkspaceQuery<{ id: string; state: string }[]>(['environment-service-status', selected], `/environments/${selected}/service-status`, !!selected && !!data, 0, { refetchInterval: 5000, staleTime: 0 })
+  const statuses = statusQuery.error ? {} : Object.fromEntries((Array.isArray(statusQuery.data) ? statusQuery.data : []).map(row => [row.id, row.state]))
+  const checkedAt = statusQuery.dataUpdatedAt ? new Date(statusQuery.dataUpdatedAt) : null
+  const statusError = !!statusQuery.error || (statusQuery.data !== undefined && !Array.isArray(statusQuery.data))
   const [databaseEngine, setDatabaseEngine] = useState<DatabaseEngine>('postgres')
   const [form, setForm] = useState<Kind | 'environment' | null>(null)
   const [busy, setBusy] = useState(false)
@@ -124,35 +129,11 @@ export function ProjectServices({ projectId, canManage, canAdmin=false, refreshV
   const createButton = useRef<HTMLButtonElement>(null)
   const environmentButton = useRef<HTMLButtonElement>(null)
   const choosing = useRef(false)
-  const refresh = useCallback(async (signal?: AbortSignal) => {
-    const next = await request<EnvironmentList>(`/projects/${projectId}/environments`, { signal })
-    setData(next)
-  }, [projectId])
-  useEffect(() => { const controller = new AbortController(); void refresh(controller.signal).catch(e => { if (!controller.signal.aborted) setError(message(e)) }); return () => controller.abort() }, [refresh, refreshVersion])
-  useEffect(() => {
-    if (!selected) return
-    const controller = new AbortController()
-    setServices(null); setError(''); setDeleting(null)
-    void request<Service[]>(`/environments/${selected}/services`, { signal: controller.signal }).then(next => {
-      if (!controller.signal.aborted) setServices(next)
-    }).catch(e => { if (!controller.signal.aborted) setError(message(e)) })
-    return () => controller.abort()
-  }, [selected, refreshVersion])
-  useEffect(() => {
-    if (!selected) return
-    const controller = new AbortController(); let inFlight = false
-    setStatuses({}); setCheckedAt(null); setStatusError(false)
-    const poll = async () => {
-      if (document.hidden || inFlight) return
-      inFlight = true
-      try { const rows = await request<{ id: string; state: string }[]>(`/environments/${selected}/service-status`, { signal: controller.signal }); if (!controller.signal.aborted) { setStatuses(Object.fromEntries(rows.map(row => [row.id, row.state]))); setCheckedAt(new Date()); setStatusError(false) } }
-      catch { if (!controller.signal.aborted) { setStatuses({}); setStatusError(true) } }
-      finally { inFlight = false }
-    }
-    void poll(); const timer = window.setInterval(() => void poll(), 5000)
-    const onVisible = () => void poll(); document.addEventListener('visibilitychange', onVisible)
-    return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
-  }, [selected])
+  useEffect(() => { setDeleting(null); setError('') }, [selected])
+  const refresh = () => cache.invalidate()
+  function updateServices(update: (current: Service[] | undefined) => Service[]) {
+    if (cache.active) cache.client.setQueryData<Service[]>([...cache.key, 'environment-services', selected], update)
+  }
   function close() { setForm(null); setError('') }
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!form) return
@@ -160,8 +141,8 @@ export function ProjectServices({ projectId, canManage, canAdmin=false, refreshV
     setBusy(true); setError(''); setNotice('')
     try {
     const body = form === 'environment' ? { name: String(new FormData(element).get('name')) } : form === 'application' ? { kind: form, ...configurationFrom(element) } : { kind: form, ...serviceForm(element) }
-      if (form === 'environment') { const environment = await request<Environment>(`/projects/${projectId}/environments`, post(body)); await refresh(); onUrlChange({ environment: environment.id, q: undefined, type: undefined }); close(); setNotice(`Environment “${environment.name}” created.`) }
-      else { const service = await request<Service>(`/environments/${selected}/services`, post(body)); setServices(current => [service, ...(current ?? [])]); close(); setNotice(`${types[service.kind].label} “${service.name}” created. Open it to configure and deploy.`) }
+      if (form === 'environment') { const environment = await request<Environment>(`/projects/${projectId}/environments`, post(body)); onUrlChange({ environment: environment.id, q: undefined, type: undefined }); close(); setNotice(`Environment “${environment.name}” created.`); try { await refresh() } catch { setNotice('Environment created. Refresh workspace to reload project data.') } }
+      else { const service = await request<Service>(`/environments/${selected}/services`, post(body)); updateServices(current => [service, ...(current ?? [])]); close(); setNotice(`${types[service.kind].label} “${service.name}” created. Open it to configure and deploy.`); try { await refresh() } catch { setNotice('Service created. Refresh workspace to reload project data.') } }
     } catch (e) { setError(message(e)) } finally { setBusy(false) }
   }
   async function deleteService(event: FormEvent<HTMLFormElement>) {
@@ -169,20 +150,23 @@ export function ProjectServices({ projectId, canManage, canAdmin=false, refreshV
     setBusy(true); setError(''); setNotice('')
     try {
       await request(`/services/${deleting.id}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: confirmation, remove_data: removeData }), signal: AbortSignal.timeout(100_000) })
-      setServices(current => current?.filter(service => service.id !== deleting.id) ?? null)
+      updateServices(current => current?.filter(service => service.id !== deleting.id) ?? [])
       setNotice(`Service “${deleting.name}” deleted.${removeData ? ' Stored data was removed.' : ' Any data volumes were retained.'}`)
       setDeleting(null); setConfirmation(''); setRemoveData(false)
+      try { await refresh() } catch { setNotice('Service deleted. Refresh workspace to reload project data.') }
     } catch (e) { setError(message(e)) } finally { setBusy(false) }
   }
+  const readError = projectQuery.error?.message || servicesQuery.error?.message || ''
+  if (projectQuery.error) return <><ActionNotice message={notice} onDismiss={() => setNotice('')} /><ErrorNotice error={projectQuery.error.message} /></>
   const active = data?.environments.find(e => e.id === selected)
   const visible = services?.filter(s => (!type || s.kind === type) && `${s.name} ${s.image}`.toLowerCase().includes(filter.toLowerCase())).sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name) : new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
   return <>
     <ProjectBreadcrumb projectId={projectId} projectName={data?.project_name} environmentId={selected} environmentName={active?.name} />
     <div className="flex flex-wrap items-center justify-between gap-4">
       <div className="flex flex-col gap-1"><div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-semibold tracking-tight">{data?.project_name ?? 'Project'}</h1><span className="text-muted-foreground">/</span><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" disabled={busy || !!deleting || !data?.environments.length}>{active?.name ?? 'Environment'}<ChevronDown data-icon="inline-end" /></Button></DropdownMenuTrigger><DropdownMenuContent><DropdownMenuGroup>{data?.environments.map(environment => <DropdownMenuItem key={environment.id} onSelect={() => { onUrlChange({ environment: environment.id, q: undefined, type: undefined }); setForm(null); setNotice('') }}>{environment.name}{environment.id === selected ? ' (selected)' : ''}</DropdownMenuItem>)}</DropdownMenuGroup></DropdownMenuContent></DropdownMenu></div><p className="text-sm text-muted-foreground">Services in the {active?.name ?? 'selected'} environment.</p></div>
-      {canManage ? <div className="flex flex-wrap gap-2"><SharedEnvironment projectId={projectId} environmentId={selected} refreshVersion={refreshVersion} /><PhpTemplate environmentId={selected} projectId={projectId} onCreated={async id => { const service = await request<Service>(`/services/${id}`); setServices(current => [service, ...(current ?? []).filter(item => item.id !== service.id)]) }} /><Button ref={environmentButton} variant="outline" aria-haspopup="dialog" onClick={() => { creationOrigin.current = 'environment'; setForm('environment'); setNotice(''); setError('') }} disabled={busy}>Project Environment</Button><DropdownMenu><DropdownMenuTrigger asChild><Button ref={createButton} disabled={busy || !selected}><Plus data-icon="inline-start" />Create Service</Button></DropdownMenuTrigger><DropdownMenuContent align="end" onCloseAutoFocus={event => { if (choosing.current) { event.preventDefault(); choosing.current = false } }}><DropdownMenuGroup><DropdownMenuLabel>Actions</DropdownMenuLabel><DropdownMenuSeparator />{(Object.keys(types) as Kind[]).map(kind => { const Icon = types[kind].icon; return <DropdownMenuItem key={kind} onSelect={() => { choosing.current = true; creationOrigin.current = 'service'; setDatabaseEngine('postgres'); setForm(kind); setError(''); setNotice('') }}><Icon />{types[kind].label}</DropdownMenuItem> })}</DropdownMenuGroup></DropdownMenuContent></DropdownMenu></div> : null}
+      {canManage ? <div className="flex flex-wrap gap-2"><SharedEnvironment projectId={projectId} environmentId={selected} refreshVersion={refreshVersion} /><PhpTemplate environmentId={selected} projectId={projectId} onCreated={async id => { const service = await request<Service>(`/services/${id}`); updateServices(current => [service, ...(current ?? []).filter(item => item.id !== service.id)]); try { await refresh() } catch { setNotice('Service created. Refresh workspace to reload project data.') } }} /><Button ref={environmentButton} variant="outline" aria-haspopup="dialog" onClick={() => { creationOrigin.current = 'environment'; setForm('environment'); setNotice(''); setError('') }} disabled={busy}>Project Environment</Button><DropdownMenu><DropdownMenuTrigger asChild><Button ref={createButton} disabled={busy || !selected}><Plus data-icon="inline-start" />Create Service</Button></DropdownMenuTrigger><DropdownMenuContent align="end" onCloseAutoFocus={event => { if (choosing.current) { event.preventDefault(); choosing.current = false } }}><DropdownMenuGroup><DropdownMenuLabel>Actions</DropdownMenuLabel><DropdownMenuSeparator />{(Object.keys(types) as Kind[]).map(kind => { const Icon = types[kind].icon; return <DropdownMenuItem key={kind} onSelect={() => { choosing.current = true; creationOrigin.current = 'service'; setDatabaseEngine('postgres'); setForm(kind); setError(''); setNotice('') }}><Icon />{types[kind].label}</DropdownMenuItem> })}</DropdownMenuGroup></DropdownMenuContent></DropdownMenu></div> : null}
     </div>
-    <ActionNotice message={notice} onDismiss={() => setNotice('')} />{!form && !deleting ? <ErrorNotice error={error} /> : null}
+    <ActionNotice message={notice} onDismiss={() => setNotice('')} />{!form && !deleting ? <ErrorNotice error={error || readError} /> : null}
     <FormDialog open={deleting !== null} onOpenChange={open => { if (!open) { setDeleting(null); setError('') } }} title={`Delete ${deleting?.name ?? 'service'}?`} description="This stops and removes the service containers, configuration and deployment history. Managed application databases and SQL accounts are retained separately. Shared MariaDB services with managed databases cannot be deleted. This action cannot be undone." busy={busy}
       onCloseAutoFocus={event => { event.preventDefault(); (deleteOrigin.current?.isConnected ? deleteOrigin.current : createButton.current)?.focus() }}>
       <ErrorNotice error={error} />
@@ -199,30 +183,28 @@ export function ProjectServices({ projectId, canManage, canAdmin=false, refreshV
     <Dialog open={form === 'database'} onOpenChange={open => { if (!open && !busy) close() }}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy} onEscapeKeyDown={event => { if (busy) event.preventDefault() }} onInteractOutside={event => { if (busy) event.preventDefault() }} onCloseAutoFocus={event => { event.preventDefault(); createButton.current?.focus() }}><DialogHeader><DialogTitle>Databases</DialogTitle><DialogDescription>Select a database to add to {active?.name ?? 'this environment'}.</DialogDescription></DialogHeader><ErrorNotice error={error} /><form onSubmit={create} className="flex flex-col gap-6"><FieldSet><FieldLegend>Select a database</FieldLegend><RadioGroup aria-label="Database type" value={databaseEngine} onValueChange={value => setDatabaseEngine(value as DatabaseEngine)} disabled={busy} className="grid grid-cols-2 gap-3">{(Object.keys(databaseTypes) as DatabaseEngine[]).map(engine => { const entry = databaseTypes[engine]; return <FieldLabel key={engine} htmlFor={`database-engine-${engine}`}><Field orientation="vertical" className="items-center gap-3"><DatabaseLogo engine={engine} className="size-8 shrink-0 object-contain" /><div className="flex items-center gap-2"><RadioGroupItem id={`database-engine-${engine}`} value={engine} /><span>{entry.label}</span></div></Field></FieldLabel> })}</RadioGroup></FieldSet><ServiceFields busy={busy} engine={databaseEngine} /><DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={close}>Cancel</Button><Button disabled={busy}>{busy ? 'Creating…' : 'Create Database'}</Button></DialogFooter></form></DialogContent></Dialog>
     <div className="flex flex-wrap items-center gap-3"><InputGroup className="min-w-0 basis-full sm:flex-1 sm:basis-0"><InputGroupAddon><Search /></InputGroupAddon><InputGroupInput aria-label="Filter services" placeholder="Filter services…" value={filter} onChange={event => onUrlChange({ q: event.target.value })} /></InputGroup><DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline">{sort === 'recent' ? 'Recently created' : 'Name (A–Z)'}<ChevronDown data-icon="inline-end" /></Button></DropdownMenuTrigger><DropdownMenuContent><DropdownMenuGroup><DropdownMenuItem onSelect={() => onUrlChange({ sort: undefined })}>Recently created</DropdownMenuItem><DropdownMenuItem onSelect={() => onUrlChange({ sort: 'name' })}>Name (A–Z)</DropdownMenuItem></DropdownMenuGroup></DropdownMenuContent></DropdownMenu><DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline">{type ? types[type].label : 'All types'}<ChevronDown data-icon="inline-end" /></Button></DropdownMenuTrigger><DropdownMenuContent><DropdownMenuGroup><DropdownMenuItem onSelect={() => onUrlChange({ type: undefined })}>All types</DropdownMenuItem>{(Object.keys(types) as Kind[]).map(kind => <DropdownMenuItem key={kind} onSelect={() => onUrlChange({ type: kind })}>{types[kind].label}{type === kind ? <Check /> : null}</DropdownMenuItem>)}</DropdownMenuGroup></DropdownMenuContent></DropdownMenu><Button variant="ghost" disabled={!filter && !type && sort === 'recent' && !urlState.environment} onClick={clearFilters}>Clear filters</Button></div>
     <p className="text-xs text-muted-foreground" role="status">{statusError ? 'Runtime status unavailable. Retrying automatically…' : checkedAt ? `Status checked ${checkedAt.toLocaleTimeString()} · refreshes every 5 seconds` : 'Checking runtime status…'}</p>
-    {!services && !error ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" role="status" aria-label="Loading services">{[0, 1, 2].map(item => <Card key={item}><CardHeader><Skeleton className="h-5 w-2/3" /><Skeleton className="mt-2 h-4 w-4/5" /></CardHeader><CardContent><Skeleton className="h-6 w-32" /></CardContent></Card>)}</div> : visible?.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visible.map(service => { const Icon = types[service.kind].icon; return <Card key={service.id} className="relative min-w-0 transition-colors duration-150 hover:bg-muted/20 motion-reduce:transition-none"><CardHeader className="min-w-0"><CardTitle className="min-w-0 break-words"><h2><Link className="after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring" to={"/projects/$projectId/services/$serviceId"} params={{ projectId, serviceId: service.id }}>{service.name}</Link></h2></CardTitle><CardDescription className="break-words leading-relaxed">{service.kind === 'database' ? `${databaseTypes[service.database_engine ?? 'postgres'].label} · persistent storage` : service.source_type === 'github' ? `GitHub · ${service.source_repository}` : service.source_type === 'upload' ? 'Uploaded source · Dockerfile' : service.image}</CardDescription><CardAction><div className="flex items-center gap-2">{service.kind === 'database' ? <DatabaseLogo engine={service.database_engine ?? 'postgres'} className="size-8 shrink-0 object-contain" /> : <Icon aria-hidden="true" className="size-8 shrink-0 text-muted-foreground" />}{canManage ? <Button variant="ghost" size="icon" className="relative" aria-label={`Delete ${service.name}`} disabled={busy} onClick={event => { deleteOrigin.current = event.currentTarget; setDeleting(service); setConfirmation(''); setRemoveData(false); setForm(null); setError(''); setNotice('') }}><Trash2 /></Button> : null}</div></CardAction></CardHeader><CardContent className="mt-auto flex flex-col gap-4"><div className="flex flex-wrap items-center gap-2"><Badge variant="outline">{types[service.kind].label}</Badge><Badge variant="outline" className="gap-2"><ServiceStatus state={statuses[service.id] ?? (statusError ? 'unavailable' : 'checking')} /><span aria-hidden="true" className="capitalize">{statusLabel(statuses[service.id] ?? (statusError ? 'unavailable' : 'checking'))}</span></Badge></div><div className="flex items-center justify-between gap-2"><time className="text-xs text-muted-foreground" dateTime={service.created_at}>{new Date(service.created_at).toLocaleDateString()}</time></div></CardContent></Card> })}</div> : !error ? <Card><CardContent><Empty><EmptyHeader><EmptyMedia variant="icon"><Layers /></EmptyMedia><EmptyTitle>{services?.length ? 'No matching services' : `No services in ${active?.name ?? 'this environment'}`}</EmptyTitle><EmptyDescription>{services?.length ? 'Try a different search or service type.' : 'Create a service to get started.'}</EmptyDescription></EmptyHeader></Empty></CardContent></Card> : null}
+    {!services && !error && !readError ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" role="status" aria-label="Loading services">{[0, 1, 2].map(item => <Card key={item}><CardHeader><Skeleton className="h-5 w-2/3" /><Skeleton className="mt-2 h-4 w-4/5" /></CardHeader><CardContent><Skeleton className="h-6 w-32" /></CardContent></Card>)}</div> : visible?.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visible.map(service => { const Icon = types[service.kind].icon; return <Card key={service.id} className="relative min-w-0 transition-colors duration-150 hover:bg-muted/20 motion-reduce:transition-none"><CardHeader className="min-w-0"><CardTitle className="min-w-0 break-words"><h2><Link className="after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring" to={"/projects/$projectId/services/$serviceId"} params={{ projectId, serviceId: service.id }}>{service.name}</Link></h2></CardTitle><CardDescription className="break-words leading-relaxed">{service.kind === 'database' ? `${databaseTypes[service.database_engine ?? 'postgres'].label} · persistent storage` : service.source_type === 'github' ? `GitHub · ${service.source_repository}` : service.source_type === 'upload' ? 'Uploaded source · Dockerfile' : service.image}</CardDescription><CardAction><div className="flex items-center gap-2">{service.kind === 'database' ? <DatabaseLogo engine={service.database_engine ?? 'postgres'} className="size-8 shrink-0 object-contain" /> : <Icon aria-hidden="true" className="size-8 shrink-0 text-muted-foreground" />}{canManage ? <Button variant="ghost" size="icon" className="relative" aria-label={`Delete ${service.name}`} disabled={busy} onClick={event => { deleteOrigin.current = event.currentTarget; setDeleting(service); setConfirmation(''); setRemoveData(false); setForm(null); setError(''); setNotice('') }}><Trash2 /></Button> : null}</div></CardAction></CardHeader><CardContent className="mt-auto flex flex-col gap-4"><div className="flex flex-wrap items-center gap-2"><Badge variant="outline">{types[service.kind].label}</Badge><Badge variant="outline" className="gap-2"><ServiceStatus state={statuses[service.id] ?? (statusError ? 'unavailable' : 'checking')} /><span aria-hidden="true" className="capitalize">{statusLabel(statuses[service.id] ?? (statusError ? 'unavailable' : 'checking'))}</span></Badge></div><div className="flex items-center justify-between gap-2"><time className="text-xs text-muted-foreground" dateTime={service.created_at}>{new Date(service.created_at).toLocaleDateString()}</time></div></CardContent></Card> })}</div> : !error ? <Card><CardContent><Empty><EmptyHeader><EmptyMedia variant="icon"><Layers /></EmptyMedia><EmptyTitle>{services?.length ? 'No matching services' : `No services in ${active?.name ?? 'this environment'}`}</EmptyTitle><EmptyDescription>{services?.length ? 'Try a different search or service type.' : 'Create a service to get started.'}</EmptyDescription></EmptyHeader></Empty></CardContent></Card> : null}
     {canManage ? <ResourceQuotas projectId={projectId} canAdmin={canAdmin}/> : null}
     <ProjectBackups projectId={projectId} canManage={canManage}/>
     <ResourceAccess resource={`/projects/${projectId}`} canManage={canManage} />
   </>
 }
 
-export function ServiceWorkspace({ projectId, serviceId, canManage, refreshVersion, tab, setTab, deploymentId }: { deploymentId?: string; projectId: string; serviceId: string; canManage: boolean; refreshVersion: number; tab: string; setTab: (tab: string) => void }) {
-  const [service, setService] = useState<DockerService | null>(null)
-  const [project, setProject] = useState<EnvironmentList | null>(null)
-  useEffect(() => { const controller = new AbortController(); void request<EnvironmentList>(`/projects/${projectId}/environments`, { signal: controller.signal }).then(setProject).catch(() => {}); return () => controller.abort() }, [projectId, refreshVersion])
-  const [access, setAccess] = useState<{permission:string;can_develop:boolean}|null>(null)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    if (canManage) return
-    const controller = new AbortController()
-    const poll = () => request<{permission:string;can_develop:boolean}>(`/services/${serviceId}/access`, {signal:controller.signal}).then(value => { if (!controller.signal.aborted) setAccess(value) }).catch(reason => { if (!controller.signal.aborted) { setAccess(null); setError(message(reason)) } })
-    void poll(); const timer=setInterval(() => void poll(),5000)
-    return () => { controller.abort(); clearInterval(timer) }
-  }, [serviceId, canManage, refreshVersion])
-  useEffect(() => { const controller = new AbortController(); void request<DockerService>(`/services/${serviceId}`, { signal: controller.signal }).then(row => { if (row.project_id !== projectId) throw new Error('Service not found in this project.'); if (!controller.signal.aborted) setService(row) }).catch(e => { if (!controller.signal.aborted) setError(message(e)) }); return () => controller.abort() }, [projectId, serviceId, refreshVersion])
-  if (error) return <ErrorNotice error={error} />
-  if (!service) return <WorkspaceSkeleton kind="service" />
-  return <><ProjectBreadcrumb projectId={projectId} projectName={project?.project_name} environmentId={service.environment_id} environmentName={project?.environments.find(e => e.id === service.environment_id)?.name} serviceName={service.name} /><p className="text-sm text-muted-foreground">Access: {canManage ? 'Organization manager' : access?.permission ?? 'Checking…'}</p><ManagedService key={`${serviceId}:${access?.permission ?? canManage}`} initial={service} deploymentId={deploymentId} refreshVersion={refreshVersion} requestedTab={tab} setTab={setTab} projectId={projectId} canManage={canManage || access?.can_develop === true} canAdmin={canManage} /><ResourceAccess resource={`/services/${serviceId}`} canManage={canManage} /></>
+function ServiceWorkspaceContent({ projectId, serviceId, canManage, refreshVersion, tab, setTab, deploymentId }: { deploymentId?: string; projectId: string; serviceId: string; canManage: boolean; refreshVersion: number; tab: string; setTab: (tab: string) => void }) {
+  const metadata = useScopedWorkspaceQuery<DockerService>(['service-detail', serviceId], `/services/${serviceId}`, true, 0, { refetchInterval: 3000 })
+  const projectQuery = useScopedWorkspaceQuery<EnvironmentList>(['project-environments', projectId], `/projects/${projectId}/environments`)
+  const accessQuery = useScopedWorkspaceQuery<{ permission: string; can_develop: boolean }>(['service-access', serviceId], `/services/${serviceId}/access`, !canManage, 0, { refetchInterval: 5000, staleTime: 0 })
+  const [verified, setVerified] = useState(canManage)
+  useEffect(() => { if (accessQuery.isSuccess && !accessQuery.isFetching) setVerified(true) }, [accessQuery.isSuccess, accessQuery.isFetching])
+  const service = metadata.data, project = projectQuery.data, access = accessQuery.data
+  // Access failures must not be masked by a simultaneous transient metadata error.
+  const accessError = !canManage ? accessQuery.error : null
+  if (accessError) return <ErrorNotice error={accessError.message} />
+  const error = metadata.error
+  if (error && (!service || (error instanceof ApiRequestError && [401, 403, 404].includes(error.status)))) return <ErrorNotice error={error.message} />
+  if (service && service.project_id !== projectId) return <ErrorNotice error="Service not found in this project." />
+  if (!service || !verified) return <WorkspaceSkeleton kind="service" />
+  return <><ErrorNotice error={metadata.error?.message || projectQuery.error?.message || ''} /><ProjectBreadcrumb projectId={projectId} projectName={project?.project_name} environmentId={service.environment_id} environmentName={project?.environments.find(e => e.id === service.environment_id)?.name} serviceName={service.name} /><p className="text-sm text-muted-foreground">Access: {canManage ? 'Organization manager' : access?.permission ?? 'Checking…'}</p><ManagedService key={`${serviceId}:${canManage}:${access?.permission}:${access?.can_develop}`} initial={service} deploymentId={deploymentId} refreshVersion={refreshVersion} requestedTab={tab} setTab={setTab} projectId={projectId} canManage={canManage || access?.can_develop === true} canAdmin={canManage} /><ResourceAccess resource={`/services/${serviceId}`} canManage={canManage} /></>
 }
 function SecretField({ label, value, secret = false }: { label: string; value: string; secret?: boolean }) {
   const [visible, setVisible] = useState(false)
@@ -232,9 +214,13 @@ function SecretField({ label, value, secret = false }: { label: string; value: s
   return <Field><FieldLabel htmlFor={id}>{label}</FieldLabel><InputGroup><InputGroupInput id={id} readOnly type={secret && !visible ? 'password' : 'text'} value={value} /><InputGroupAddon align="inline-end">{secret ? <InputGroupButton aria-label={`${visible ? 'Hide' : 'Show'} ${label}`} onClick={() => setVisible(!visible)}>{visible ? <EyeOff /> : <Eye />}</InputGroupButton> : null}<InputGroupButton aria-label={`Copy ${label}`} onClick={() => { void navigator.clipboard.writeText(value).then(() => { setCopied(true); setError('') }).catch(() => setError('Could not copy. Select and copy the value manually.')) }}>{copied ? <Check /> : <Copy />}</InputGroupButton></InputGroupAddon></InputGroup><span role="status" className="text-xs empty:hidden">{error || (copied ? `${label} copied.` : '')}</span></Field>
 }
 function ManagedService({ initial, projectId, canManage, canAdmin, refreshVersion, requestedTab, setTab, deploymentId }: { deploymentId?: string; initial: DockerService; projectId: string; canManage: boolean; canAdmin: boolean; refreshVersion: number; requestedTab: string; setTab: (tab: string) => void }) {
-  const [service, setService] = useState(initial)
-  const [runtime, setRuntime] = useState<Runtime | null>(null)
-  const [checkedAt, setCheckedAt] = useState<Date | null>(null)
+  const cache = useWorkspaceCache()
+  const metadata = useScopedWorkspaceQuery<DockerService>(['service-detail', initial.id], `/services/${initial.id}`)
+  const runtimeQuery = useScopedWorkspaceQuery<Runtime>(['service-runtime', initial.id], `/services/${initial.id}/runtime`, true, 0, { refetchInterval: 3000, staleTime: 0 })
+  const service = metadata.data ?? initial
+  const runtime = runtimeQuery.data
+  const checkedAt = runtimeQuery.dataUpdatedAt ? new Date(runtimeQuery.dataUpdatedAt) : null
+  function setService(value: DockerService) { if (cache.active) cache.client.setQueryData([...cache.key, 'service-detail', initial.id], value) }
   const [deployments, setDeployments] = useState<Deployment[]>([])
   const [settings, setSettings] = useState<Settings | null>(null)
   const [editing, setEditing] = useState(false)
@@ -244,7 +230,8 @@ function ManagedService({ initial, projectId, canManage, canAdmin, refreshVersio
   const [queuedDeployment, setQueuedDeployment] = useState<string | null>(null)
   const actionLock = useRef(false)
   const [error, setError] = useState('')
-  const [pollError, setPollError] = useState('')
+  const [historyError, setHistoryError] = useState('')
+  const pollError = runtimeQuery.error?.message || historyError
   const [notice, setNotice] = useState('')
   const rollbackTriggerId = useRef('')
   const [rollbackTarget, setRollbackTarget] = useState<Deployment | null>(null)
@@ -259,16 +246,29 @@ function ManagedService({ initial, projectId, canManage, canAdmin, refreshVersio
   const [environment, setEnvironment] = useState<string | null>(null)
   const [environmentDirty, setEnvironmentDirty] = useState(false)
   const [confirmStop, setConfirmStop] = useState(false)
-  const inFlight = useRef(false)
+  const inFlight = useRef<{ promise: Promise<void>; signal?: AbortSignal } | null>(null)
   const configurationButton = useRef<HTMLButtonElement>(null)
-  const refresh = useCallback(async (signal?: AbortSignal) => {
-    if (inFlight.current) return
-    inFlight.current = true
-    try { const [row, running, history] = await Promise.all([request<DockerService>(`/services/${initial.id}`, { signal }), request<Runtime>(`/services/${initial.id}/runtime`, { signal }), request<Deployment[]>(`/services/${initial.id}/deployments${deploymentId ? `?deployment=${deploymentId}` : ''}`, { signal })]); if (!signal?.aborted) { setService(row); setRuntime(running); setCheckedAt(new Date()); setDeployments(history); setQueuedDeployment(id => id && history.some(deployment => deployment.id === id && !['queued', 'running'].includes(deployment.status)) ? null : id); setPollError('') } }
-    finally { inFlight.current = false }
+  const refreshDeploymentHistory = useCallback((signal?: AbortSignal): Promise<void> => {
+    if (inFlight.current && !inFlight.current.signal?.aborted) return inFlight.current.promise
+    const pending = request<Deployment[]>(`/services/${initial.id}/deployments${deploymentId ? `?deployment=${deploymentId}` : ''}`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000) }).then(history => {
+      if (signal?.aborted) return
+      setDeployments(history)
+      setQueuedDeployment(id => id && history.some(deployment => deployment.id === id && !['queued', 'running'].includes(deployment.status)) ? null : id)
+      setHistoryError('')
+    }).finally(() => { if (inFlight.current?.promise === pending) inFlight.current = null })
+    inFlight.current = { promise: pending, signal }
+    return pending
   }, [initial.id, deploymentId])
-  useEffect(() => { const controller = new AbortController(); const poll = () => { if (!document.hidden) void refresh(controller.signal).catch(e => { if (!controller.signal.aborted) setPollError(message(e)) }) }; poll(); const timer = window.setInterval(poll, 3000); document.addEventListener('visibilitychange', poll); return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', poll) } }, [refresh])
-  async function action(operation: () => Promise<void>, label: string | null = null) { if (actionLock.current) return; actionLock.current = true; setActiveAction(label); setBusy(true); setError(''); setNotice(''); try { await operation() } catch (e) { setError(message(e)) } finally { actionLock.current = false; setActiveAction(null); setBusy(false) } }
+  useWorkspaceRefreshRead(refreshDeploymentHistory)
+  useEffect(() => {
+    const controller = new AbortController()
+    const poll = () => { if (!document.hidden) void refreshDeploymentHistory(controller.signal).catch(e => { if (!controller.signal.aborted) setHistoryError(message(e)) }) }
+    poll()
+    const timer = window.setInterval(poll, 3000)
+    document.addEventListener('visibilitychange', poll)
+    return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', poll) }
+  }, [refreshDeploymentHistory])
+  async function action(operation: () => Promise<void>, label: string | null = null) { if (actionLock.current) return; actionLock.current = true; setActiveAction(label); setBusy(true); setError(''); setNotice(''); try { await operation(); try { if (label) await cache.invalidate() } catch { setNotice('Saved. Refresh workspace to reload service data.') } } catch (e) { setError(message(e)) } finally { actionLock.current = false; setActiveAction(null); setBusy(false) } }
   function configure() { void action(async () => { setSettings(await request<Settings>(`/services/${service.id}/configuration`)); setEditing(true); setTab('configuration') }) }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const element = event.currentTarget
@@ -279,7 +279,7 @@ function ManagedService({ initial, projectId, canManage, canAdmin, refreshVersio
     if (value === 'environment' && canManage && environment === null) void action(async () => { const result = await request<{ environment: string }>(`/services/${service.id}/environment`); setEnvironment(result.environment); setEnvironmentDirty(false) })
   }
   function control(operation: 'start' | 'stop' | 'reload') {
-    void action(async () => { await request(`/services/${service.id}/control`, { ...post({ operation }), signal: AbortSignal.timeout(100_000) }); setConfirmStop(false); setNotice(operation === 'stop' ? 'Service stopped. Data is retained.' : operation === 'start' ? 'Service started. Check runtime for readiness.' : 'Service restarted using its deployed configuration.'); await refresh() }, operation)
+    void action(async () => { await request(`/services/${service.id}/control`, { ...post({ operation }), signal: AbortSignal.timeout(100_000) }); setConfirmStop(false); setNotice(operation === 'stop' ? 'Service stopped. Data is retained.' : operation === 'start' ? 'Service started. Check runtime for readiness.' : 'Service restarted using its deployed configuration.') }, operation)
   }
   const pending = queuedDeployment !== null || deployments.some(d => d.status === 'queued' || d.status === 'running')
   const databaseBusy = service.database_operation_pending ?? false
@@ -295,7 +295,7 @@ function ManagedService({ initial, projectId, canManage, canAdmin, refreshVersio
     <Dialog open={rollbackTarget !== null} onOpenChange={open => { if (!open && !busy) setRollbackTarget(null) }}><DialogContent onCloseAutoFocus={event => {
       event.preventDefault()
       document.getElementById(rollbackTriggerId.current)?.focus()
-    }}><DialogHeader><DialogTitle>Rollback {service.name}?</DialogTitle><DialogDescription>This creates a new deployment with the selected version’s exact image, port and environment variables. Command, readiness checks, runtime mode and storage settings also come from that deployment. Volume contents are not rolled back. Saved configuration stays available for your next regular deploy.</DialogDescription></DialogHeader>{rollbackTarget ? <div className="flex flex-col gap-2 text-sm"><p className="break-all">{rollbackTarget.image}</p><p>{new Date(rollbackTarget.created_at).toLocaleString()}</p><p className="break-all text-muted-foreground">{rollbackTarget.image_id}</p><p>The original image must still exist on this Docker server. External data and database changes are not restored.</p></div> : null}<DialogFooter><Button variant="outline" disabled={busy} onClick={() => setRollbackTarget(null)}>Cancel</Button><Button disabled={busy || pending} onClick={() => void action(async () => { if (!rollbackTarget) return; const queued = await request<{ id: string }>(`/services/${service.id}/rollback`, post({ deployment_id: rollbackTarget.id })); setRollbackTarget(null); setProgress(queued.id); setTab('deployments'); setNotice('Rollback queued.'); await refresh() })}>{busy ? 'Queuing…' : 'Confirm rollback'}</Button></DialogFooter>{error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}</DialogContent></Dialog>
+    }}><DialogHeader><DialogTitle>Rollback {service.name}?</DialogTitle><DialogDescription>This creates a new deployment with the selected version’s exact image, port and environment variables. Command, readiness checks, runtime mode and storage settings also come from that deployment. Volume contents are not rolled back. Saved configuration stays available for your next regular deploy.</DialogDescription></DialogHeader>{rollbackTarget ? <div className="flex flex-col gap-2 text-sm"><p className="break-all">{rollbackTarget.image}</p><p>{new Date(rollbackTarget.created_at).toLocaleString()}</p><p className="break-all text-muted-foreground">{rollbackTarget.image_id}</p><p>The original image must still exist on this Docker server. External data and database changes are not restored.</p></div> : null}<DialogFooter><Button variant="outline" disabled={busy} onClick={() => setRollbackTarget(null)}>Cancel</Button><Button disabled={busy || pending} onClick={() => void action(async () => { if (!rollbackTarget) return; const queued = await request<{ id: string }>(`/services/${service.id}/rollback`, post({ deployment_id: rollbackTarget.id })); setRollbackTarget(null); setProgress(queued.id); setTab('deployments'); setNotice('Rollback queued.') }, 'rollback')}>{busy ? 'Queuing…' : 'Confirm rollback'}</Button></DialogFooter>{error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}</DialogContent></Dialog>
     <ActionNotice message={notice} onDismiss={() => setNotice('')} /><ErrorNotice error={error || pollError} />
     {databaseBusy ? <Alert><CircleAlert /><AlertTitle>Backup or restore in progress</AlertTitle><AlertDescription><p>Follow backup and restore status before changing this service.</p><Button variant="outline" size="sm" onClick={() => setTab('backups')}>View backups</Button></AlertDescription></Alert> : null}
     {service.cutover_pending?<Alert><AlertTitle>Worker waiting for project cutover</AlertTitle><AlertDescription>Validate the restored project, then activate it from Project backups. This worker remains stopped until cutover.</AlertDescription></Alert>:service.traffic_enabled===false?<Alert><AlertTitle>Isolated restore · public traffic disabled</AlertTitle><AlertDescription>Start the web service to validate it through its server-only loopback port, then use Project backups to cut over.</AlertDescription></Alert>:null}
@@ -306,7 +306,7 @@ function ManagedService({ initial, projectId, canManage, canAdmin, refreshVersio
       <TabsContent value="general" className="flex flex-col gap-4">
         {!application && showBackups && canAdmin ? <BackupSummary serviceId={service.id} refreshVersion={refreshVersion} /> : null}
         <Card><CardHeader><CardTitle><h2>Deploy Settings</h2></CardTitle><CardDescription>Deploy applies saved changes. Reload restarts the existing containers without pulling a new image.</CardDescription></CardHeader><CardContent className="flex flex-col gap-4"><div className="flex flex-wrap gap-3">
-          {canManage ? <><LoadingButton loading={activeAction === 'deploy' || pending} loadingText="Deploying…" disabled={busy || databaseBusy || (service.restore_blocked || service.cutover_pending) || editing || environmentDirty || pending || confirmStop} onClick={() => void action(async () => { const queued = await request<{ id: string }>(`/services/${service.id}/deploy`, post({})); setQueuedDeployment(queued.id); setProgress(queued.id); setSettings(null); setConnection(false); setNotice('Deployment queued.'); setTab('deployments'); await refresh() }, 'deploy')}><Rocket data-icon="inline-start" />{pending ? 'Deploying…' : 'Deploy'}</LoadingButton><LoadingButton loading={activeAction === 'reload'} loadingText="Restarting…" variant="secondary" disabled={busy || databaseBusy || (service.restore_blocked || service.cutover_pending) || pending || !deployed || stopped || confirmStop} onClick={() => control('reload')}><RefreshCw data-icon="inline-start" />Reload</LoadingButton>{stopped ? <Button variant="outline" disabled={busy || databaseBusy || (service.restore_blocked || service.cutover_pending) || pending || !deployed} onClick={() => control('start')}><Play data-icon="inline-start" />Start</Button> : <Button variant="destructive" disabled={busy || databaseBusy || pending || !deployed} onClick={() => setConfirmStop(true)}><Square data-icon="inline-start" />Stop</Button>}<ServiceTerminal serviceId={service.id} name={service.name} disabled={busy || pending || runtime?.state !== 'running'} /><Button ref={configurationButton} variant="outline" onClick={configure} disabled={busy || editing || environmentDirty}>Configuration</Button></> : null}
+          {canManage ? <><LoadingButton loading={activeAction === 'deploy' || pending} loadingText="Deploying…" disabled={busy || databaseBusy || (service.restore_blocked || service.cutover_pending) || editing || environmentDirty || pending || confirmStop} onClick={() => void action(async () => { const queued = await request<{ id: string }>(`/services/${service.id}/deploy`, post({})); setQueuedDeployment(queued.id); setProgress(queued.id); setSettings(null); setConnection(false); setNotice('Deployment queued.'); setTab('deployments') }, 'deploy')}><Rocket data-icon="inline-start" />{pending ? 'Deploying…' : 'Deploy'}</LoadingButton><LoadingButton loading={activeAction === 'reload'} loadingText="Restarting…" variant="secondary" disabled={busy || databaseBusy || (service.restore_blocked || service.cutover_pending) || pending || !deployed || stopped || confirmStop} onClick={() => control('reload')}><RefreshCw data-icon="inline-start" />Reload</LoadingButton>{stopped ? <Button variant="outline" disabled={busy || databaseBusy || (service.restore_blocked || service.cutover_pending) || pending || !deployed} onClick={() => control('start')}><Play data-icon="inline-start" />Start</Button> : <Button variant="destructive" disabled={busy || databaseBusy || pending || !deployed} onClick={() => setConfirmStop(true)}><Square data-icon="inline-start" />Stop</Button>}<ServiceTerminal serviceId={service.id} name={service.name} disabled={busy || pending || runtime?.state !== 'running'} /><Button ref={configurationButton} variant="outline" onClick={configure} disabled={busy || editing || environmentDirty}>Configuration</Button></> : null}
           {canAdmin ? <ServiceTransfer serviceId={service.id} projectId={projectId} environmentId={service.environment_id} name={service.name} disabled={busy || pending || databaseBusy || editing || environmentDirty || confirmStop || !!service.restore_blocked || !!service.cutover_pending} /> : null}
           <Button variant="outline" disabled={busy || !deployed} onClick={() => { setTab('logs') }}>Container logs</Button>
         </div>{confirmStop ? <Alert><CircleAlert /><AlertTitle>Stop {service.name}?</AlertTitle><AlertDescription><p>The service will be unavailable until you start it again. Stored data is retained.</p><div className="mt-3 flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={() => setConfirmStop(false)}>Cancel</Button><Button variant="destructive" disabled={busy} onClick={() => control('stop')}>{busy ? 'Stopping…' : 'Confirm stop'}</Button></div></AlertDescription></Alert> : null}</CardContent></Card>
@@ -317,7 +317,7 @@ function ManagedService({ initial, projectId, canManage, canAdmin, refreshVersio
         </CardContent></Card>
         {connection && settings ? <Card><CardHeader><CardTitle><h2>Internal Credentials</h2></CardTitle><CardDescription>Connect from an application in the same environment. Redeploy older applications to join the environment network.</CardDescription></CardHeader><CardContent><FieldGroup className="grid gap-4 sm:grid-cols-2">{service.database_engine !== 'redis' ? <><SecretField label="User" value={settings.username ?? ''} /><SecretField label="Database Name" value={settings.database_name ?? ''} /></> : null}<SecretField label="Password" value={settings.password ?? ''} secret />{settings.root_password ? <SecretField label="Root Password" value={settings.root_password} secret /> : null}<SecretField label="Connection URL" value={settings.connection_uri ?? ''} secret /></FieldGroup></CardContent></Card> : null}
       </TabsContent>
-      {service.kind === 'application' ? <TabsContent value="source">{canAdmin?<PreviewPanel serviceId={service.id} projectId={service.project_id}/>:null}<ApplicationSource serviceId={service.id} refreshVersion={refreshVersion} canManage={canManage} onSaved={refresh} /></TabsContent> : null}
+      {service.kind === 'application' ? <TabsContent value="source">{canAdmin?<PreviewPanel serviceId={service.id} projectId={service.project_id}/>:null}<ApplicationSource serviceId={service.id} refreshVersion={refreshVersion} canManage={canManage} onSaved={() => cache.invalidate()} /></TabsContent> : null}
       <TabsContent value="configuration" forceMount hidden={tab !== 'configuration'} className="flex flex-col gap-4 data-[state=inactive]:hidden">
         {!editing && <Card><CardHeader><CardTitle><h2>Configuration</h2></CardTitle><CardDescription>Saved settings apply on the next deployment.</CardDescription></CardHeader><CardContent>{canManage ? <Button disabled={busy || environmentDirty} onClick={configure}>Load configuration</Button> : <p>A developer assignment is required to edit application configuration.</p>}</CardContent></Card>}
         {editing && settings ? <Card><CardHeader><CardTitle><h2>Service configuration</h2></CardTitle><CardDescription className="break-words leading-relaxed">{service.kind === 'database' ? 'Credentials are locked after the first deployment. Data survives redeploys.' : 'Save changes, then deploy to apply them.'}</CardDescription></CardHeader><CardContent><form onSubmit={save} className="flex flex-col gap-4">{service.kind === 'application' ? <ConfigurationFields runtimeLocked={!canAdmin} source={service.source_type} initial={{ readiness:settings.readiness, stop_grace_seconds:settings.stop_grace_seconds, non_root_user:settings.non_root_user, read_only_rootfs:settings.read_only_rootfs, memory_mib: settings.memory_mib, cpus: settings.cpus, storage_volume: settings.storage_volume, worker_mode: settings.worker_mode, command: settings.command, storage: settings.storage, name: settings.name, image: settings.image ?? service.image, container_port: settings.container_port ?? 80, environment: settings.environment ?? '' }} disabled={busy} /> : <ServiceFields settings={settings} busy={busy} />}<div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={busy} onClick={() => { setEditing(false); setSettings(null); setConnection(false); setTab('general') }}>Cancel</Button><LoadingButton loading={activeAction === 'save-configuration'} loadingText="Saving…" disabled={busy}>{busy ? 'Saving…' : 'Save configuration'}</LoadingButton></div></form></CardContent></Card> : null}
@@ -344,4 +344,11 @@ function ManagedService({ initial, projectId, canManage, canAdmin, refreshVersio
 <TabsContent value="notes" forceMount hidden={tab !== 'notes'} className="data-[state=inactive]:hidden"><ServiceNotes serviceId={service.id} canManage={canManage} /></TabsContent>
     </Tabs>
   </>
+}
+
+export function ProjectServices(props: Parameters<typeof ProjectServicesContent>[0]) {
+  return <WorkspaceQueryPage><ProjectServicesContent {...props} /></WorkspaceQueryPage>
+}
+export function ServiceWorkspace(props: Parameters<typeof ServiceWorkspaceContent>[0]) {
+  return <WorkspaceQueryPage><ServiceWorkspaceContent key={`${props.projectId}:${props.serviceId}`} {...props} /></WorkspaceQueryPage>
 }
