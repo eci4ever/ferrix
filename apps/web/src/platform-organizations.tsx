@@ -1,3 +1,4 @@
+import { WorkspaceQueryPage } from './workspace-queries'
 import { TableText } from '@/components/table-text'
 import { useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
@@ -14,7 +15,7 @@ import { DialogFooter } from '@/components/ui/dialog'
 
 type Organization = { id: string; name: string; logo_url: string | null; is_default: boolean; member_count: number; project_count: number }
 type Operation = { kind: 'create' } | { kind: 'edit' | 'delete'; org: Organization }
-export function PlatformOrganizations({ admin, activeOrganization, refreshVersion, refresh, pagedUrl }: { admin: boolean; activeOrganization: string; refreshVersion: number; pagedUrl: PagedUrl; refresh: () => Promise<void> }) {
+function PlatformOrganizationsContent({ admin, activeOrganization, refreshVersion, refresh, pagedUrl }: { admin: boolean; activeOrganization: string; refreshVersion: number; pagedUrl: PagedUrl; refresh: () => Promise<void> }) {
   const [version,setVersion] = useState(0)
   const [dialogError,setDialogError] = useState(''), [message,setMessage] = useState('')
   const [operation,setOperation] = useState<Operation | null>(null), [busy,setBusy] = useState(false)
@@ -32,7 +33,7 @@ export function PlatformOrganizations({ admin, activeOrganization, refreshVersio
     setBusy(true); setDialogError(''); setMessage('')
     try {
       await request(`/auth/admin/organizations${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(operation.kind === 'edit' ? { name: input.name, logo_url: input.logo_url || null } : input) })
-      setOperation(null); setMessage('Organization updated.'); setVersion(value => value + 1); await refresh()
+      setOperation(null); setMessage('Organization updated.'); setVersion(value => value + 1); try { await refresh() } catch { setMessage('Saved, but workspace data could not be refreshed. Refresh workspace to try again.') }
     } catch (reason) { setDialogError(reason instanceof Error ? reason.message : 'Could not update organization.') }
     finally { setBusy(false) }
   }
@@ -40,7 +41,7 @@ export function PlatformOrganizations({ admin, activeOrganization, refreshVersio
   return <div className="flex min-w-0 flex-col gap-6">
     <div className="flex flex-wrap items-start justify-between gap-3"><div className="space-y-1"><h1 className="text-2xl font-semibold">Organizations</h1><p className="text-sm text-muted-foreground">Manage every organization on this Ferrix installation.</p></div><Button id="platform-create-organization" disabled={busy} onClick={event => open({ kind: 'create' }, event.currentTarget.id)}>Create organization</Button></div>
     {message ? <Alert role="status"><AlertTitle>{message}</AlertTitle></Alert> : null}
-    <PagedTable<Organization> pagedUrl={pagedUrl} label="Platform organizations" path="/auth/admin/organizations/search" refreshVersion={refreshVersion + version} columns={[
+    <PagedTable<Organization> queryCache pagedUrl={pagedUrl} label="Platform organizations" path="/auth/admin/organizations/search" refreshVersion={refreshVersion + version} columns={[
       { id: 'name', label: 'Organization', value: org => org.name, cell: org => <div className="flex flex-wrap items-center gap-2"><TableText text={org.name} label="organization name"><Link className="font-medium underline underline-offset-4" to="/platform/organizations/$organizationId" params={{ organizationId: org.id }}>{org.name}</Link></TableText>{org.is_default ? <Badge variant="secondary">Default</Badge> : null}{org.id === activeOrganization ? <Badge variant="outline">Current</Badge> : null}</div> },
       { id: 'members', label: 'Members', cell: org => org.member_count },
       { id: 'projects', label: 'Projects', cell: org => org.project_count },
@@ -58,3 +59,5 @@ export function PlatformOrganizations({ admin, activeOrganization, refreshVersio
     </FormDialog>
   </div>
 }
+
+export function PlatformOrganizations(props: Parameters<typeof PlatformOrganizationsContent>[0]) { return <WorkspaceQueryPage><PlatformOrganizationsContent {...props} /></WorkspaceQueryPage> }

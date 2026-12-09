@@ -1,6 +1,6 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries, project listings and Activity. TanStack
+Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users and Organization management. TanStack
 Router owns navigation, URL filters/pagination and session validation. Other
 pages retain their existing loaders/effects during the incremental migration.
 
@@ -8,7 +8,7 @@ pages retain their existing loaders/effects during the incremental migration.
 
 Every authenticated user/session/organization/role combination receives a separate
 memory-only QueryClient. Keys include that entire scope followed by the resource
-name. Home and Projects share their `projects` query. Full account/session payloads,
+name. Home and Projects share their `projects` query. Authentication session payloads,
 passwords, provider secrets and API key values are not placed in this cache; only
 non-credential scope IDs and roles identify its keys.
 Nothing is persisted to localStorage or another browser storage mechanism.
@@ -55,3 +55,26 @@ data crosses filter or organization boundaries. Fresh filters can be revisited
 without a duplicate read. Refresh workspace awaits the active Activity query;
 Retry activity explicitly refetches failed reads. URL state continues to own
 search, filters and pagination. Only audit display metadata enters this cache.
+
+## Users and organizations
+
+Users list/detail, current organization profile, members, invitation history,
+ownership candidates, organization limits and platform organization list/detail
+now use the same authenticated cache. List parameters (including target
+organization paths) form part of each key. Search settles for 250 ms and hides
+rows from the preceding filter while changing parameters. Only opted-in
+`PagedTable queryCache` consumers migrate; other paged lists retain their legacy
+read effects. Disabled permission-gated reads do not issue requests.
+
+Permission decisions continue to use the live Router identity. Session, user,
+organization and role changes replace the client and remount its consumers.
+Invitation/reset tokens remain local component state and never enter Query.
+User detail contains display-only session metadata, not authentication tokens.
+Organization editors retain their local drafts when unchanged responses refresh.
+Successful management writes await session revalidation and active query
+invalidation; failed reads after a saved write report the refresh failure without
+retrying the POST. Inactive query entries are marked stale for the next visit.
+Registry credentials and resource-access editors retain their existing workflows.
+
+`management-query.spec.ts` adds cache reuse, Refresh loading/error recovery,
+organization/user isolation, permission gating and saved-write regression cases.

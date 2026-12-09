@@ -382,7 +382,7 @@ function OrganizationView({ view = 'all', url }: { view?: 'all' | 'settings' | '
   const { account } = rootRoute.useLoaderData()
   const router = useRouter()
   const refreshVersion = useContext(WorkspaceRefresh)
-  return account.data ? <TeamPage key={`${account.data.organization_id}:${view}`} view={view} url={url} identity={account.data} refreshVersion={refreshVersion} refresh={() => router.invalidate()} /> : null
+  return account.data ? <TeamPage key={`${account.data.organization_id}:${view}`} view={view} url={url} identity={account.data} refreshVersion={refreshVersion} refresh={() => router.invalidate({ sync: true })} /> : null
 }
 const teamSearch = (input: Record<string, unknown>) => organizationSearch(input, ['general', 'members', 'invitations', 'access', 'registries'])
 const memberSearch = (input: Record<string, unknown>) => organizationSearch(input, ['members', 'invitations'])
@@ -496,7 +496,7 @@ const adminRoute = createRoute({
     }, [navigate])
     return account.data ? <AdminPage identity={account.data}
       tableState={usersTableState(search)} onTableChange={updateTable}
-      refreshVersion={refreshVersion} refresh={() => router.invalidate()} /> : null
+      refreshVersion={refreshVersion} refresh={() => router.invalidate({ sync: true })} /> : null
   },
 })
 const organizationDetailSearch = (input: Record<string, unknown>) => organizationSearch(input, ['overview', 'members', 'invitations', 'activity'])

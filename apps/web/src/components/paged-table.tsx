@@ -1,3 +1,4 @@
+import { WorkspaceQueryPage, useDebouncedWorkspaceQuery } from '../workspace-queries'
 import type { TableQuery } from '@/lib/list-search'
 import { X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
@@ -31,7 +32,11 @@ type OverviewFilters = {
   onChange: (patch: Partial<PagedTableState>) => void
 }
 
-export function PagedTable<T extends { id: string }>({ path, label, columns, refreshVersion, roles = false, statuses = false, defaultStatus = '', overviewFilters, pagedUrl }: { path: string; label: string; columns: DataColumn<T>[]; refreshVersion: number; roles?: boolean; statuses?: boolean; defaultStatus?: string; overviewFilters?: OverviewFilters; pagedUrl?: PagedUrl }) {
+type PagedTableProps<T> = { queryCache?: boolean; path: string; label: string; columns: DataColumn<T>[]; refreshVersion: number; roles?: boolean; statuses?: boolean; defaultStatus?: string; overviewFilters?: OverviewFilters; pagedUrl?: PagedUrl }
+export function PagedTable<T extends { id: string }>(props: PagedTableProps<T>) {
+  return <WorkspaceQueryPage><PagedTableContent {...props} /></WorkspaceQueryPage>
+}
+function PagedTableContent<T extends { id: string }>({ queryCache = false, path, label, columns, refreshVersion, roles = false, statuses = false, defaultStatus = '', overviewFilters, pagedUrl }: PagedTableProps<T>) {
   const [localRole, setRole] = useState('')
   const [localState, setLocalState] = useState<PagedTableState>({ search: '', page: 0, organization: '', status: defaultStatus, runtime: '' })
   const { search: localSearch, page: localPage, organization, status: localStatus, runtime } = overviewFilters?.state ?? localState
@@ -50,8 +55,21 @@ export function PagedTable<T extends { id: string }>({ path, label, columns, ref
       })
     } else setLocalState(current => ({ ...current, ...patch }))
   }, [onOverviewChange, onPagedUrlChange])
-  const [result, setResult] = useState<PageResult<T>>({ items: [], total: 0 }), [error, setError] = useState(''), [loading, setLoading] = useState(true), [retry, setRetry] = useState(0)
+  const [legacyResult, setResult] = useState<PageResult<T>>({ items: [], total: 0 }), [legacyError, setError] = useState(''), [legacyLoading, setLoading] = useState(true), [retry, setRetry] = useState(0)
+  const parameters = new URLSearchParams({ q: search, page: String(page), role, status })
+  if (runtime) parameters.set('runtime', runtime)
+  if (organization) parameters.set('organization', organization)
+  const list = useDebouncedWorkspaceQuery<PageResult<T> | T[]>(`${path}?${parameters}`, queryCache)
+  const value = Array.isArray(list.data) ? { items: list.data, total: list.data.length } : list.data
+  const invalid = value && (!Array.isArray(value.items) || typeof value.total !== 'number')
+  const error = queryCache ? list.error?.message ?? (invalid ? 'Invalid list response. Please retry.' : '') : legacyError
+  const result = queryCache ? !error && value ? value : { items: [], total: 0 } : legacyResult
+  const loading = queryCache ? list.isPending : legacyLoading
   useEffect(() => {
+    if (queryCache && value && !invalid && page && page * 25 >= value.total) update({ page: Math.max(0, Math.ceil(value.total / 25) - 1) })
+  }, [queryCache, value, invalid, page, update])
+  useEffect(() => {
+    if (queryCache) return
     const abort = new AbortController(); setLoading(true); setError('')
     const timer = setTimeout(() => {
       const query = new URLSearchParams({ q: search, page: String(page), role, status })
@@ -66,13 +84,13 @@ export function PagedTable<T extends { id: string }>({ path, label, columns, ref
       }).catch(reason => { if (!abort.signal.aborted) { setError(reason.message); setResult({ items: [], total: 0 }); setLoading(false) } })
     }, 250)
     return () => { clearTimeout(timer); abort.abort() }
-  }, [path, search, page, role, status, organization, runtime, refreshVersion, retry, update])
+  }, [queryCache, path, search, page, role, status, organization, runtime, refreshVersion, retry, update])
   function resetOverviewFilters() {
     update({ search: '', organization: '', status: '', runtime: '', page: 0 })
   }
 
   return <div className="min-w-0 space-y-4">
-    {error ? <Alert variant="destructive"><AlertTitle>{label} could not be loaded</AlertTitle><AlertDescription>{error}<Button variant="outline" onClick={() => setRetry(value => value + 1)}>Retry {label.toLowerCase()}</Button></AlertDescription></Alert> : null}
+    {error ? <Alert variant="destructive"><AlertTitle>{label} could not be loaded</AlertTitle><AlertDescription>{error}<Button variant="outline" onClick={() => { if (queryCache) void list.refetch(); else setRetry(value => value + 1) }}>Retry {label.toLowerCase()}</Button></AlertDescription></Alert> : null}
     <DataTable label={label} columns={columns} data={result.items} loading={loading} server={{ total: result.total, pageIndex: page, pageSize: 25, search, onSearchChange: value => update({ search: value.slice(0, 120), page: 0 }), onPageChange: page => update({ page }) }} toolbar={roles || statuses || overviewFilters || pagedUrl ? <div className="flex min-w-0 max-w-full flex-wrap gap-2">
       {overviewFilters ? <>
         <NativeSelect className="max-w-full" aria-label="Organization" value={organization} onChange={event => update({ organization: event.target.value, page: 0 })}>
