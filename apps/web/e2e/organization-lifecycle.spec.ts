@@ -17,15 +17,15 @@ async function workspace(page: Page, role = 'owner') {
       const offset = Number(url.searchParams.get('page') ?? 0) * 25
       return route.fulfill({ json: { items: filtered.slice(offset, offset + 25), total: filtered.length } })
     }
-    const user = { id: 'target', name: 'Target user', email: 'target@example.com', system_role: 'user', banned: false }
+    const user = { id: '22222222-2222-4222-8222-222222222222', name: 'Target user', email: 'target@example.com', system_role: 'user', banned: false }
     const bodies: Record<string, unknown> = {
       '/auth/session': { user_id: 'owner', name: 'Owner', email: 'owner@example.com', system_role: 'admin', role, organization_id: 'org', organization_name: 'Lab' },
       '/auth/setup': { setup_required: false }, '/auth/profile': {}, '/auth/organizations': [],
       '/auth/organizations/current': { id: 'org', name: 'Lab', is_default: false, logo_url: null },
       '/status': { database: true, docker: true, version: 'test' }, '/server-time': { unix_ms: Date.now(), timezone: 'UTC', utc_offset: '+00:00' },
       '/auth/admin/users': { items: [user], total: 1 },
-      '/auth/admin/users/target': { user, organizations: [{ id: 'org', name: 'Lab', role: 'member', joined_at: '2026-01-02T00:00:00Z' }], sessions: [], summary: { last_sign_in_at: '2026-11-28T00:00:00Z', mfa_enabled: true, api_keys: { active: 2, revoked: 1, expired: 3 } } },
-      '/auth/activity': { items: [], total: 0, users: [{ id: 'target', name: 'Target user' }], organizations: [] },
+      '/auth/admin/users/22222222-2222-4222-8222-222222222222': { user, organizations: [{ id: 'org', name: 'Lab', role: 'member', joined_at: '2026-01-02T00:00:00Z' }], sessions: [], summary: { last_sign_in_at: '2026-11-28T00:00:00Z', mfa_enabled: true, api_keys: { active: 2, revoked: 1, expired: 3 } } },
+      '/auth/activity': { items: [], total: 0, users: [{ id: '22222222-2222-4222-8222-222222222222', name: 'Target user' }], organizations: [] },
     }
     if (path === '/auth/activity') queries.push({ path, q: url.searchParams })
     return route.fulfill({ json: bodies[path] ?? {} })
@@ -83,8 +83,8 @@ test('User details show security metadata and link to filtered activity', async 
   await expect(dialog).toContainText('2 active · 1 revoked · 3 expired')
   await expect(dialog.getByRole('table', { name: 'User organizations', exact: true })).toContainText('Joined')
   await dialog.getByRole('link', { name: 'View user activity', exact: true }).click()
-  await expect.poll(() => queries.find(value => value.path === '/auth/activity')?.q.get('user_id')).toBe('target')
-  await expect(page.getByLabel('User', { exact: true })).toHaveValue('target')
+  await expect.poll(() => queries.find(value => value.path === '/auth/activity')?.q.get('user_id')).toBe('22222222-2222-4222-8222-222222222222')
+  await expect(page.getByLabel('User', { exact: true })).toHaveValue('22222222-2222-4222-8222-222222222222')
 })
 
 test('Ownership transfer can find a member beyond the first page', async ({ page }) => {

@@ -1,3 +1,4 @@
+import { WorkspaceQueryPage, useWorkspaceCache, useScopedWorkspaceQuery, useDebouncedWorkspaceQuery } from './workspace-queries'
 import { TableText } from '@/components/table-text'
 import { ContainerRegistries } from './container-registries'
 import type { OrganizationUrl } from '@/lib/list-search'
@@ -40,10 +41,11 @@ function deliveryMessage(result: ActionResult) {
   return result.email_delivery === 'sent' ? 'Email accepted by the provider. The token is also available below.' : result.email_delivery === 'failed' ? 'Email delivery could not be confirmed. The invitation is valid; share the token privately or regenerate to send another email.' : 'Email is not configured. Share the invitation token privately.'
 }
 function useActions(refresh: Refresh) {
+  const cache = useWorkspaceCache()
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState('')
   async function action(path: string, body = {}): Promise<ActionResult | null> {
     setBusy(true); setMessage('')
-    try { const result = await request<ActionResult | undefined>(`/auth/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: path === 'invitations' || /^invitations\/[^/]+\/renew$/.test(path) ? AbortSignal.timeout(30_000) : undefined }); try { await refresh() } catch { setMessage('Saved, but workspace data could not be refreshed. Refresh workspace to try again.') }; return result ?? {} }
+    try { const result = await request<ActionResult | undefined>(`/auth/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: path === 'invitations' || /^invitations\/[^/]+\/renew$/.test(path) ? AbortSignal.timeout(30_000) : undefined }); try { await refresh(); await cache.invalidate() } catch { setMessage('Saved, but workspace data could not be refreshed. Refresh workspace to try again.') }; return result ?? {} }
     catch (error) { setMessage(error instanceof Error ? error.message : 'The action could not be completed.'); return null }
     finally { setBusy(false) }
   }
@@ -60,7 +62,7 @@ function OperationDialog({ operation, busy, message, close, submit, onCloseAutoF
   </DialogContent></Dialog>
 }
 
-export function AdminPage({ identity, refresh, refreshVersion, tableState, onTableChange }: {
+function AdminContent({ identity, refresh, tableState, onTableChange }: {
   identity: Identity
   refresh: Refresh
   refreshVersion: number
@@ -69,27 +71,19 @@ export function AdminPage({ identity, refresh, refreshVersion, tableState, onTab
 }) {
   const { search, role, status, page } = tableState
   const dialogTriggerId = useRef<string | null>(null)
-  const [version, setVersion] = useState(0)
-  const [result, setResult] = useState<{ items: User[]; total: number } | null>(null); const [loading, setLoading] = useState(true); const [loadError, setLoadError] = useState('')
-  const [detail, setDetail] = useState<UserDetail | null>(null); const [detailId, setDetailId] = useState<string | null>(null); const [detailError, setDetailError] = useState('')
+  const [detailId, setDetailId] = useState<string | null>(null)
   const [operation, setOperation] = useState<Operation | null>(null); const [token, setToken] = useState('')
-  const { busy, message, setMessage, action } = useActions(async () => { await refresh(); setVersion(value => value + 1) })
+  const { busy, message, setMessage, action } = useActions(refresh)
+  const users = useDebouncedWorkspaceQuery<{ items: User[]; total: number }>(`/auth/admin/users?${new URLSearchParams({ q: search, role, status, page: String(page), limit: '10' })}`, identity.system_role === 'admin')
+  const result = users.error ? undefined : users.data
+  const loading = users.isPending
+  const loadError = users.error?.message ?? ''
+  const detailQuery = useScopedWorkspaceQuery<UserDetail>(['user-detail', detailId ?? ''], `/auth/admin/users/${detailId}`, identity.system_role === 'admin' && !!detailId)
+  const detail = detailId && !detailQuery.error ? detailQuery.data : undefined
+  const detailError = detailQuery.error?.message ?? ''
   useEffect(() => {
-    if (identity.system_role !== 'admin') return
-    const abort = new AbortController(); setLoading(true); setLoadError(''); setResult(null)
-    const timer = setTimeout(() => { request<{ items: User[]; total: number }>(`/auth/admin/users?${new URLSearchParams({ q: search, role, status, page: String(page), limit: '10' })}`, { signal: abort.signal }).then(data => {
-      if (abort.signal.aborted) return
-      if (page > 0 && page * 10 >= data.total) { onTableChange({ page: Math.max(0, Math.ceil(data.total / 10) - 1) }); return }
-      setResult(data); setLoading(false)
-    }).catch(error => { if (!abort.signal.aborted) { setLoadError(error.message); setLoading(false) } }) }, 250)
-    return () => { clearTimeout(timer); abort.abort() }
-  }, [search, role, status, page, version, refreshVersion, identity.system_role, onTableChange])
-  useEffect(() => {
-    setDetail(null); setDetailError(''); if (!detailId) return
-    const abort = new AbortController()
-    request<UserDetail>(`/auth/admin/users/${detailId}`, { signal: abort.signal }).then(value => { if (!abort.signal.aborted) setDetail(value) }).catch(error => { if (!abort.signal.aborted) setDetailError(error.message) })
-    return () => abort.abort()
-  }, [detailId, version, refreshVersion])
+    if (result && page > 0 && page * 10 >= result.total) onTableChange({ page: Math.max(0, Math.ceil(result.total / 10) - 1) })
+  }, [result, page, onTableChange])
   if (identity.system_role !== 'admin') return <Notice message="Platform administrator access is required." />
   const open = (triggerId: string, value: Operation) => {
     dialogTriggerId.current = triggerId
@@ -106,7 +100,7 @@ export function AdminPage({ identity, refresh, refreshVersion, tableState, onTab
     {token ? <Alert><AlertTitle>Password reset token</AlertTitle><AlertDescription><p>Share privately with the account owner. Expires in 15 minutes; MFA remains required.</p><code className="break-all select-all">{token}</code><Button variant="outline" onClick={() => setToken('')}>Dismiss token</Button></AlertDescription></Alert> : null}
     <Section title="Platform users" description="Manage platform access separately from organization membership. Sensitive actions require recent identity verification from Security.">
 
-      {loadError ? <><Notice message={loadError} /><Button variant="outline" onClick={() => setVersion(value => value + 1)}>Retry users</Button></> : null}
+      {loadError ? <><Notice message={loadError} /><Button variant="outline" onClick={() => { void users.refetch() }}>Retry users</Button></> : null}
       <DataTable label="Users" toolbar={<div className="flex flex-wrap items-center gap-2" role="group" aria-label="User filters"><DataTableFilter label="Role" value={role} onChange={value => onTableChange({ role: value, page: 0 })} options={[[ '', 'All roles' ], ['admin', 'Admin'], ['user', 'User']]} /><DataTableFilter label="Status" value={status} onChange={value => onTableChange({ status: value, page: 0 })} options={[[ '', 'All statuses' ], ['active', 'Active'], ['banned', 'Banned']]} /><Button variant="ghost" size="sm" className="h-8" disabled={!search && !role && !status && page === 0} onClick={() => onTableChange({ search: '', role: '', status: '', page: 0 })}><X aria-hidden="true" />Reset filters</Button></div>} loading={loading} data={result?.items ?? []} server={{ total: result?.total ?? 0, pageIndex: page, pageSize: 10, search, onSearchChange: value => onTableChange({ search: value, page: 0 }), onPageChange: page => onTableChange({ page }) }} columns={[
         { id: 'user', label: 'User', value: user => `${user.name} ${user.email}`, cell: user => <div><TableText text={`${user.name}${user.id === identity.user_id ? ' (you)' : ''}`} label="user name" /><div className="text-xs text-muted-foreground"><TableText text={user.email} label="user email" /></div></div> },
         { id: 'role', label: 'Platform role', value: user => user.system_role },
@@ -138,22 +132,23 @@ export function AdminPage({ identity, refresh, refreshVersion, tableState, onTab
   </div>
 }
 
-export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' }: { view?: 'all' | 'team' | 'settings' | 'invitations'; url?: OrganizationUrl; identity: Identity; refresh: Refresh; refreshVersion: number }) {
+function TeamContent({ identity, refresh, refreshVersion, url, view = 'all' }: { view?: 'all' | 'team' | 'settings' | 'invitations'; url?: OrganizationUrl; identity: Identity; refresh: Refresh; refreshVersion: number }) {
   const manager = identity.role === 'owner' || identity.role === 'admin'
   const defaultTab = view === 'team' ? 'members' : view === 'invitations' ? 'invitations' : 'general'
   const [localTab, setLocalTab] = useState(defaultTab)
   const requestedTab = url ? url.state.tab ?? defaultTab : localTab
   const tab = !manager && requestedTab === 'invitations' ? 'members' : !manager && requestedTab === 'registries' ? 'general' : requestedTab
   const setTab = url?.onTabChange ?? setLocalTab
-  const [profile, setProfile] = useState<OrgProfile | null>(null); const [profileError, setProfileError] = useState(''); const [version, setVersion] = useState(0)
+  const [version, setVersion] = useState(0)
+  const profileQuery = useScopedWorkspaceQuery<OrgProfile>(['organization-profile'], '/auth/organizations/current')
+  const profile = profileQuery.data
+  const profileError = profileQuery.error?.message ?? ''
   const [token, setToken] = useState(''); const [invitationRole, setInvitationRole] = useState('member'); const [transferTo, setTransferTo] = useState('')
-  const [ownerSearch, setOwnerSearch] = useState(''), [members, setMembers] = useState<Member[]>([]), [ownerError, setOwnerError] = useState('')
-  useEffect(() => {
-    if (identity.role !== 'owner' || tab !== 'access') return
-    const abort = new AbortController(); setOwnerError(''); setMembers([]); setTransferTo('')
-    const timer = setTimeout(() => request<{ items: Member[] } | Member[]>(`/auth/members/search?q=${encodeURIComponent(ownerSearch)}`, { signal: abort.signal }).then(value => { if (!abort.signal.aborted) setMembers(Array.isArray(value) ? value : value.items) }).catch(error => { if (!abort.signal.aborted) setOwnerError(error.message) }), 250)
-    return () => { clearTimeout(timer); abort.abort() }
-  }, [ownerSearch, identity.role, tab, refreshVersion])
+  const [ownerSearch, setOwnerSearch] = useState('')
+  const candidates = useDebouncedWorkspaceQuery<{ items: Member[] } | Member[]>(`/auth/members/search?q=${encodeURIComponent(ownerSearch)}`, identity.role === 'owner' && tab === 'access')
+  const members = candidates.error ? [] : Array.isArray(candidates.data) ? candidates.data : candidates.data?.items ?? []
+  const ownerError = candidates.error?.message ?? ''
+  useEffect(() => { setTransferTo('') }, [ownerSearch, identity.organization_id])
   const [inviting, setInviting] = useState(false)
   const [invitationToken, setInvitationToken] = useState('')
   const [invitationDelivery, setInvitationDelivery] = useState('')
@@ -161,12 +156,6 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
   const operationTriggerId = useRef<string | null>(null)
   const [operation, setOperation] = useState<Operation | null>(null)
   const { busy, message, setMessage, action } = useActions(async () => { await refresh(); setVersion(value => value + 1) })
-  useEffect(() => {
-    // This page is keyed by organization. Keep its editor mounted during background refreshes.
-    const abort = new AbortController(); setProfileError('')
-    request<OrgProfile>('/auth/organizations/current', { signal: abort.signal }).then(value => { if (!abort.signal.aborted) setProfile(value) }).catch(error => { if (!abort.signal.aborted) setProfileError(error.message) })
-    return () => abort.abort()
-  }, [identity.organization_id, version, refreshVersion])
   // A regenerated token is shown only in this browser until explicitly dismissed.
   const open = (value: Operation, triggerId: string | null = null) => {
     operationTriggerId.current = triggerId
@@ -189,7 +178,7 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
       </div>
       <TabsContent value="general" forceMount className={tab === 'general' ? 'min-w-0 space-y-6' : 'hidden'}>
     <Section title="Organization profile" description="Owners and organization admins can update the name and logo.">
-      {profileError ? <><Notice message={profileError} /><Button variant="outline" onClick={() => setVersion(value => value + 1)}>Retry organization</Button></> : null}
+      {profileError ? <><Notice message={profileError} /><Button variant="outline" onClick={() => { void profileQuery.refetch() }}>Retry organization</Button></> : null}
       {!profile ? !profileError ? <p role="status">Loading organization…</p> : null : <>
         {profile.logo_url ? <img src={profile.logo_url} alt={`${profile.name} logo`} className="size-12 object-contain" referrerPolicy="no-referrer" /> : null}
         {manager ? <form key={`${profile.id}:${profile.name}:${profile.logo_url}`} onSubmit={async event => { const input = values(event); await action('organizations/current', { name: input.name, logo_url: input.logo_url.trim() || null }) }} className="flex max-w-xl flex-col gap-4"><fieldset disabled={busy}><FieldGroup><Text name="name" label="Organization name" maxLength={80} defaultValue={profile.name} /><Text name="logo_url" label="Logo URL" type="url" maxLength={2048} required={false} defaultValue={profile.logo_url ?? ''} /><FieldDescription>Optional HTTPS image URL. The image provider receives requests from your browser.</FieldDescription></FieldGroup></fieldset><LoadingButton loading={busy} loadingText="Saving…" type="submit" className="self-start" disabled={busy}>Save organization</LoadingButton></form> : <p>{profile.name}</p>}
@@ -199,7 +188,7 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
       </TabsContent>
       {manager ? <TabsContent value="registries"><ContainerRegistries refreshVersion={refreshVersion + version} /></TabsContent> : null}
       <TabsContent value="members" className={tab === 'members' ? 'min-w-0' : 'hidden'}>
-    <Section title="Members" description="Manage membership and organization roles. Platform roles are managed in Users."><PagedTable<Member> pagedUrl={url} label="Members" path="/auth/members/search" roles refreshVersion={refreshVersion + version} columns={[
+    <Section title="Members" description="Manage membership and organization roles. Platform roles are managed in Users."><PagedTable<Member> queryCache pagedUrl={url} label="Members" path="/auth/members/search" roles refreshVersion={refreshVersion + version} columns={[
       { id: 'name', label: 'Member', value: member => `${member.name} ${member.email}`, cell: member => <div><TableText text={`${member.name}${member.id === identity.user_id ? ' (you)' : ''}`} label="member name" /><div className="text-xs text-muted-foreground"><TableText text={member.email} label="member email" /></div></div> },
       { id: 'role', label: 'Role', value: member => member.role },
       ...(manager ? [{ id: 'actions', label: 'Actions', cell: (member: Member) => <div className="flex flex-wrap gap-2">{identity.role === 'owner' ? ['owner', 'admin', 'member'].filter(role => role !== member.role).map(role => <Button key={role} id={`member-role-${member.id}-${role}`} variant="outline" disabled={busy} onClick={event => open({ title: `Change ${member.name} to ${role}?`, description: 'The last owner is protected. Platform access is unchanged.', path: `members/${member.id}/role`, kind: 'confirm', body: { role } }, event.currentTarget.id)}>Make {role}</Button>) : null}{member.id !== identity.user_id && (identity.role === 'owner' || member.role === 'member') ? <Button variant="outline" disabled={busy} onClick={() => open({ title: `Remove ${member.name}?`, description: 'Removes membership and sessions active in this organization. Other memberships remain.', path: `members/${member.id}/remove`, kind: 'confirm' })}>Remove</Button> : null}</div> }] : []),
@@ -215,7 +204,7 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
         </form>}
       </FormDialog>
       {token ? <Alert><AlertTitle>Invitation token</AlertTitle><AlertDescription><p>{delivery}</p><code className="break-all select-all">{token}</code><Button type="button" variant="outline" onClick={() => setToken('')}>Dismiss token</Button></AlertDescription></Alert> : null}
-      <PagedTable<Invitation> pagedUrl={url} label="Invitations" path="/auth/invitations/search" roles statuses refreshVersion={refreshVersion + version} columns={[
+      <PagedTable<Invitation> queryCache pagedUrl={url} label="Invitations" path="/auth/invitations/search" roles statuses refreshVersion={refreshVersion + version} columns={[
         { id: 'email', label: 'Email', value: invite => invite.email }, { id: 'status', label: 'Status', value: invite => invite.status ?? 'pending' }, { id: 'inviter', label: 'Invited by', value: invite => invite.inviter_name ?? 'Unknown' }, { id: 'delivery', label: 'Email delivery', value: invite => invite.delivery_status ?? 'unknown' }, { id: 'role', label: 'Role', value: invite => invite.role }, { id: 'expires', label: 'Expires', value: invite => invite.expires_at, cell: invite => <time dateTime={invite.expires_at}>{new Date(invite.expires_at).toLocaleString()}</time> },
         { id: 'actions', label: 'Actions', cell: invite => <div className="flex flex-wrap gap-2">{invite.role === 'member' || identity.role === 'owner' ? <Button variant="outline" disabled={busy || !['pending', 'expired'].includes(invite.status ?? 'pending')} onClick={() => open({ title: `Regenerate invitation for ${invite.email}?`, description: 'Invalidates the old token, creates a new token valid for two days and attempts to email it.', path: `invitations/${invite.id}/renew`, kind: 'confirm' })}>Regenerate</Button> : null}<Button id={`cancel-invitation-${invite.id}`} variant="outline" disabled={busy || (invite.status ?? 'pending') !== 'pending' || (invite.role === 'admin' && identity.role !== 'owner')} onClick={event => open({ title: `Cancel invitation for ${invite.email}?`, description: 'The invitation token will stop working.', path: `invitations/${invite.id}/revoke`, kind: 'confirm' }, event.currentTarget.id)}>Cancel invitation</Button></div> },
       ]} />
@@ -244,3 +233,7 @@ export function TeamPage({ identity, refresh, refreshVersion, url, view = 'all' 
     }} operation={operation} busy={busy} message={message} close={() => setOperation(null)} submit={async body => { if (!operation) return; const result = await action(operation.path, body); if (result) { if (result.token) { setToken(result.token); setDelivery(deliveryMessage(result)) }; setOperation(null) } }} />
   </div>
 }
+
+export function AdminPage(props: Parameters<typeof AdminContent>[0]) { return <WorkspaceQueryPage><AdminContent {...props} /></WorkspaceQueryPage> }
+
+export function TeamPage(props: Parameters<typeof TeamContent>[0]) { return <WorkspaceQueryPage><TeamContent {...props} /></WorkspaceQueryPage> }

@@ -30,16 +30,41 @@ export function useWorkspaceQuery<K extends keyof WorkspaceData>(resource: K) {
   return useScopedWorkspaceQuery<WorkspaceData[K]>([resource], `/${resource}`)
 }
 
-export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string) {
+export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string, enabled = true, delayMs = 0) {
   const cache = useWorkspaceCache()
   const router = useRouter()
   const query = useQuery({
     queryKey: [...cache.key, ...key],
-    queryFn: ({ signal }) => cache.read(signal, signal => request<T>(path, { signal })),
-    enabled: cache.active,
+    queryFn: ({ signal }) => cache.read(signal, async signal => {
+      if (delayMs) await waitForQuery(signal, delayMs)
+      return request<T>(path, { signal })
+    }),
+    enabled: cache.active && enabled,
   })
   useEffect(() => {
     if (query.error instanceof ApiRequestError && query.error.status === 401) void router.invalidate()
   }, [query.error, router])
   return query
+}
+
+// Observe the selected parameters immediately, so Refresh awaits that query
+// even during debounce. Fresh cache hits need no timer or duplicate request.
+export function useDebouncedWorkspaceQuery<T>(path: string, enabled = true) {
+  const query = useScopedWorkspaceQuery<T>(['read', path], path, enabled, 250)
+  return { ...query, data: enabled ? query.data : undefined, error: enabled ? query.error : null }
+}
+
+function waitForQuery(signal: AbortSignal, delayMs: number) {
+  signal.throwIfAborted()
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort)
+      resolve()
+    }, delayMs)
+    function abort() {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', abort, { once: true })
+  })
 }
