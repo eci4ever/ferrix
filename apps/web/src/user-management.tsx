@@ -186,7 +186,7 @@ function TeamContent({ identity, refresh, refreshVersion, url, view = 'all' }: {
     </Section>
     {manager ? <OrganizationPolicy path="/auth/organizations/policy" canEdit={identity.role === 'owner'} refreshVersion={refreshVersion + version} /> : null}
       </TabsContent>
-      {manager ? <TabsContent value="registries"><ContainerRegistries refreshVersion={refreshVersion + version} /></TabsContent> : null}
+      {manager ? <TabsContent value="registries"><ContainerRegistries /></TabsContent> : null}
       <TabsContent value="members" className={tab === 'members' ? 'min-w-0' : 'hidden'}>
     <Section title="Members" description="Manage membership and organization roles. Platform roles are managed in Users."><PagedTable<Member> queryCache pagedUrl={url} label="Members" path="/auth/members/search" roles refreshVersion={refreshVersion + version} columns={[
       { id: 'name', label: 'Member', value: member => `${member.name} ${member.email}`, cell: member => <div><TableText text={`${member.name}${member.id === identity.user_id ? ' (you)' : ''}`} label="member name" /><div className="text-xs text-muted-foreground"><TableText text={member.email} label="member email" /></div></div> },

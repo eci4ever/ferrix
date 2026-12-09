@@ -7,13 +7,14 @@ const execute = promisify(execFile)
 // Never retain screenshots/traces while the one-time credential is visible.
 test.use({ actionTimeout: 15_000, trace: 'off', screenshot: 'off', video: 'off' })
 
-test('Create API key, deploy nginx through an agent, inspect usage and revoke access', async ({ page, browser }) => {
+test('Create API key, deploy nginx through an agent, inspect usage and revoke access', async ({ page, browser }, testInfo) => {
   test.setTimeout(180_000)
   const base = process.env.FERRIX_E2E_URL!
   if (process.env.FERRIX_E2E_DISPOSABLE !== '1') throw new Error('Use the disposable Services UI runner.')
   expect(new URL(base).port).not.toBe('5173')
   await signInAdmin(page)
-  await page.getByRole('link', { name: 'API keys', exact: true }).click()
+  await page.getByRole('button', { name: 'Account menu', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'API Keys', exact: true }).click()
   await page.getByRole('button', { name: 'Create API key', exact: true }).click()
   let dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('checkbox', { name: 'Read projects and services', exact: true })).toBeChecked()
@@ -70,7 +71,7 @@ test('Create API key, deploy nginx through an agent, inspect usage and revoke ac
     await expect(history.getByRole('columnheader', { name: 'Started by' })).toBeVisible()
     await expect(history).toContainText('Services UI test')
     await expect(history).toContainText('API key · Scoped agent')
-    await page.screenshot({ path: '/private/tmp/ferrix-deployment-initiator.png', fullPage: true, animations: 'disabled' })
+    await page.screenshot({ path: testInfo.outputPath('deployment-initiator.png'), fullPage: true, animations: 'disabled' })
     await page.goto('/api-keys')
     for (const operation of ['stop', 'start']) expect((await agent.request.post(`/api/v1/services/${deployment.service_id}/control`, { headers: { Authorization: `Bearer ${secret}` }, data: { operation } })).status()).toBe(204)
     expect(result.stdout.includes(secret) || result.stderr.includes(secret)).toBe(false)
@@ -85,7 +86,7 @@ test('Create API key, deploy nginx through an agent, inspect usage and revoke ac
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await page.setViewportSize({ width: 390, height: 844 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await page.screenshot({ path: '/private/tmp/ferrix-api-keys-mobile.png', fullPage: true, animations: 'disabled' })
+    await page.screenshot({ path: testInfo.outputPath('api-keys-mobile.png'), fullPage: true, animations: 'disabled' })
     await row.getByRole('button', { name: 'Revoke', exact: true }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Revoke key', exact: true }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -119,4 +120,33 @@ test('Organization member can create only a read-only agent key', async ({ page,
     expect((await agent.request.get('/api/v1/projects', { headers: { Authorization: `Bearer ${secret}` } })).status()).toBe(200)
     expect((await agent.request.post('/api/v1/projects', { headers: { Authorization: `Bearer ${secret}` }, data: { name: 'Should be forbidden' } })).status()).toBe(403)
   } finally { await admin.close(); await agent.close() }
+})
+
+test('API key metadata refresh, usage and revocation work against PostgreSQL without a deployment', async ({ page, browser }) => {
+  test.skip(process.env.FERRIX_E2E_DISPOSABLE !== '1', 'Requires disposable schema and ports.')
+  await signInAdmin(page)
+  await page.goto('/api-keys')
+  await page.getByRole('button', { name: 'Create API key', exact: true }).click()
+  await page.getByLabel('Key name', { exact: true }).fill('Metadata refresh key')
+  await page.getByRole('button', { name: 'Generate key', exact: true }).click()
+  const credential = page.getByLabel('New API key', { exact: true })
+  await expect(credential).toBeVisible()
+  const token = await credential.innerText()
+  await page.getByRole('button', { name: 'I saved this key', exact: true }).click()
+  const agent = await browser.newContext({ baseURL: process.env.FERRIX_E2E_URL! })
+  try {
+    expect((await agent.request.get('/api/v1/projects', { headers: { Authorization: `Bearer ${token}` } })).status()).toBe(200)
+    const row = page.getByRole('table', { name: 'API keys', exact: true }).getByRole('row').filter({ hasText: 'Metadata refresh key' })
+    await page.getByRole('button', { name: 'Refresh workspace', exact: true }).click()
+    await expect(row).not.toContainText('Never')
+    await row.getByRole('button', { name: 'Usage', exact: true }).click()
+    await expect(page.getByRole('table', { name: 'API key usage', exact: true })).toContainText('/api/v1/projects')
+    await expect(page.getByRole('dialog')).not.toContainText(token)
+    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await row.getByRole('button', { name: 'Revoke', exact: true }).click()
+    await page.getByRole('button', { name: 'Revoke key', exact: true }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(row).toContainText('Revoked')
+    expect((await agent.request.get('/api/v1/projects', { headers: { Authorization: `Bearer ${token}` } })).status()).toBe(401)
+  } finally { await agent.close() }
 })

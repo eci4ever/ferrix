@@ -457,7 +457,7 @@ const platformSettingsRoute = createRoute({ getParentRoute: () => rootRoute, pat
   const { account } = rootRoute.useLoaderData()
   return <WorkspaceQueryPage><PlatformSettings admin={account.data?.system_role === 'admin'} /></WorkspaceQueryPage>
 } })
-const apiKeysRoute = createRoute({ getParentRoute: () => rootRoute, path: '/api-keys', component: function Keys() { const { account } = rootRoute.useLoaderData(); return account.data ? <ApiKeysPage key={account.data.organization_id} identity={account.data} /> : null } })
+const apiKeysRoute = createRoute({ getParentRoute: () => rootRoute, path: '/api-keys', component: function Keys() { const { account } = rootRoute.useLoaderData(); return account.data ? <WorkspaceQueryPage><ApiKeysPage identity={account.data} /></WorkspaceQueryPage> : null } })
 const adminRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/admin',
