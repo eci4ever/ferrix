@@ -39,6 +39,7 @@ export function PlatformSettings({ admin }: { admin: boolean }) {
   const [error, setError] = useState(''), [message, setMessage] = useState(''), [working, setBusy] = useState(false)
   const busy = working || query.isFetching || !!query.error
   useEffect(() => { if (settings) setEmailProvider(String(settings.email.provider ?? 'smtp')) }, [settings?.email.revision])
+  useEffect(() => { if (!query.error && !query.isFetching) setError('') }, [query.dataUpdatedAt, query.error, query.isFetching])
   async function save(section: Section, event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!settings) return
@@ -75,7 +76,7 @@ export function PlatformSettings({ admin }: { admin: boolean }) {
     <div className="space-y-1"><h1 className="text-2xl font-semibold">Platform Settings</h1><p className="text-sm text-muted-foreground">Installation-wide settings.</p><DocumentationLink topic="users">Platform settings guide</DocumentationLink></div>
     <p className="text-sm text-muted-foreground">Saving requires recent identity verification. <Link className="text-foreground underline underline-offset-4" to="/security">Verify your identity in Security</Link>.</p>
     {message ? <Alert role="status"><AlertTitle>{message}</AlertTitle></Alert> : null}
-    {error || query.error ? <Alert variant="destructive"><AlertTitle>Settings need attention</AlertTitle><AlertDescription>{error || query.error?.message}<Button variant="outline" disabled={query.isFetching || working} onClick={() => { void query.refetch() }}>Reload settings</Button></AlertDescription></Alert> : null}
+    {error || query.error ? <Alert variant="destructive"><AlertTitle>Settings need attention</AlertTitle><AlertDescription>{error || query.error?.message}<Button variant="outline" disabled={query.isFetching || working} onClick={() => { setError(''); void query.refetch() }}>Reload settings</Button></AlertDescription></Alert> : null}
     {!settings ? <p role="status">Loading platform settings…</p> : <Tabs value={activeTab} onValueChange={setActiveTab} className="min-w-0 gap-6">
       <ScrollableTabsList activeValue={activeTab} aria-label="Platform settings sections" className="h-auto min-h-10"><TabsTrigger value="timezone" className="min-h-9 px-3">General</TabsTrigger><TabsTrigger value="email" className="min-h-9 px-3">Email</TabsTrigger><TabsTrigger value="social" className="min-h-9 px-3">Social Login</TabsTrigger><TabsTrigger value="ai">AI</TabsTrigger><TabsTrigger value="ingress">Domains & Tunnel</TabsTrigger><TabsTrigger value="recovery">Backup & recovery</TabsTrigger></ScrollableTabsList>
       <TabsContent value="ai"><AIProviderSettings refresh={refresh}/></TabsContent>

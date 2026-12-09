@@ -20,9 +20,9 @@ export function ProfilePage() {
   const query = useOperationalQuery<Profile>(['account-profile'], '/auth/profile', true, { sanitize: profileMetadata })
   const refresh = useAccountRefresh()
   return <>{query.error ? <Alert variant="destructive"><AlertTitle>Profile unavailable</AlertTitle><AlertDescription>{query.error.message}<Button variant="outline" onClick={() => { void query.refetch() }}>Retry profile</Button></AlertDescription></Alert> : null}
-    {query.data ? <ProfileForm profile={query.data} refresh={refresh} blocked={!!query.error || query.isFetching} /> : !query.error ? <p role="status">Loading profile…</p> : null}</>
+    {query.data ? <ProfileForm profile={query.data} refresh={refresh} blocked={!!query.error || query.isFetching} readVersion={query.dataUpdatedAt} /> : !query.error ? <p role="status">Loading profile…</p> : null}</>
 }
-function ProfileForm({ profile, refresh, blocked }: { profile: Profile; refresh: () => Promise<unknown>; blocked: boolean }) {
+function ProfileForm({ profile, refresh, blocked, readVersion }: { profile: Profile; refresh: () => Promise<unknown>; blocked: boolean; readVersion: number }) {
   const [name, setName] = useState(profile.name)
   const [avatar, setAvatar] = useState(profile.avatar)
   const [avatarUrl, setAvatarUrl] = useState(profile.avatar_url ?? '')
@@ -38,6 +38,7 @@ function ProfileForm({ profile, refresh, blocked }: { profile: Profile; refresh:
   }, [profile])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  useEffect(() => { if (!blocked) setError('') }, [readVersion, blocked])
   return <div className="flex flex-col gap-6">
     <h1 className="text-2xl font-semibold">Profile</h1>
     {error && <Alert variant="destructive" role="alert"><AlertTitle>Profile needs attention</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}

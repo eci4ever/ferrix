@@ -81,6 +81,7 @@ test('Successful profile write followed by failed refresh reports saved outcome 
   f.state.fail = ''
   await page.getByRole('button', { name: 'Retry profile', exact: true }).click()
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Saved name')
+  await expect(page.getByText('Profile saved, but refresh failed.', { exact: false })).toHaveCount(0)
   expect(f.writes.filter(w => w.path === '/auth/profile')).toHaveLength(1)
 })
 
@@ -125,6 +126,7 @@ test('Platform snapshot is shared with AI; secret drafts survive unchanged Refre
   f.state.fail = ''
   await page.getByRole('button', { name: 'Reload settings', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Save AI settings', exact: true })).toBeEnabled()
+  await expect(page.getByText('AI settings saved, but refresh failed.', { exact: false })).toHaveCount(0)
   expect(f.writes.filter(w => w.path === '/auth/platform-settings/ai')).toHaveLength(1)
 })
 
@@ -221,4 +223,23 @@ test('Late encrypted backup response is discarded after changing organization', 
   await page.getByRole('tab', { name: 'Backup & recovery', exact: true }).click()
   await expect(page.getByLabel('Platform backup recovery key', { exact: true })).toHaveCount(0)
   expect(downloads).toHaveLength(0)
+})
+
+
+test('Domain saved-write read failure can be retried without losing drafts or repeating the save', async ({ page }) => {
+  const f = await setup(page)
+  await page.goto('/platform/settings')
+  await page.getByRole('tab', { name: 'Domains & Tunnel', exact: true }).click()
+  await page.getByLabel('Domain suffix', { exact: true }).fill('saved.example.invalid')
+  await page.getByRole('button', { name: 'Review changes', exact: true }).click()
+  f.state.fail = '/auth/ingress'
+  await page.getByRole('button', { name: 'Save domain settings', exact: true }).click()
+  await expect(page.getByText('Domain settings saved, but refresh failed.', { exact: false })).toBeVisible()
+  await expect(page.getByLabel('Domain suffix', { exact: true })).toHaveValue('saved.example.invalid')
+  await expect(page.getByRole('button', { name: 'Refresh settings', exact: true })).toBeEnabled()
+  f.state.fail = ''
+  await page.getByRole('button', { name: 'Refresh settings', exact: true }).click()
+  await expect(page.getByText('Domain settings saved, but refresh failed.', { exact: false })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Review changes', exact: true })).toBeEnabled()
+  expect(f.writes.filter(w => w.path === '/auth/platform-settings/ingress')).toHaveLength(1)
 })

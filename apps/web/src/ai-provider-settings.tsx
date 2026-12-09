@@ -1,6 +1,6 @@
 import { usePlatformSettings } from './account-settings-queries'
 import { clearSecretInputs } from '@/lib/account-settings-metadata'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { request } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
@@ -13,6 +13,7 @@ export function AIProviderSettings({ refresh }: { refresh: () => Promise<void> }
   const config = query.data?.ai
   const [error, setError] = useState(''), [message, setMessage] = useState(''), [working, setBusy] = useState(false)
   const busy = working || query.isFetching || !!query.error
+  useEffect(() => { if (!query.error && !query.isFetching) setError('') }, [query.dataUpdatedAt, query.error, query.isFetching])
   return <Card><CardHeader><CardTitle><h2>AI provider</h2></CardTitle><CardDescription>One platform-wide OpenAI-compatible provider. Only platform administrators can change it. AI is read-only and disabled by default.</CardDescription></CardHeader><CardContent className="flex flex-col gap-4">
     {error || query.error ? <Alert variant="destructive"><AlertTitle>AI settings need attention</AlertTitle><AlertDescription>{error || query.error?.message}</AlertDescription></Alert> : null}{message ? <p role="status">{message}</p> : null}
     {config ? <form key={config.revision} className="flex max-w-xl flex-col gap-5" onSubmit={e => { e.preventDefault(); const form = e.currentTarget; const f = new FormData(form); const key = String(f.get('api_key') || ''); setBusy(true); setError(''); setMessage(''); void request('/auth/platform-settings/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: config.revision, values: { enabled: f.get('enabled') === 'on', api_url: String(f.get('api_url')), model: String(f.get('model')), ...(f.get('clear_key') ? { api_key: '' } : key ? { api_key: key } : {}) } }) }).then(async () => { clearSecretInputs(form); setMessage('AI settings saved.'); try { await refresh() } catch { setError('AI settings saved, but refresh failed. Reload settings before making further changes.') } }).catch(e => setError(e.message)).finally(() => setBusy(false)) }}>
