@@ -4,6 +4,7 @@ async function setup(page: Page) {
   const state = { user: 'alice', org: 'a', role: 'owner', system: 'admin', revision: 0, signedIn: true, failUsers: false, failMembers: false, failDetail: false, failProfile: false }
   const reads: string[] = [], writes: string[] = []
   let gate: Promise<void> | undefined, release: (() => void) | undefined
+  let userGate: Promise<void> | undefined, releaseUsers: (() => void) | undefined
   await page.route('**/api/v1/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api/v1', '')
     if (route.request().method() !== 'GET') {
@@ -20,6 +21,7 @@ async function setup(page: Page) {
     const user = { id: 'target', name: marker, email: 'target@example.invalid', system_role: 'user', banned: false, created_at: '2026-12-09T00:00:00Z' }
     if (path === '/auth/admin/users' && state.failUsers || path === '/auth/members/search' && state.failMembers || path === '/auth/admin/users/target' && state.failDetail || path === '/auth/organizations/current' && state.failProfile) return route.fulfill({ status: 503, json: { error: 'Temporary management failure' } })
     if (path === '/auth/members/search' && gate) await gate
+    if (path === '/auth/admin/users' && url.searchParams.get('q') && userGate) await userGate
     const result: Record<string, unknown> = {
       '/auth/session': { user_id: state.user, session_id: `${state.user}-session`, name: state.user, organization_id: state.org, organization_name: `Organization ${state.org}`, role: state.role, system_role: state.system },
       '/auth/organizations': [{ id: 'a', name: 'Organization a', role: 'owner' }, { id: 'b', name: 'Organization b', role: 'owner' }],
@@ -39,7 +41,7 @@ async function setup(page: Page) {
     }
     return route.fulfill({ json: result[path] ?? {} })
   })
-  return { state, reads, writes, delayMembers() { gate = new Promise<void>(done => { release = done }); return () => { gate = undefined; release!() } } }
+  return { state, reads, writes, delayUsers() { userGate = new Promise<void>(done => { releaseUsers = done }); return () => { userGate = undefined; releaseUsers!() } }, delayMembers() { gate = new Promise<void>(done => { release = done }); return () => { gate = undefined; release!() } } }
 }
 const usersTable = (page: Page) => page.getByRole('table', { name: 'Users', exact: true })
 
@@ -167,4 +169,26 @@ test('successful organization save followed by refresh failure never retries the
   await page.getByRole('button', { name: 'Refresh workspace', exact: true }).click()
   await expect(page.getByLabel('Organization name', { exact: true })).toHaveValue('alice-a-1')
   expect(writes).toHaveLength(1)
+})
+
+
+test('Refresh waits for the newly selected filter even during its debounce', async ({ page }) => {
+  const fixture = await setup(page)
+  await page.goto('/admin')
+  await expect(usersTable(page)).toContainText('alice-a-0')
+  const release = fixture.delayUsers()
+  // Freeze the debounce clock until Refresh has begun on the selected key.
+  await page.clock.install()
+  await page.clock.pauseAt(Date.now())
+  try {
+    await page.getByLabel('Search Users', { exact: true }).fill('filtered')
+    await page.getByRole('button', { name: 'Refresh workspace', exact: true }).click()
+    await page.clock.runFor(300)
+    await expect.poll(() => fixture.reads.some(path => path.includes('/auth/admin/users?q=filtered'))).toBe(true)
+    await expect(page.getByRole('button', { name: 'Refresh workspace', exact: true })).toBeDisabled()
+    release()
+    await page.clock.resume()
+    await expect(page.getByRole('button', { name: 'Refresh workspace', exact: true })).toBeEnabled()
+    await expect(usersTable(page)).toContainText('alice-a-0')
+  } finally { release() }
 })

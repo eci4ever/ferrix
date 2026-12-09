@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
@@ -30,12 +30,15 @@ export function useWorkspaceQuery<K extends keyof WorkspaceData>(resource: K) {
   return useScopedWorkspaceQuery<WorkspaceData[K]>([resource], `/${resource}`)
 }
 
-export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string, enabled = true) {
+export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string, enabled = true, delayMs = 0) {
   const cache = useWorkspaceCache()
   const router = useRouter()
   const query = useQuery({
     queryKey: [...cache.key, ...key],
-    queryFn: ({ signal }) => cache.read(signal, signal => request<T>(path, { signal })),
+    queryFn: ({ signal }) => cache.read(signal, async signal => {
+      if (delayMs) await waitForQuery(signal, delayMs)
+      return request<T>(path, { signal })
+    }),
     enabled: cache.active && enabled,
   })
   useEffect(() => {
@@ -44,16 +47,24 @@ export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string,
   return query
 }
 
-// Keep URL/form state outside the cache; only settle the request parameters.
+// Observe the selected parameters immediately, so Refresh awaits that query
+// even during debounce. Fresh cache hits need no timer or duplicate request.
 export function useDebouncedWorkspaceQuery<T>(path: string, enabled = true) {
-  const [settled, setSettled] = useState(path)
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(path), 250)
-    return () => clearTimeout(timer)
-  }, [path])
-  const query = useScopedWorkspaceQuery<T>(['read', settled], settled, enabled)
-  const transitioning = path !== settled
-  return { ...query, data: enabled && !transitioning ? query.data : undefined,
-    error: enabled && !transitioning ? query.error : null,
-    isPending: transitioning || query.isPending }
+  const query = useScopedWorkspaceQuery<T>(['read', path], path, enabled, 250)
+  return { ...query, data: enabled ? query.data : undefined, error: enabled ? query.error : null }
+}
+
+function waitForQuery(signal: AbortSignal, delayMs: number) {
+  signal.throwIfAborted()
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort)
+      resolve()
+    }, delayMs)
+    function abort() {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', abort, { once: true })
+  })
 }

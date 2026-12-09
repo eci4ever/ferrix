@@ -78,3 +78,9 @@ Registry credentials and resource-access editors retain their existing workflows
 
 `management-query.spec.ts` adds cache reuse, Refresh loading/error recovery,
 organization/user isolation, permission gating and saved-write regression cases.
+
+Debounced management lists observe the selected key immediately and delay only
+the cancellable read. Refresh therefore waits for that selected filter even
+inside the 250 ms debounce window. Changing filters or suspending a scope aborts
+the timer before it can issue an obsolete request; fresh cache hits render
+without waiting for a timer.
