@@ -14,10 +14,15 @@ export function createWorkspaceCache(identity: CacheIdentity) {
     queries: { staleTime: 30_000, gcTime: 5 * 60_000, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false },
     mutations: { retry: false },
   } })
+  const refreshReaders = new Set<() => Promise<unknown>>()
   let active = true
   let generation = 0
   return {
     key, client,
+    registerRefreshRead(read: () => Promise<unknown>) {
+      refreshReaders.add(read)
+      return () => { refreshReaders.delete(read) }
+    },
     get active() { return active },
     resume() { active = true },
     suspend() {
@@ -25,6 +30,7 @@ export function createWorkspaceCache(identity: CacheIdentity) {
       generation++
       const cancelled = client.cancelQueries()
       client.clear()
+      refreshReaders.clear()
       return cancelled
     },
     async read<T>(signal: AbortSignal, fetchData: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -42,9 +48,9 @@ export function createWorkspaceCache(identity: CacheIdentity) {
       // QueryClient's multi-query refetch rejects on the first error. Await
       // each exact active query so a failed sibling cannot end Refresh early.
       const queries = client.getQueryCache().findAll({ queryKey: key, type: 'active' })
-      const results = await Promise.allSettled(queries.map(query => client.refetchQueries(
+      const results = await Promise.allSettled([...queries.map(query => client.refetchQueries(
         { queryKey: query.queryKey, exact: true, type: 'active' }, { throwOnError: true },
-      )))
+      )), ...Array.from(refreshReaders, read => Promise.resolve().then(read))])
       if (!active || started !== generation) return
       const failure = results.find(result => result.status === 'rejected')
       if (failure?.status === 'rejected') throw failure.reason

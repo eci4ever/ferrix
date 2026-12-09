@@ -1,6 +1,6 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users and Organization management. TanStack
+Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management and project/service details. TanStack
 Router owns navigation, URL filters/pagination and session validation. Other
 pages retain their existing loaders/effects during the incremental migration.
 
@@ -84,3 +84,31 @@ the cancellable read. Refresh therefore waits for that selected filter even
 inside the 250 ms debounce window. Changing filters or suspending a scope aborts
 the timer before it can issue an obsolete request; fresh cache hits render
 without waiting for a timer.
+
+## Project and service detail
+
+Project environment lists and environment service lists use scoped keys containing
+project/environment IDs. Runtime snapshots poll through Query every five seconds
+for lists and three seconds for service detail; metadata detail polls every three
+seconds. Polling pauses in hidden tabs. URL filters and selected environments stay
+in Router; forms, secret configuration and environment values stay local.
+
+Service resource permissions are checked on entry (even with warm cached data)
+and every five seconds for non-managers. Privileged controls wait for the fresh
+entry check. A permission change remounts the editor to discard local secrets;
+401/403/404 metadata errors hide the service. Transient metadata failures retain
+an existing configuration draft. The API remains authoritative for every action.
+The route also verifies that the service belongs to the requested project.
+
+Deployment history/output remains volatile component state with a three-second
+poll. Mounted volatile readers register with the workspace refresh coordinator:
+Refresh awaits both active queries and these reads, including an in-flight poll,
+without adding output to Query. Readers unregister/abort on unmount and are
+removed when the scope is suspended. Secret editors, logs, terminal, metrics and
+other nested operational panels retain their existing workflows in this phase.
+
+Create/delete/configure/control/deploy/rollback writes invalidate active metadata
+and lists. A saved write followed by a failed read reports the saved outcome and
+does not repeat the write. Tests: `project-service-query.spec.ts`, the opt-in
+`project-service-query-live.spec.ts` (disposable Services UI runner), and the cache
+unit tests including volatile-reader refresh waiting/cleanup.
