@@ -1,3 +1,7 @@
+import { useOperationalQuery, useWorkspaceCache } from '@/workspace-queries'
+import { updateMetadata } from '@/lib/account-settings-metadata'
+import type { UpdateStatus } from '@/lib/account-settings-metadata'
+export type { UpdateStatus } from '@/lib/account-settings-metadata'
 import { useEffect, useState } from 'react'
 import { ApiRequestError, request } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -7,50 +11,37 @@ import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 
-export type UpdateStatus = { supported: boolean; active: boolean; stage: string; target_version: string | null; backup_path: string | null }
 const stages: Record<string, string> = { preparing: 'Preparing updater', pulling: 'Downloading the release image', backing_up: 'Backing up PostgreSQL and configuration', updating: 'Replacing the Ferrix container', verifying: 'Checking Ferrix health', succeeded: 'Update completed', rolling_back: 'Recovering the previous image', rolled_back: 'Update failed; previous image recovered', failed: 'Update failed. Review the upgrade guide and host update log.' }
 
 const updateSteps: readonly string[] = ['preparing', 'pulling', 'backing_up', 'updating', 'verifying']
 
 export function useSelfUpdate() {
-  const [status, setStatus] = useState<UpdateStatus | null>(null)
+  const cache = useWorkspaceCache()
+  const [pollMs, setPollMs] = useState(15 * 60_000)
+  const query = useOperationalQuery<UpdateStatus>(['platform-update-status'], '/releases/update', true, { staleTime: 0, refetchInterval: pollMs, sanitize: updateMetadata })
+  const status = query.data ?? null
   const [busy, setBusy] = useState(false)
   const [seen, setSeen] = useState(false)
+  const [uncertain, setUncertain] = useState(false)
   const [error, setError] = useState('')
-  const [connectionError, setConnectionError] = useState('')
   const active = busy || Boolean(status?.active)
-  useEffect(() => {
-    const controller = new AbortController()
-    let loading = false
-    const refresh = async () => {
-      if (loading) return
-      if (document.visibilityState === 'hidden') return
-      loading = true
-      try {
-        const next = await request<UpdateStatus>('/releases/update', { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
-        if (controller.signal.aborted) return
-        setStatus(next)
-        if (next.active) setSeen(true)
-        setConnectionError('')
-      } catch {
-        if (!controller.signal.aborted && active) setConnectionError('Waiting for Ferrix to reconnect. The independent updater continues while Ferrix restarts. If it does not return, follow the upgrade guide on the VPS.')
-      } finally { loading = false }
-    }
-    void refresh()
-    const timer = window.setInterval(() => void refresh(), active ? 3_000 : 15 * 60_000)
-    document.addEventListener('visibilitychange', refresh)
-    return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh) }
-  }, [active])
-
+  const connectionError = query.error ? active ? 'Waiting for Ferrix to reconnect. The independent updater continues while Ferrix restarts. If it does not return, follow the upgrade guide on the VPS.' : query.error.message : uncertain ? 'Checking whether the updater started. Ferrix will reconnect automatically.' : ''
+  useEffect(() => { setPollMs(active ? 3000 : 15 * 60_000); if (status?.active) setSeen(true) }, [active, status?.active])
+  useEffect(() => { if (status && (status.stage !== 'preparing' || !status.active)) setUncertain(false) }, [status?.stage, status?.active])
+  function setStatus(value: UpdateStatus) { if (cache.active) cache.client.setQueryData([...cache.key, 'platform-update-status'], updateMetadata(value)) }
   async function start(version: string, values: Record<string, unknown>) {
-    setBusy(true); setError(''); setConnectionError('')
+    setBusy(true); setError(''); setUncertain(false)
     try {
+      await cache.client.cancelQueries({ queryKey: [...cache.key, 'platform-update-status'], exact: true })
+      if (!cache.active) return
       const next = await request<UpdateStatus>('/releases/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(180_000), body: JSON.stringify({ ...values, version }) })
+      await cache.client.cancelQueries({ queryKey: [...cache.key, 'platform-update-status'], exact: true })
       setStatus(next); setSeen(true)
     } catch (error) {
       if (!(error instanceof ApiRequestError)) {
+        await cache.client.cancelQueries({ queryKey: [...cache.key, 'platform-update-status'], exact: true })
         setStatus({ supported: true, active: true, stage: 'preparing', target_version: version, backup_path: null }); setSeen(true)
-        setConnectionError('Checking whether the updater started. Ferrix will reconnect automatically.')
+        setUncertain(true)
       } else { setError(error.message) }
     }
     finally { setBusy(false) }

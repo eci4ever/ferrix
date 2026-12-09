@@ -1,3 +1,6 @@
+import { useOperationalQuery } from './workspace-queries'
+import { useAccountRefresh } from './account-settings-queries'
+import { sessionMetadata, securityMetadata, securityAuditMetadata } from '@/lib/account-settings-metadata'
 import { SocialAccounts } from './social-accounts'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
@@ -25,7 +28,7 @@ export type Member = { id: string; name: string; email: string; role: string; jo
 export type Organization = { id: string; name: string; role: string; logo_url?: string | null; joined_at?: string | null }
 export type Invitation = { id: string; email: string; role: string; expires_at: string; status?: string; inviter_name?: string | null; delivery_status?: string }
 export type User = { id: string; name: string; email: string; system_role: string; banned: boolean }
-export type Security = { two_factor_enabled: boolean; recovery_codes_remaining: number; fresh_until: string }
+export type Security = { two_factor_enabled: boolean; recovery_codes_remaining: number }
 export type Audit = { id: string; action: string; created_at: string }
 type Refresh = () => Promise<void>
 
@@ -165,11 +168,21 @@ export function LoginPage({ setupRequired, refresh, initialMode = 'login' }: { s
   </main>
 }
 
-export function SecurityPage({ sessions, security, audit, refresh, refreshVersion = 0 }: { sessions: Session[]; security: Security; audit: Audit[]; refresh: Refresh; refreshVersion?: number }) {
+export function SecurityPage() {
+  const sessionsQuery = useOperationalQuery<Session[]>(['account-sessions'], '/auth/sessions', true, { staleTime: 0, sanitize: sessionMetadata })
+  const securityQuery = useOperationalQuery<Security>(['account-security'], '/auth/security', true, { staleTime: 0, sanitize: securityMetadata })
+  const auditQuery = useOperationalQuery<Audit[]>(['account-security-audit'], '/auth/audit', true, { sanitize: securityAuditMetadata })
+  const refresh = useAccountRefresh()
+  const error = sessionsQuery.error || securityQuery.error || auditQuery.error
+  return <>{error ? <Alert variant="destructive"><AlertTitle>Security unavailable</AlertTitle><AlertDescription>{error.message}<Button variant="outline" onClick={() => { void refresh().catch(() => {}) }}>Retry security</Button></AlertDescription></Alert> : null}
+    {sessionsQuery.data && securityQuery.data ? <SecurityContent sessions={sessionsQuery.data} security={securityQuery.data} audit={auditQuery.error ? [] : auditQuery.data ?? []} refresh={refresh} blocked={!!sessionsQuery.error || !!securityQuery.error || sessionsQuery.isFetching || securityQuery.isFetching} /> : !error ? <p role="status">Loading security…</p> : null}</>
+}
+function SecurityContent({ sessions, security, audit, refresh, blocked }: { sessions: Session[]; security: Security; audit: Audit[]; refresh: Refresh; blocked: boolean }) {
   const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('social') ? 'connected' : 'verification')
   const tabClass = (value: string) => tab === value ? 'min-w-0' : 'hidden'
   const formClass = 'flex max-w-xl flex-col gap-4'
-  const [message, setMessage] = useState(() => new URLSearchParams(window.location.search).get('social') === 'failed' ? 'Could not connect your social account. Verify your identity and try again.' : ''); const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState(() => new URLSearchParams(window.location.search).get('social') === 'failed' ? 'Could not connect your social account. Verify your identity and try again.' : ''); const [working, setBusy] = useState(false)
+  const busy = working || blocked
   const [enrollment, setEnrollment] = useState<{ secret: string; otpauth_url: string } | null>(null)
   const [codes, setCodes] = useState<string[]>([])
   const [setupOpen, setSetupOpen] = useState(false)
@@ -252,7 +265,7 @@ export function SecurityPage({ sessions, security, audit, refresh, refreshVersio
       </Dialog>
     </section>
       </TabsContent>
-      <TabsContent value="connected" forceMount className={tabClass('connected')}><SocialAccounts refresh={refresh} refreshVersion={refreshVersion}/></TabsContent>
+      <TabsContent value="connected" forceMount className={tabClass('connected')}><SocialAccounts refresh={refresh}/></TabsContent>
       <TabsContent value="password" forceMount className={tabClass('password')}>
     <section className={panel}><h2 className="font-semibold">Change password</h2><p className="text-sm text-muted-foreground">Use at least 12 characters. Changing your password signs out every session, including this one.</p><form onSubmit={async e => { await action('change-password', data(e)) }} className={formClass}><FieldGroup><TextField name="password" label="Existing password" type="password" autoComplete="current-password" /><TextField name="new_password" label="New password" type="password" autoComplete="new-password" /><TextField name="code" label="Authenticator or recovery code (if enabled)" required={false} autoComplete="one-time-code" /></FieldGroup><Button className="self-start" disabled={busy} type="submit">Change password and sign out</Button></form></section>
       </TabsContent>

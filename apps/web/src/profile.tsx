@@ -1,5 +1,8 @@
+import { useAccountRefresh } from './account-settings-queries'
+import { useOperationalQuery } from './workspace-queries'
+import { profileMetadata } from '@/lib/account-settings-metadata'
 import { LoadingButton } from '@/components/loading-button'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { request } from '@/lib/api'
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert'
@@ -13,16 +16,32 @@ const panel = 'flex flex-col gap-4 rounded-xl border bg-card p-6 text-card-foreg
 
 export type Profile = { name: string; email: string; avatar: string; avatar_url?: string | null }
 
-export function ProfilePage({ profile, refresh }: { profile: Profile; refresh: () => Promise<unknown> }) {
+export function ProfilePage() {
+  const query = useOperationalQuery<Profile>(['account-profile'], '/auth/profile', true, { sanitize: profileMetadata })
+  const refresh = useAccountRefresh()
+  return <>{query.error ? <Alert variant="destructive"><AlertTitle>Profile unavailable</AlertTitle><AlertDescription>{query.error.message}<Button variant="outline" onClick={() => { void query.refetch() }}>Retry profile</Button></AlertDescription></Alert> : null}
+    {query.data ? <ProfileForm profile={query.data} refresh={refresh} blocked={!!query.error || query.isFetching} readVersion={query.dataUpdatedAt} /> : !query.error ? <p role="status">Loading profile…</p> : null}</>
+}
+function ProfileForm({ profile, refresh, blocked, readVersion }: { profile: Profile; refresh: () => Promise<unknown>; blocked: boolean; readVersion: number }) {
   const [name, setName] = useState(profile.name)
   const [avatar, setAvatar] = useState(profile.avatar)
   const [avatarUrl, setAvatarUrl] = useState(profile.avatar_url ?? '')
-  const [busy, setBusy] = useState(false)
+  const [working, setBusy] = useState(false)
+  const busy = working || blocked
+  const previous = useRef(profile)
+  useEffect(() => {
+    const old = previous.current
+    setName(value => value === old.name ? profile.name : value)
+    setAvatar(value => value === old.avatar ? profile.avatar : value)
+    setAvatarUrl(value => value === (old.avatar_url ?? '') ? profile.avatar_url ?? '' : value)
+    previous.current = profile
+  }, [profile])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  useEffect(() => { if (!blocked) setError('') }, [readVersion, blocked])
   return <div className="flex flex-col gap-6">
     <h1 className="text-2xl font-semibold">Profile</h1>
-    {error && <Alert variant="destructive" role="alert"><AlertTitle>Profile could not be saved</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
+    {error && <Alert variant="destructive" role="alert"><AlertTitle>Profile needs attention</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
     <ActionNotice message={notice} onDismiss={() => setNotice('')} />
     <section className={panel}><h2 className="font-semibold">Personal details</h2>
       <form className="flex flex-col gap-4" onSubmit={async event => {
@@ -30,8 +49,8 @@ export function ProfilePage({ profile, refresh }: { profile: Profile; refresh: (
         setBusy(true); setError(''); setNotice('')
         try {
           await request('/auth/profile', { method: 'POST', notifyOnError: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, avatar, avatar_url: avatarUrl.trim() || null }) })
-          await refresh()
           setNotice('Profile saved.')
+          try { await refresh() } catch { setError('Profile saved, but refresh failed. Retry profile before making further changes.') }
         } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save profile. Try again.') }
         finally { setBusy(false) }
       }}>
