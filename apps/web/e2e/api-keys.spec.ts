@@ -1,3 +1,4 @@
+import { DEFAULT_APPLICATION_IMAGE } from '../src/application-defaults'
 import { signInAdmin } from './helpers/session'
 import { test, expect } from '@playwright/test'
 import { execFile } from 'node:child_process'
@@ -39,7 +40,7 @@ test('Create API key, deploy nginx through an agent, inspect usage and revoke ac
     expect(await reference.text()).toContain('FERRIX_API_KEY')
     expect((await agent.request.get('/api/v1/auth/admin/users', { headers: { Authorization: `Bearer ${secret}` } })).status()).toBe(403)
     const script = fileURLToPath(new URL('../../../scripts/agents/deploy-image.py', import.meta.url))
-    const result = await execute('python3', [script, '--url', base, '--project', 'API agent project', '--application', 'Agent nginx', '--image', 'nginx:alpine', '--port', '80', '--timeout', '100'], { env: { ...process.env, FERRIX_API_KEY: secret }, timeout: 120_000 })
+    const result = await execute('python3', [script, '--url', base, '--project', 'API agent project', '--application', 'Agent nginx', '--image', DEFAULT_APPLICATION_IMAGE, '--port', '80', '--timeout', '100'], { env: { ...process.env, FERRIX_API_KEY: secret }, timeout: 120_000 })
     const deployment = JSON.parse(result.stdout)
     expect(deployment.status).toBe('succeeded')
     expect(deployment.runtime_state).toBe('running')
@@ -61,7 +62,7 @@ test('Create API key, deploy nginx through an agent, inspect usage and revoke ac
     const projects = await (await agent.request.get('/api/v1/projects', { headers: scopedHeaders })).json()
     expect(projects.map((project: { id: string }) => project.id)).toEqual([deployment.project_id])
     expect((await agent.request.post('/api/v1/projects', { headers: scopedHeaders, data: { name: 'Forbidden project' } })).status()).toBe(404)
-    const scopedResult = await execute('python3', [script, '--url', base, '--application', 'Scoped nginx', '--image', 'nginx:alpine', '--port', '80', '--timeout', '100'], { env: { ...process.env, FERRIX_API_KEY: scopedSecret }, timeout: 120_000 })
+    const scopedResult = await execute('python3', [script, '--url', base, '--application', 'Scoped nginx', '--image', DEFAULT_APPLICATION_IMAGE, '--port', '80', '--timeout', '100'], { env: { ...process.env, FERRIX_API_KEY: scopedSecret }, timeout: 120_000 })
     const scopedDeployment = JSON.parse(scopedResult.stdout)
     expect(scopedDeployment.project_id).toBe(deployment.project_id)
     expect(scopedDeployment.status).toBe('succeeded')
