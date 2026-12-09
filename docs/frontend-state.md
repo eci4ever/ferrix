@@ -1,6 +1,6 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security and Platform Settings. TanStack
+Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys and container registry metadata. TanStack
 Router owns navigation, URL filters/pagination and session validation. Other
 pages retain their existing loaders/effects during the incremental migration.
 
@@ -74,7 +74,8 @@ Organization editors retain their local drafts when unchanged responses refresh.
 Successful management writes await session revalidation and active query
 invalidation; failed reads after a saved write report the refresh failure without
 retrying the POST. Inactive query entries are marked stale for the next visit.
-Registry credentials and resource-access editors retain their existing workflows.
+Registry credentials remain local; registry metadata queries are described below.
+Resource-access editors retain their existing workflows.
 
 `management-query.spec.ts` adds cache reuse, Refresh loading/error recovery,
 organization/user isolation, permission gating and saved-write regression cases.
@@ -206,3 +207,49 @@ cache metadata unit test injects credential fields and verifies they are not
 stored. Existing Profile, Security/MFA, social, provider/ingress and release tests
 remain part of validation; real MFA tests require the disposable Services UI
 runner so development accounts are not changed.
+
+
+## API keys and container registries
+
+API key listings, allowed creation scopes, project choices and per-key usage now
+use scoped queries. The usage key includes the selected API key ID; closed usage
+dialogs do not fetch. Listing/usage reads revalidate on entry (`staleTime: 0`).
+Workspace Refresh awaits mounted reads; Refresh API keys also refreshes open usage.
+Read failures hide old key/usage rows and disable key creation. Missing permission
+metadata defaults to no additional scopes. The backend still authorizes writes.
+
+Organization registries and service registry bindings use sanitized metadata
+queries. Registry options load only when the binding permits management; organization
+management loads only for owners/admins. Refresh updates saved selections while
+preserving an explicitly edited local selection. Binding access loss hides controls,
+and scope changes discard open dialogs and credential drafts. Successful writes
+invalidate active scoped reads. A failed follow-up read never repeats creation,
+revocation, registry rotation or binding writes.
+
+A field whitelist strips unexpected credential fields from key lists, usage,
+registry options and nested bindings **before** Query stores responses. Registry
+usernames/passwords stay in the form DOM. A newly generated API key stays only in
+the one-time local dialog, including when its follow-up metadata read fails. Writes
+use direct requests, outside Query's mutation cache. Tests:
+`access-query.spec.ts`, `container-registries.spec.ts`,
+`container-registries-live.spec.ts`, `api-keys.spec.ts`, and
+`access-metadata.test.mjs`.
+
+## Remaining migration audit
+
+The main authenticated pages use Query, but some nested readers still use manual
+effects or event-driven requests. This batch does not migrate these readers:
+
+| Area | Remaining readers | Boundary for a later migration |
+| --- | --- | --- |
+| Source | Application source, GitHub App repo/branch choices, PHP template metadata | Cache display metadata; keep source credentials and upload previews local |
+| Scheduling/operations | Scheduled Jobs, run history, service schedules, previews, notification webhooks, domains, deployment scans, metrics | Cache scoped metadata; keep commands, job output, raw logs and webhook secrets local |
+| Backups/databases | Backup summaries/lists/jobs, policies, project backups, managed databases | Separate metadata from passwords, connection strings, archives and restore material |
+| Resource access | Assignment editor, member visibility | Recheck permissions and clear stale assignments on access loss |
+| Configuration | Shared variables, service notes/transfer choices | Keep decrypted environment values and private notes outside shared cache |
+| Shell/public | Notification inbox, server clock, session validation, public social-provider status | Preserve shell authentication ordering; public queries cannot reuse authenticated cache |
+| Streams/actions | Terminal, service/Swarm logs, uploads, downloads, backup export and OAuth actions | Remain volatile/direct; integrate eligible reads with the Refresh coordinator rather than caching secrets/output |
+
+`useEffect` alone does not identify an unmigrated reader: many migrated forms use
+it to synchronize local drafts or clear errors. Authentication stays in Router;
+queries do not replace authoritative session validation.
