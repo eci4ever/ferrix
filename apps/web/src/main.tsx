@@ -530,9 +530,8 @@ const activityRoute = createRoute({
 })
 const aiRoute = createRoute({ getParentRoute: () => rootRoute, path: '/ai', validateSearch: aiSearch, component: function AIWorkspace() {
   const { account } = rootRoute.useLoaderData()
-  const refreshVersion = useContext(WorkspaceRefresh)
   const search = aiRoute.useSearch()
-  return account.data ? <AIPage key={account.data.organization_id} search={search} refreshVersion={refreshVersion} /> : null
+  return account.data ? <WorkspaceQueryPage><AIPage key={`${search.service}:${search.deployment}`} search={search} /></WorkspaceQueryPage> : null
 } })
 const documentationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/documentation', validateSearch: (search: Record<string, unknown>) => ({ topic: typeof search.topic === 'string' ? search.topic.slice(0, 64) : undefined }), component: function Documentation() { const { topic } = documentationRoute.useSearch(); const navigate = documentationRoute.useNavigate(); return <DocumentationPage topic={topic} onTopicChange={topic => { void navigate({ search: { topic }, resetScroll: false }) }} /> } })
 
