@@ -1,6 +1,6 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors, lifecycle schedules, PR previews, notification webhook metadata, resource-access editors and Scheduled Jobs/history metadata. TanStack
+Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors, lifecycle schedules, PR previews, notification webhook metadata, resource-access editors, Scheduled Jobs/history metadata, PHP template catalog/status/creation choices and service transfer destinations. TanStack
 Router owns navigation, URL filters/pagination and session validation. Other
 pages retain their existing loaders/effects during the incremental migration.
 
@@ -242,10 +242,9 @@ listed below; decrypted values and streams intentionally stay outside Query:
 
 | Area | Remaining readers | Boundary for a later migration |
 | --- | --- | --- |
-| PHP templates | Catalog, provisioning status and creation choices | Cache display metadata; keep generated credentials and provisioning actions local |
 | Scheduling/operations | Domains, deployment scans, service metrics and telemetry log history | Cache scoped metadata; keep commands, job output, raw logs and webhook secrets local |
 | Backups/databases | Backup summaries/lists/jobs, policies, project backups, managed databases | Separate metadata from passwords, connection strings, archives and restore material |
-| Configuration | Shared variables, service notes/transfer choices | Keep decrypted environment values and private notes outside shared cache |
+| Configuration | Shared variables and service notes | Keep decrypted environment values and private notes outside shared cache |
 | Shell/public | Notification inbox (disk warning is migrated), server clock, session validation, public social-provider status | Preserve shell authentication ordering; public queries cannot reuse authenticated cache |
 | Streams/actions | Terminal, service/Swarm logs, uploads, downloads, backup export and OAuth actions | Remain volatile/direct; integrate eligible reads with the Refresh coordinator rather than caching secrets/output |
 
@@ -361,3 +360,40 @@ and jobs-query-live.spec.ts using disposable PostgreSQL. The live case creates,
 edits, queues and deletes a paused job on an undeployed service, so the worker
 records a skipped occurrence without executing a container command. The existing
 opt-in Rust job execution tests cover actual Docker timeout/retry/output behavior.
+
+
+## PHP templates and service transfers
+
+PHP creation reads are lazy: the open wizard observes the built-in catalog,
+member choices and MariaDB choices in its environment. Each read uses the scoped
+client and a field whitelist before storage. Closed wizards do not fetch during
+Refresh. Opening revalidates all choices before enabling creation; Refresh keeps
+local name, student, database and resource-limit drafts. Missing or denied choices
+block submission. Switching environments remounts the wizard and discards its old
+draft. Service template status uses a service-keyed query, including a null result
+for ordinary services. Entry revalidation precedes cached status/actions; denied
+or failed reads hide status and provisioning controls. Only organization managers
+see creation/provisioning and transfer actions; service readers retain existing
+permission to read template display status.
+
+Move/clone dialogs load a sanitized project environment list only while open.
+Refresh workspace awaits that query; Refresh environments rechecks it directly.
+Refresh preserves the local clone name and destination, but a removed destination
+cannot be submitted. Reopening starts a new draft and revalidates access even
+with warm cached choices. User/organization/role changes replace the client and
+remove old forms. Late reads and action results cannot update a departed scope.
+
+Creation, provisioning, deploy and transfer remain explicit non-retrying requests,
+not Query mutations. Generated credentials, connection configuration, environment
+values and action results never enter this cache. A completed create/provision/
+deploy followed by failed metadata refresh reports the saved outcome without
+repeating the action. Starter catalog file contents are built-in source templates,
+not an application's uploaded/private source or generated environment.
+
+Tests: `template-transfer-query.spec.ts`, `service-transfer.spec.ts`,
+`template-metadata.test.mjs` and `template-transfer-query-live.spec.ts`. The live
+suite uses the disposable PostgreSQL Services UI runner; it verifies catalog,
+refresh, real clone and member denial without deploying or provisioning a database.
+Domains (including ownership challenges/tunnel rules), backup/database workflows,
+metrics/log history, shared secret editors, private notes and shell/public readers
+remain listed in the audit above for later work or deliberate volatile handling.
