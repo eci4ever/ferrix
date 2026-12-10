@@ -941,4 +941,4 @@ reference. Keep it aligned with `docs/api-keys.md` and the server key policy.
 
 ## Frontend query state
 
-Home, Projects, Activity, Users, Organization management, project/service detail, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys and container registry metadata use scoped TanStack Query clients. See [frontend state management](frontend-state.md) for cache boundaries, cancellation, mutation invalidation, Refresh workspace and regression tests. Other pages retain their existing loaders/effects during the initial migration.
+Home, Projects, Activity, Users, Organization management, project/service detail, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors use scoped TanStack Query clients. See [frontend state management](frontend-state.md) for cache boundaries, cancellation, mutation invalidation, Refresh workspace and regression tests. Other pages retain their existing loaders/effects during the initial migration.
