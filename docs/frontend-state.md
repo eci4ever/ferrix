@@ -289,3 +289,5 @@ dialog if metadata refresh fails, until dismissed or permission/scope is lost.
 Tests: `source-query.spec.ts`, `github-app.spec.ts`, the isolated PostgreSQL
 `github-source.spec.ts`/`source-upload.spec.ts`, existing registry/service suites,
 and `source-metadata.test.mjs`.
+
+Source refresh permission changes: workspace Refresh waits for all sibling reads before deciding which failures remain relevant. A Source 403/404 is obsolete only when the same scoped service-access snapshot confirms that a member no longer has developer access. Other failures still propagate. This rule also covers the volatile upload preview reader; preview data and secrets remain outside Query cache. Viewers never see Source retry controls, and restoring access mounts a fresh editor.

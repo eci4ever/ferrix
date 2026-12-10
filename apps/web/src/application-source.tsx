@@ -17,14 +17,16 @@ import { Alert,AlertTitle,AlertDescription } from '@/components/ui/alert'
 import { Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useOperationalQuery, useWorkspaceCache } from './workspace-queries'
+import { useSourceRefreshErrorGuard } from './source-query-access'
 import { sourceMetadata, type Source } from '@/lib/source-metadata'
 export function ApplicationSource({serviceId,canManage}:{serviceId:string;canManage:boolean}){
  const cache=useWorkspaceCache()
- const query=useOperationalQuery<Source>(['service-source',serviceId],`/services/${serviceId}/source`,canManage,{staleTime:0,refetchInterval:10_000,sanitize:sourceMetadata})
+ const reportRefreshError=useSourceRefreshErrorGuard(serviceId)
+ const query=useOperationalQuery<Source>(['service-source',serviceId],`/services/${serviceId}/source`,canManage,{staleTime:0,refetchInterval:10_000,sanitize:sourceMetadata,reportRefreshError})
  const [verified,setVerified]=useState(false)
  useEffect(()=>{if(!canManage)setVerified(false);else if(query.isSuccess&&!query.isFetching)setVerified(true)},[canManage,query.isSuccess,query.isFetching])
  const source=verified?query.data:undefined
- const error=query.error?.message??''
+ const error=canManage?query.error?.message??'':''
  return <><Card><CardHeader><CardTitle><h2>Application source</h2></CardTitle><CardDescription>Choose an image, GitHub repository or source archive.</CardDescription></CardHeader><CardContent>{error?<div className="flex flex-col gap-3"><Alert variant="destructive"><AlertTitle>Could not load source</AlertTitle><AlertDescription>{error}</AlertDescription></Alert><Button variant="outline" onClick={()=>void query.refetch()}>Retry source</Button></div>:null}{!canManage?<p>An application developer assignment or organization manager role is required to edit source settings.</p>:source?<SourceForm key={`${serviceId}:${!!source.github_app_manage}`} initial={source} serviceId={serviceId} blocked={!!query.error} onSaved={()=>cache.invalidate()}/>:!error?<Skeleton className="h-48"/>:null}</CardContent></Card>{canManage && source?.mode === 'image' && !query.error ? <ServiceRegistry serviceId={serviceId} onSaved={async()=>{}} /> : null}</>
 }
 function SourceForm({initial,serviceId,onSaved,blocked}:{initial:Source;serviceId:string;blocked:boolean;onSaved:()=>Promise<void>}){

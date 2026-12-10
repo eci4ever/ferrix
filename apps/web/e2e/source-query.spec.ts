@@ -205,3 +205,64 @@ test('transient Source failure preserves App draft and disables writes without c
  await expect(page.getByRole('button',{name:'Save source',exact:true})).toBeEnabled()
  expect(f.writes).toHaveLength(0)
 })
+
+for(const symptom of ['retry','refresh'] as const)test(`revoked developer access clears obsolete Source ${symptom} failure`,async({page})=>{
+ const f=await setup(page);f.state.role='member';f.state.manager=false
+ await page.goto(url);await expect(page.getByLabel('Branch',{exact:true})).toHaveValue('main')
+ await page.getByLabel('Branch',{exact:true}).fill('PRIVATE-discarded-draft')
+ // Make the Source denial finish before the access response, just as on mac3.
+ const release=f.delay('/services/service/access');f.state.permission='viewer';f.state.fail='/services/service/source';f.state.code=403
+ try{
+  await page.getByRole('button',{name:'Refresh workspace',exact:true}).click()
+  await expect(page.getByRole('button',{name:'Retry source',exact:true})).toBeVisible()
+ }finally{release()}
+ await expect(page.getByText('Access: viewer',{exact:true})).toBeVisible()
+ await expect(page.getByRole('button',{name:'Refresh workspace',exact:true})).toBeEnabled()
+ await expect(page.getByLabel('Branch',{exact:true})).toHaveCount(0)
+ if(symptom==='retry'){
+  await expect(page.getByRole('button',{name:'Retry source',exact:true})).toHaveCount(0)
+  const count=f.reads.filter(path=>path==='/services/service/source').length
+  await page.getByRole('button',{name:'Refresh workspace',exact:true}).click()
+  expect(f.reads.filter(path=>path==='/services/service/source')).toHaveLength(count)
+ }else await expect(page.getByText('Refresh failed. Please try again.',{exact:true})).toHaveCount(0)
+})
+
+for(const code of [403,503])test(`Refresh still reports genuine Source ${code} failure for a developer`,async({page})=>{
+ const f=await setup(page);f.state.role='member';f.state.manager=false
+ await page.goto(url);await expect(page.getByLabel('Branch',{exact:true})).toHaveValue('main')
+ f.state.fail='/services/service/source';f.state.code=code
+ await page.getByRole('button',{name:'Refresh workspace',exact:true}).click()
+ await expect(page.getByText('Refresh failed. Please try again.',{exact:true})).toBeVisible()
+ await expect(page.getByRole('button',{name:'Retry source',exact:true})).toBeVisible()
+ f.state.fail='';await page.getByRole('button',{name:'Retry source',exact:true}).click()
+ await expect(page.getByLabel('Branch',{exact:true})).toHaveValue('main')
+})
+
+test('access restored after revocation loads fresh Source without restoring discarded draft',async({page})=>{
+ const f=await setup(page);f.state.role='member';f.state.manager=false
+ await page.goto(url);await expect(page.getByLabel('Branch',{exact:true})).toHaveValue('main')
+ await page.getByLabel('Branch',{exact:true}).fill('discard-me')
+ f.state.permission='viewer';f.state.fail='/services/service/source';f.state.code=403
+ await page.getByRole('button',{name:'Refresh workspace',exact:true}).click()
+ await expect(page.getByText('Access: viewer',{exact:true})).toBeVisible()
+ await expect(page.getByRole('button',{name:'Retry source',exact:true})).toHaveCount(0)
+ f.state.permission='developer';f.state.fail='';f.state.branch='restored-branch'
+ await page.getByRole('button',{name:'Refresh workspace',exact:true}).click()
+ await expect(page.getByLabel('Branch',{exact:true})).toHaveValue('restored-branch')
+})
+
+test('revoked developer upload access clears obsolete metadata and preview failures',async({page})=>{
+ const f=await setup(page);f.state.role='member';f.state.manager=false;f.state.mode='upload'
+ await page.goto(url);await page.getByText('Included files',{exact:true}).click()
+ await expect(page.getByText('private-source.php',{exact:true})).toBeVisible()
+ const release=f.delay('/services/service/access');f.state.permission='viewer';f.state.fail='/services/service/source';f.state.code=403
+ try{
+  await page.getByRole('button',{name:'Refresh workspace',exact:true}).click()
+  await expect(page.getByRole('button',{name:'Retry source',exact:true})).toBeVisible()
+ }finally{release()}
+ await expect(page.getByText('Access: viewer',{exact:true})).toBeVisible()
+ await expect(page.getByRole('button',{name:'Refresh workspace',exact:true})).toBeEnabled()
+ await expect(page.getByText('Refresh failed. Please try again.',{exact:true})).toHaveCount(0)
+ await expect(page.getByRole('button',{name:/^Retry source/})).toHaveCount(0)
+ await expect(page.getByText('private-source.php',{exact:true})).toHaveCount(0)
+})

@@ -4,7 +4,7 @@ import { QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { ApiRequestError, request, subscribeToApiWrites } from '@/lib/api'
 import type { HomeSummary, Project } from '@/lib/api'
-import type { WorkspaceCache } from '@/lib/workspace-cache'
+import type { RefreshErrorGuard, WorkspaceCache } from '@/lib/workspace-cache'
 
 export const WorkspaceWriteRefresh = createContext<() => Promise<void>>(async () => { throw new Error('Workspace refresh requires an authenticated scope.') })
 
@@ -32,12 +32,15 @@ export function useWorkspaceQuery<K extends keyof WorkspaceData>(resource: K) {
   return useScopedWorkspaceQuery<WorkspaceData[K]>([resource], `/${resource}`)
 }
 
-export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string | (() => string), enabled = true, delayMs = 0, options: { refetchInterval?: number; staleTime?: number; sanitize?: (data: T) => T } = {}) {
+type WorkspaceQueryOptions<T> = { refetchInterval?: number; staleTime?: number; sanitize?: (data: T) => T; reportRefreshError?: RefreshErrorGuard }
+
+export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string | (() => string), enabled = true, delayMs = 0, options: WorkspaceQueryOptions<T> = {}) {
   const cache = useWorkspaceCache()
   const router = useRouter()
-  const { sanitize, ...queryOptions } = options
+  const { sanitize, reportRefreshError, ...queryOptions } = options
   const query = useQuery({
     ...queryOptions,
+    meta: { reportRefreshError },
     queryKey: [...cache.key, ...key],
     queryFn: ({ signal }) => cache.read(signal, async signal => {
       if (delayMs) await waitForQuery(signal, delayMs)
@@ -75,20 +78,20 @@ function waitForQuery(signal: AbortSignal, delayMs: number) {
 }
 
 // Volatile output stays in component state, but participates in shell Refresh.
-export function useWorkspaceRefreshRead(read: (signal: AbortSignal) => Promise<void>) {
+export function useWorkspaceRefreshRead(read: (signal: AbortSignal) => Promise<void>, reportRefreshError?: RefreshErrorGuard) {
   const cache = useWorkspaceCache()
   useEffect(() => {
     const controller = new AbortController()
     const unregister = cache.registerRefreshRead(async () => {
       try { await cache.read(controller.signal, read) }
       catch (error) { if (!controller.signal.aborted) throw error }
-    })
+    }, reportRefreshError)
     return () => { unregister(); controller.abort() }
-  }, [cache, read])
+  }, [cache, read, reportRefreshError])
 }
 
 // Operational snapshots may survive transient failures, but never access loss.
-export function useOperationalQuery<T>(key: readonly string[], path: string | (() => string), enabled = true, options: { refetchInterval?: number; staleTime?: number; sanitize?: (data: T) => T } = {}) {
+export function useOperationalQuery<T>(key: readonly string[], path: string | (() => string), enabled = true, options: WorkspaceQueryOptions<T> = {}) {
   const query = useScopedWorkspaceQuery<T>(key, path, enabled, 0, options)
   const denied = query.error instanceof ApiRequestError && [401, 403, 404].includes(query.error.status)
   return { ...query, data: enabled && !denied ? query.data : undefined }
