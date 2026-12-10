@@ -102,3 +102,21 @@ test('Refresh awaits volatile readers without caching output and unregisters the
   assert.equal(reads, 1)
   await cache.suspend()
 })
+
+test('Refresh ignores an obsolete Source denial only after the permission sibling settles', async t => {
+ const cache=createWorkspaceCache(identity)
+ const accessKey=[...cache.key,'service-access','service']
+ let revoked=false
+ const gate=deferred()
+ const access={queryKey:accessKey,queryFn:({signal})=>cache.read(signal,async()=>{if(revoked)await gate.promise;return {can_develop:!revoked}})}
+ const source={queryKey:[...cache.key,'service-source','service'],meta:{reportRefreshError:error=>!(error.status===403&&cache.client.getQueryData(accessKey)?.can_develop===false)},queryFn:({signal})=>cache.read(signal,async()=>{if(revoked)throw Object.assign(new Error('Source denied'),{status:403});return {mode:'github'}})}
+ const observers=[access,source].map(query=>new QueryObserver(cache.client,query))
+ const stops=observers.map(observer=>observer.subscribe(()=>{}))
+ t.after(async()=>{gate.resolve();stops.forEach(stop=>stop());await cache.suspend()})
+ await Promise.all([cache.client.fetchQuery(access),cache.client.fetchQuery(source)])
+ revoked=true;let done=false
+ const refresh=cache.invalidate().then(()=>{done=true},error=>{done=true;throw error})
+ const settled=refresh.then(()=>null,error=>error)
+ await tick();assert.equal(done,false)
+ gate.resolve();assert.equal(await settled,null)
+})

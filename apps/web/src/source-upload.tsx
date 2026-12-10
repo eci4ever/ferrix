@@ -1,5 +1,6 @@
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useSourceRefreshErrorGuard } from './source-query-access'
 import { useWorkspaceCache, useWorkspaceRefreshRead } from './workspace-queries'
 import { upload } from '@/lib/upload'
 import { Progress } from '@/components/ui/progress'
@@ -29,6 +30,7 @@ export function SourceUpload({serviceId,initial,onSaved,blocked=false}:{serviceI
 // this mounted editor, never into Source's metadata query or a mutation cache.
 export function SavedSourceUpload({serviceId,uploadId,blocked,onSaved}:{serviceId:string;uploadId?:string;blocked:boolean;onSaved:()=>Promise<void>}) {
  const cache=useWorkspaceCache()
+ const reportRefreshError=useSourceRefreshErrorGuard(serviceId)
  const [initial,setInitial]=useState<Revision|null>(null),[loaded,setLoaded]=useState(!uploadId),[error,setError]=useState('')
  const read=useCallback(async(signal:AbortSignal)=>{
   if(!uploadId||blocked)return
@@ -40,6 +42,6 @@ export function SavedSourceUpload({serviceId,uploadId,blocked,onSaved}:{serviceI
   }catch(reason){if(!signal.aborted&&cache.active){if(reason instanceof ApiRequestError&&[401,403,404].includes(reason.status)){setInitial(null);setLoaded(false)}setError(reason instanceof Error?reason.message:'Could not load source preview.');throw reason}}
  },[cache,serviceId,uploadId,blocked])
  useEffect(()=>{const controller=new AbortController();void read(controller.signal).catch(()=>{});return()=>controller.abort()},[read])
- useWorkspaceRefreshRead(read)
+ useWorkspaceRefreshRead(read,reportRefreshError)
  return <>{error?<div role="alert"><p>{error}</p><Button type="button" variant="outline" onClick={()=>void read(new AbortController().signal).catch(()=>{})}>Retry source preview</Button></div>:null}{loaded?<SourceUpload serviceId={serviceId} initial={initial} blocked={blocked} onSaved={onSaved}/>:!error?<p role="status">Loading source preview…</p>:null}</>
 }
