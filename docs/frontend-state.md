@@ -1,6 +1,6 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors. TanStack
+Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors, lifecycle schedules, PR previews, notification webhook metadata and resource-access editors. TanStack
 Router owns navigation, URL filters/pagination and session validation. Other
 pages retain their existing loaders/effects during the incremental migration.
 
@@ -75,7 +75,7 @@ Successful management writes await session revalidation and active query
 invalidation; failed reads after a saved write report the refresh failure without
 retrying the POST. Inactive query entries are marked stale for the next visit.
 Registry credentials remain local; registry metadata queries are described below.
-Resource-access editors retain their existing workflows.
+Resource-access editors use the guarded metadata workflows described below.
 
 `management-query.spec.ts` adds cache reuse, Refresh loading/error recovery,
 organization/user isolation, permission gating and saved-write regression cases.
@@ -237,17 +237,16 @@ use direct requests, outside Query's mutation cache. Tests:
 
 ## Remaining migration audit
 
-The main authenticated pages use Query, but some nested readers still use manual
-effects or event-driven requests. This batch does not migrate these readers:
+The main authenticated pages use Query. The remaining manual/effect readers are
+listed below; decrypted values and streams intentionally stay outside Query:
 
 | Area | Remaining readers | Boundary for a later migration |
 | --- | --- | --- |
 | PHP templates | Catalog, provisioning status and creation choices | Cache display metadata; keep generated credentials and provisioning actions local |
-| Scheduling/operations | Scheduled Jobs, run history, service schedules, previews, notification webhooks, domains, deployment scans, metrics | Cache scoped metadata; keep commands, job output, raw logs and webhook secrets local |
+| Scheduling/operations | Scheduled Jobs/run history, domains, deployment scans, service metrics and telemetry log history | Cache scoped metadata; keep commands, job output, raw logs and webhook secrets local |
 | Backups/databases | Backup summaries/lists/jobs, policies, project backups, managed databases | Separate metadata from passwords, connection strings, archives and restore material |
-| Resource access | Assignment editor, member visibility | Recheck permissions and clear stale assignments on access loss |
 | Configuration | Shared variables, service notes/transfer choices | Keep decrypted environment values and private notes outside shared cache |
-| Shell/public | Notification inbox, server clock, session validation, public social-provider status | Preserve shell authentication ordering; public queries cannot reuse authenticated cache |
+| Shell/public | Notification inbox (disk warning is migrated), server clock, session validation, public social-provider status | Preserve shell authentication ordering; public queries cannot reuse authenticated cache |
 | Streams/actions | Terminal, service/Swarm logs, uploads, downloads, backup export and OAuth actions | Remain volatile/direct; integrate eligible reads with the Refresh coordinator rather than caching secrets/output |
 
 `useEffect` alone does not identify an unmigrated reader: many migrated forms use
@@ -291,3 +290,39 @@ Tests: `source-query.spec.ts`, `github-app.spec.ts`, the isolated PostgreSQL
 and `source-metadata.test.mjs`.
 
 Source refresh permission changes: workspace Refresh waits for all sibling reads before deciding which failures remain relevant. A Source 403/404 is obsolete only when the same scoped service-access snapshot confirms that a member no longer has developer access. Other failures still propagate. This rule also covers the volatile upload preview reader; preview data and secrets remain outside Query cache. Viewers never see Source retry controls, and restoring access mounts a fresh editor.
+
+
+## Operations and resource access
+
+Lifecycle schedules, PR previews and organization notification webhook metadata
+use path-specific scoped Query keys. Entry reads revalidate before rendering
+cached privileged forms; 401/403/404 responses hide stale controls. Refresh
+workspace awaits active panels and the shell disk warning; closed webhook and
+assignment dialogs do not issue reads. Local Refresh buttons await their own
+reads. Pristine forms adopt refreshed configuration, including checkbox and select
+values. Editing marks the form dirty so subsequent refreshes preserve local cron,
+preview and webhook URL/format drafts; saved forms reset after the follow-up read. Failed reads block writes.
+
+The notification webhook snapshot whitelists endpoint host/configuration flags
+and delivery metadata. Full webhook URLs and one-time signing secrets stay in
+local form/action state, outside Query and mutation storage. Access denial hides
+and clears the secret; closing or changing scope discards it. Late action results
+are ignored after unmount or scope suspension. Disk warning and disk details
+share the sanitized platform-disk-alert query.
+
+Resource assignment keys contain the project/service path, and member choices
+use a scoped display-only key. Opening the dialog rechecks both reads before
+showing controls, even with a warm cache. Refresh updates saved grants while a
+locally edited permission remains local. A removed selected member cannot be
+submitted. Member visibility loads only after opening its editor, follows fresh
+server data while pristine and preserves a dirty choice through Refresh. Role
+loss removes both manager editors. Backend authorization remains authoritative.
+
+Writes remain explicit requests without automatic retries. Successful writes
+invalidate active scoped metadata; failed follow-up reads report the saved
+outcome and do not repeat schedule, preview, webhook or assignment writes.
+Tests: operations-query.spec.ts, operations-query-live.spec.ts (disposable
+PostgreSQL/API), operations.spec.ts, resource-access.spec.ts and
+operations-metadata.test.mjs. The remaining Scheduled Jobs commands/output,
+backup material, environment values, private notes, streams and authentication
+payloads are not migrated into the shared metadata cache by this batch.
