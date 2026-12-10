@@ -1,6 +1,6 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors, lifecycle schedules, PR previews, notification webhook metadata, resource-access editors, Scheduled Jobs/history metadata, PHP template catalog/status/creation choices and service transfer destinations. TanStack
+Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors, lifecycle schedules, PR previews, notification webhook metadata, resource-access editors, Scheduled Jobs/history metadata, PHP template catalog/status/creation choices, service transfer destinations, service metrics and retained service history metadata. TanStack
 Router owns navigation, URL filters/pagination and session validation. Other
 pages retain their existing loaders/effects during the incremental migration.
 
@@ -242,7 +242,7 @@ listed below; decrypted values and streams intentionally stay outside Query:
 
 | Area | Remaining readers | Boundary for a later migration |
 | --- | --- | --- |
-| Scheduling/operations | Domains, deployment scans, service metrics and telemetry log history | Cache scoped metadata; keep commands, job output, raw logs and webhook secrets local |
+| Scheduling/operations | Domains and deployment scans | Cache scoped metadata; keep commands, job output, raw logs and webhook secrets local |
 | Backups/databases | Backup summaries/lists/jobs, policies, project backups, managed databases | Separate metadata from passwords, connection strings, archives and restore material |
 | Configuration | Shared variables and service notes | Keep decrypted environment values and private notes outside shared cache |
 | Shell/public | Notification inbox (disk warning is migrated), server clock, session validation, public social-provider status | Preserve shell authentication ordering; public queries cannot reuse authenticated cache |
@@ -395,5 +395,38 @@ Tests: `template-transfer-query.spec.ts`, `service-transfer.spec.ts`,
 suite uses the disposable PostgreSQL Services UI runner; it verifies catalog,
 refresh, real clone and member denial without deploying or provisioning a database.
 Domains (including ownership challenges/tunnel rules), backup/database workflows,
-metrics/log history, shared secret editors, private notes and shell/public readers
+shared secret editors, private notes and shell/public readers
 remain listed in the audit above for later work or deliberate volatile handling.
+
+
+## Service telemetry
+
+Service metrics use a service-keyed operational Query snapshot with five-second
+polling while visible. Entry revalidation precedes warm cached readings;
+transient failures retain explicitly marked prior readings and access denials
+hide them. Service retained history is lazy, keyed by service and applied fixed
+bounds. Only whitelisted chart inputs and event identifiers enter Query, including
+inside sample.data; unknown fields, log messages and credentials are stripped.
+
+Range and log-search drafts remain local. Applying a valid range (up to 31 days)
+changes the history key and resets log pagination; invalid dates do not issue a
+read. Log search and older pages do not refetch chart metadata or put private
+search text into Query keys. Fixed bounds stay fixed during Refresh. Changing
+metric only changes chart presentation.
+
+Retained log messages remain volatile component state. Each opening rechecks the
+permission-checked API; refresh hides prior output and awaits the current read,
+including an in-flight search/page request. History metadata failures also hide
+log presentation. Closing, changing range/search/page, navigating away or changing
+user/organization aborts obsolete reads; generation and path checks discard late
+results. Every log endpoint independently enforces live service access. No logs,
+search text or action results enter Query/mutation storage. Workspace Refresh
+awaits active metrics/history and the mounted volatile log reader, preserves local
+drafts and never repeats writes. Existing viewer/developer read permissions stay
+unchanged; API authorization remains authoritative.
+
+Tests: service-telemetry-query.spec.ts, service-observability.spec.ts,
+docker-monitoring-query.spec.ts, service-telemetry-metadata.test.mjs and the
+disposable PostgreSQL service-telemetry-query-live.spec.ts. The live test uses an
+undeployed service and verifies viewer assignment/revocation and Refresh without
+creating a runtime container. Remaining readers are listed in the audit above.
