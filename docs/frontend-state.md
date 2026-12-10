@@ -1,6 +1,6 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys and container registry metadata. TanStack
+Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors. TanStack
 Router owns navigation, URL filters/pagination and session validation. Other
 pages retain their existing loaders/effects during the incremental migration.
 
@@ -242,7 +242,7 @@ effects or event-driven requests. This batch does not migrate these readers:
 
 | Area | Remaining readers | Boundary for a later migration |
 | --- | --- | --- |
-| Source | Application source, GitHub App repo/branch choices, PHP template metadata | Cache display metadata; keep source credentials and upload previews local |
+| PHP templates | Catalog, provisioning status and creation choices | Cache display metadata; keep generated credentials and provisioning actions local |
 | Scheduling/operations | Scheduled Jobs, run history, service schedules, previews, notification webhooks, domains, deployment scans, metrics | Cache scoped metadata; keep commands, job output, raw logs and webhook secrets local |
 | Backups/databases | Backup summaries/lists/jobs, policies, project backups, managed databases | Separate metadata from passwords, connection strings, archives and restore material |
 | Resource access | Assignment editor, member visibility | Recheck permissions and clear stale assignments on access loss |
@@ -253,3 +253,39 @@ effects or event-driven requests. This batch does not migrate these readers:
 `useEffect` alone does not identify an unmigrated reader: many migrated forms use
 it to synchronize local drafts or clear errors. Authentication stays in Router;
 queries do not replace authoritative session validation.
+
+
+## Source and GitHub App
+
+Application Source uses a service-keyed metadata query, revalidated on entry and
+polled every ten seconds while visible. Pristine configuration follows saved
+metadata; manual repository/branch/build fields, tokens and unsaved App choices
+stay local during Refresh. Transient errors retain drafts but disable writes;
+401/403/404 source errors hide the editor. Viewer access issues no Source reads.
+Source's `github_app_manage` flag gates manager-only App controls and its changes
+remount the editor to discard local credential material.
+
+GitHub App connections are checked before exposing cached management choices.
+Repositories and branches have separate keys containing service ID, connection,
+repository (for branches) and page. Changing the parent resets its dependent page
+before issuing a request; revisiting a fresh page reuses its cache. Only mounted,
+permission-enabled selectors read. Workspace Refresh and Refresh GitHub connections
+refetch active metadata, preserving local drafts, and never repeat Connect,
+Install, repository-test, webhook-secret or source-save POSTs. Selector failures
+disable App source saves until the reads recover. Backend permission enforcement
+remains authoritative.
+
+Source and nested selector responses pass field whitelists before storage.
+Manual token inputs, one-time webhook secrets, uploaded archive preview file
+lists, repository-test output and OAuth URL/manifest responses remain outside
+both Query and mutation caches. Saved upload previews use a scoped, cancellable
+volatile reader that participates in workspace Refresh; access loss hides them.
+Connect/Install responses cannot redirect after their scope or editor is gone.
+The callback's connection ID stays in Router; OAuth state is never a query key.
+
+Successful saves clear replacement tokens before refetch, and saved-but-read-failed
+notices do not cause repeated writes. A webhook secret remains in its one-time
+dialog if metadata refresh fails, until dismissed or permission/scope is lost.
+Tests: `source-query.spec.ts`, `github-app.spec.ts`, the isolated PostgreSQL
+`github-source.spec.ts`/`source-upload.spec.ts`, existing registry/service suites,
+and `source-metadata.test.mjs`.
