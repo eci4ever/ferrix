@@ -1,56 +1,30 @@
 import { useEffect, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { request } from '@/lib/api'
-
-type Summary = {
-  last_success: { at: string; pruned: boolean } | null
-  last_failure: { at: string; message: string } | null
-  schedule: { enabled: boolean; next_run_at: string | null; last_message: string | null } | null
-}
+import { useOperationalQuery } from './workspace-queries'
+import { backupSummaryMetadata, type BackupSummaryData as Summary } from '@/lib/backup-metadata'
+import { Button } from '@/components/ui/button'
 
 function Timestamp({ value }: { value: string }) {
   return <time dateTime={value}>{new Date(value).toLocaleString()}</time>
 }
 
-export function BackupSummary({ serviceId, databaseId, refreshVersion }: {
+export function BackupSummary({ serviceId, databaseId }: {
   serviceId: string
   databaseId?: string
   refreshVersion: number
 }) {
-  const [data, setData] = useState<Summary | null>(null)
-  const [error, setError] = useState('')
   const path = `/services/${serviceId}${databaseId ? `/databases/${databaseId}` : ''}/backups/summary`
-  useEffect(() => {
-    const controller = new AbortController()
-    let inFlight = false
-    async function refresh() {
-      if (inFlight || document.hidden || controller.signal.aborted) return
-      inFlight = true
-      try {
-        const result = await request<Summary>(path, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]) })
-        if (!controller.signal.aborted) { setData(result); setError('') }
-      } catch (reason) {
-        if (!controller.signal.aborted) {
-          setData(null)
-          setError(reason instanceof Error ? reason.message : 'Could not load backup status.')
-        }
-      } finally { inFlight = false }
-    }
-    void refresh()
-    const timer = window.setInterval(refresh, 10_000)
-    document.addEventListener('visibilitychange', refresh)
-    return () => {
-      controller.abort()
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
-    }
-  }, [path, refreshVersion])
+  const query = useOperationalQuery<Summary>(['backup-summary', path], path, true, { staleTime: 0, refetchInterval: 10000, sanitize: backupSummaryMetadata })
+  const [verified, setVerified] = useState('')
+  useEffect(() => { if (query.isSuccess && !query.isFetching) setVerified(path) }, [path, query.isSuccess, query.isFetching])
+  const data = verified === path && !query.error ? query.data : undefined
+  const error = query.error?.message ?? ''
 
   return <Card className="min-w-0" role="region" aria-label="Backup summary">
     <CardHeader><CardTitle><h2>Backup summary</h2></CardTitle></CardHeader>
     <CardContent>
-      {error ? <p role="alert" className="break-words text-sm text-destructive">{error}</p> : data ? (
+      {error ? <p role="alert" className="break-words text-sm text-destructive">{error}<Button variant="outline" size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>Retry backup summary</Button></p> : data ? (
         <dl className="grid gap-4 text-sm sm:grid-cols-3">
           <div className="min-w-0 space-y-1">
             <dt className="text-muted-foreground">Last successful backup</dt>

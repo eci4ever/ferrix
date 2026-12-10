@@ -1,6 +1,6 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors, lifecycle schedules, PR previews, notification webhook metadata, resource-access editors, Scheduled Jobs/history metadata, PHP template catalog/status/creation choices, service transfer destinations, service metrics and retained service history metadata. TanStack
+Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors, lifecycle schedules, PR previews, notification webhook metadata, resource-access editors, Scheduled Jobs/history metadata, PHP template catalog/status/creation choices, service transfer destinations, service metrics, retained service history metadata, backup summaries and service/logical backup policies. TanStack
 Router owns navigation, URL filters/pagination and session validation. Other
 pages retain their existing loaders/effects during the incremental migration.
 
@@ -243,7 +243,7 @@ listed below; decrypted values and streams intentionally stay outside Query:
 | Area | Remaining readers | Boundary for a later migration |
 | --- | --- | --- |
 | Scheduling/operations | Domains and deployment scans | Cache scoped metadata; keep commands, job output, raw logs and webhook secrets local |
-| Backups/databases | Backup summaries/lists/jobs, policies, project backups, managed databases | Separate metadata from passwords, connection strings, archives and restore material |
+| Backups/databases | Backup lists/jobs, project backups and managed databases | Separate metadata from passwords, connection strings, archives and restore material |
 | Configuration | Shared variables and service notes | Keep decrypted environment values and private notes outside shared cache |
 | Shell/public | Notification inbox (disk warning is migrated), server clock, session validation, public social-provider status | Preserve shell authentication ordering; public queries cannot reuse authenticated cache |
 | Streams/actions | Terminal, service/Swarm logs, uploads, downloads, backup export and OAuth actions | Remain volatile/direct; integrate eligible reads with the Refresh coordinator rather than caching secrets/output |
@@ -430,3 +430,41 @@ docker-monitoring-query.spec.ts, service-telemetry-metadata.test.mjs and the
 disposable PostgreSQL service-telemetry-query-live.spec.ts. The live test uses an
 undeployed service and verifies viewer assignment/revocation and Refresh without
 creating a runtime container. Remaining readers are listed in the audit above.
+
+
+## Backup summaries and policies
+
+Physical service and logical-database backup summaries use path-specific scoped
+queries, with ten-second polling while visible. Refresh workspace awaits their
+active reads without an additional legacy refresh-counter fetch. Entry checks
+precede warm metadata, and failed reads hide summary rows until retry succeeds.
+Summary keys distinguish physical services from each logical database.
+
+Service backup schedule/storage policies use a service-scoped query; logical
+policies include both service and database IDs and load only while expanded.
+Policy polling runs every thirty seconds while visible. Every entry revalidates
+before rendering cached management forms. Denied reads remove forms and discard
+replacement credentials. Transient read failures preserve dirty drafts and block
+writes until revalidated; live Router role changes still remove manager controls.
+
+Only whitelisted summary, schedule and redacted S3 display/configuration fields
+enter Query, including nested objects. Passwords, access keys, secret keys, session
+tokens, connection strings, archives, restore material and action results remain
+outside Query and mutation storage. Replacement S3 inputs stay in the local form
+DOM and clear immediately after a successful save, including failed follow-up
+reads. Scope changes/unmount discard forms; late save/test results are ignored.
+
+Pristine editors adopt refreshed configuration; dirty cron, timezone, storage,
+checkbox and credential drafts survive refresh. Status timestamps/messages update
+without remounting an unchanged configuration. Saving and Test connection remain
+explicit non-retrying POSTs. Completed saves invalidate active metadata and report
+saved-but-refresh-failed separately, never repeating the write. Logical policies
+preserve their existing storage inheritance and manager-only backend permissions.
+
+Tests: backup-query.spec.ts, backup-metadata.test.mjs and the disposable PostgreSQL
+backup-query-live.spec.ts. The live UI test saves a disabled policy with dummy S3
+credentials, checks redacted reads and member denial, and never connects to S3 or
+runs a backup. The Rust backup-policy integration checks physical/logical schedule
+authorization and retention in an isolated schema. Backup lists/jobs, project
+backup workflows, managed database/credential editors, domains/scans and shell/
+public readers remain in the migration audit for later work or volatile handling.
