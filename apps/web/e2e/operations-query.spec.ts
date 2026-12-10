@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 const serviceUrl='/projects/project/services/service?tab=schedule'
 async function setup(page:Page){
- const state={user:'alice',org:'a',role:'owner',system:'admin',revision:0,signedIn:true,fail:'',code:503,afterWriteFail:false,restricted:false,grant:'viewer',webhook:false}
+ const state={user:'alice',org:'a',role:'owner',system:'admin',revision:0,signedIn:true,fail:'',code:503,afterWriteFail:false,restricted:false,grant:'viewer',webhook:false,previewEnabled:false,scheduleEnabled:false,scheduleZone:'UTC',webhookEnabled:false,webhookFormat:'generic'}
  const reads:string[]=[],writes:string[]=[],gates=new Map<string,Promise<void>>()
  await page.route('**/api/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname.replace('/api/v1',''),method=route.request().method(),marker=`${state.user}-${state.org}-${state.revision}`
@@ -27,10 +27,10 @@ async function setup(page:Page){
    '/services/service':{id:'service',kind:'application',name:'Application '+marker,project_id:'project',environment_id:'env',image:'nginx:alpine',created_at:'2026-12-10T00:00:00Z'},
    '/services/service/runtime':{state:'not_deployed'},'/services/service/deployments':[], '/services/service/access':{permission:'viewer',can_develop:false},
    '/projects/project/environments':{project_name:'Project',environments:[{id:'env',name:'production'}]},'/environments/env/services':[], '/environments/env/service-status':[],
-   '/services/service/schedule':{policy:{enabled:false,start_cron:'0 8 * * *',stop_cron:'0 18 * * *',timezone:'UTC',next_start_at:marker},runs:[{id:'run',operation:'start',scheduled_at:'2026-12-10T08:00:00Z',status:'succeeded',message:marker}]},
-   '/services/service/previews':{enabled:false,previews:[{id:'preview',pull_request:1,title:marker,status:'ready',message:'Ready',service_id:null}]},
+   '/services/service/schedule':{policy:{enabled:state.scheduleEnabled,start_cron:'0 8 * * *',stop_cron:'0 18 * * *',timezone:state.scheduleZone,next_start_at:marker},runs:[{id:'run',operation:'start',scheduled_at:'2026-12-10T08:00:00Z',status:'succeeded',message:marker}]},
+   '/services/service/previews':{enabled:state.previewEnabled,previews:[{id:'preview',pull_request:1,title:marker,status:'ready',message:'Ready',service_id:null}]},
    '/services/service/source':{mode:'github',repository:'example/repo',branch:'main',context:'.',dockerfile:'Dockerfile',auto_deploy:false,github_app_manage:true},
-   '/notifications/webhook':{config:{enabled:false,configured:state.webhook,host:'hooks.example.invalid',format:'generic',revision:String(state.revision)},deliveries:[{id:'delivery',status:marker,attempts:1,message:'Delivered'}]},
+   '/notifications/webhook':{config:{enabled:state.webhookEnabled,configured:state.webhook,host:'hooks.example.invalid',format:state.webhookFormat,revision:String(state.revision)},deliveries:[{id:'delivery',status:marker,attempts:1,message:'Delivered'}]},
    '/auth/members':[{id:'member',name:'Member '+marker,email:'member@example.invalid',role:'member'}],
    '/services/service/assignments':{assignments:[{user_id:'member',permission:state.grant}]},'/projects/project/assignments':{assignments:[]},
    '/auth/organizations/access':{restricted:state.restricted},'/auth/organizations/current':{id:state.org,name:'Organization '+state.org,logo_url:null,is_default:false},
@@ -193,4 +193,47 @@ test('late webhook signing secret cannot appear after dialog dismissal and organ
  await expect(dialog.getByRole('table',{name:'Webhook deliveries',exact:true})).toContainText('alice-b-0')
  await expect(dialog.getByLabel('Webhook signing secret',{exact:true})).toHaveCount(0)
  await expect(dialog.getByLabel('Webhook URL',{exact:true})).toHaveValue('')
+})
+
+
+test('Refresh adopts changed preview policy when pristine and preserves an explicit checkbox draft',async({page})=>{
+ const f=await setup(page);await page.goto(serviceUrl.replace('schedule','source'))
+ const enabled=page.getByRole('checkbox',{name:'Enable PR previews',exact:true})
+ await expect(enabled).not.toBeChecked()
+ f.state.previewEnabled=true;await page.getByRole('button',{name:'Refresh workspace',exact:true}).click()
+ await expect(enabled).toBeChecked()
+ await enabled.uncheck();await page.getByRole('button',{name:'Refresh workspace',exact:true}).click()
+ await expect(enabled).not.toBeChecked()
+ f.state.fail='/services/service/previews';f.state.code=403
+ await page.getByRole('button',{name:'Refresh workspace',exact:true}).click();await expect(enabled).toHaveCount(0)
+ f.state.fail='';await page.getByRole('button',{name:'Refresh workspace',exact:true}).click();await expect(enabled).toBeChecked()
+ f.state.previewEnabled=false;await page.getByRole('button',{name:'Refresh workspace',exact:true}).click();await expect(enabled).not.toBeChecked()
+
+})
+
+
+test('Refresh synchronizes pristine lifecycle configuration while retaining an edited cron and checkbox',async({page})=>{
+ const f=await setup(page);await page.goto(serviceUrl)
+ const enabled=page.getByRole('checkbox',{name:'Enable schedule',exact:true})
+ await expect(enabled).not.toBeChecked()
+ f.state.scheduleEnabled=true;f.state.scheduleZone='Asia/Kuala_Lumpur'
+ await page.getByRole('button',{name:'Refresh workspace',exact:true}).click()
+ await expect(enabled).toBeChecked();await expect(page.getByLabel('Schedule timezone',{exact:true})).toHaveValue('Asia/Kuala_Lumpur')
+ await enabled.uncheck();await page.getByLabel('Start cron',{exact:true}).fill('0 11 * * *')
+ f.state.scheduleZone='UTC';await page.getByRole('button',{name:'Refresh workspace',exact:true}).click()
+ await expect(enabled).not.toBeChecked();await expect(page.getByLabel('Start cron',{exact:true})).toHaveValue('0 11 * * *')
+})
+
+test('Refresh deliveries adopts pristine webhook format and preserves an explicit select draft',async({page})=>{
+ const f=await setup(page);await page.goto(serviceUrl)
+ await page.getByRole('button',{name:'Notifications',exact:true}).click();await page.getByRole('button',{name:'Notification webhook',exact:true}).click()
+ const dialog=page.getByRole('dialog',{name:'Organization notification webhook',exact:true})
+ const format=dialog.getByLabel('Payload format',{exact:true}),enabled=dialog.getByRole('checkbox',{name:'Enable webhook delivery',exact:true})
+ await expect(format).toHaveValue('generic')
+ f.state.webhookFormat='discord';f.state.webhookEnabled=true;f.state.revision=1
+ await dialog.getByRole('button',{name:'Refresh deliveries',exact:true}).click()
+ await expect(format).toHaveValue('discord');await expect(enabled).toBeChecked()
+ await format.selectOption('slack');f.state.webhookFormat='generic';f.state.webhookEnabled=false;f.state.revision=2
+ await dialog.getByRole('button',{name:'Refresh deliveries',exact:true}).click()
+ await expect(format).toHaveValue('slack');await expect(enabled).toBeChecked()
 })

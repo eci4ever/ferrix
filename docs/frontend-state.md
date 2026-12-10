@@ -299,8 +299,9 @@ use path-specific scoped Query keys. Entry reads revalidate before rendering
 cached privileged forms; 401/403/404 responses hide stale controls. Refresh
 workspace awaits active panels and the shell disk warning; closed webhook and
 assignment dialogs do not issue reads. Local Refresh buttons await their own
-reads. Unchanged refreshes preserve local cron, preview and webhook URL drafts;
-saved forms reset after the follow-up read. Failed reads block writes.
+reads. Pristine forms adopt refreshed configuration, including checkbox and select
+values. Editing marks the form dirty so subsequent refreshes preserve local cron,
+preview and webhook URL/format drafts; saved forms reset after the follow-up read. Failed reads block writes.
 
 The notification webhook snapshot whitelists endpoint host/configuration flags
 and delivery metadata. Full webhook URLs and one-time signing secrets stay in
