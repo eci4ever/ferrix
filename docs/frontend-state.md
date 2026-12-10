@@ -1,6 +1,6 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors, lifecycle schedules, PR previews, notification webhook metadata and resource-access editors. TanStack
+Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors, lifecycle schedules, PR previews, notification webhook metadata, resource-access editors and Scheduled Jobs/history metadata. TanStack
 Router owns navigation, URL filters/pagination and session validation. Other
 pages retain their existing loaders/effects during the incremental migration.
 
@@ -243,7 +243,7 @@ listed below; decrypted values and streams intentionally stay outside Query:
 | Area | Remaining readers | Boundary for a later migration |
 | --- | --- | --- |
 | PHP templates | Catalog, provisioning status and creation choices | Cache display metadata; keep generated credentials and provisioning actions local |
-| Scheduling/operations | Scheduled Jobs/run history, domains, deployment scans, service metrics and telemetry log history | Cache scoped metadata; keep commands, job output, raw logs and webhook secrets local |
+| Scheduling/operations | Domains, deployment scans, service metrics and telemetry log history | Cache scoped metadata; keep commands, job output, raw logs and webhook secrets local |
 | Backups/databases | Backup summaries/lists/jobs, policies, project backups, managed databases | Separate metadata from passwords, connection strings, archives and restore material |
 | Configuration | Shared variables, service notes/transfer choices | Keep decrypted environment values and private notes outside shared cache |
 | Shell/public | Notification inbox (disk warning is migrated), server clock, session validation, public social-provider status | Preserve shell authentication ordering; public queries cannot reuse authenticated cache |
@@ -323,6 +323,41 @@ invalidate active scoped metadata; failed follow-up reads report the saved
 outcome and do not repeat schedule, preview, webhook or assignment writes.
 Tests: operations-query.spec.ts, operations-query-live.spec.ts (disposable
 PostgreSQL/API), operations.spec.ts, resource-access.spec.ts and
-operations-metadata.test.mjs. The remaining Scheduled Jobs commands/output,
+operations-metadata.test.mjs. Scheduled Jobs commands/output and the remaining
 backup material, environment values, private notes, streams and authentication
 payloads are not migrated into the shared metadata cache by this batch.
+
+
+## Scheduled Jobs and history
+
+The mounted Jobs tab observes service-jobs metadata scoped by authenticated
+user/session/organization/roles and service ID. Entry revalidation precedes
+privileged controls; five-second Query polling pauses in hidden tabs. Workspace
+Refresh awaits the jobs/history query once without the old refresh-counter fetch.
+Run history keeps the latest 50 metadata rows returned by the API; table search
+and pagination remain local presentation state. Denied reads hide old rows and
+close editors/output; transient errors block writes until recovery.
+
+The list API also returns decrypted commands. jobsMetadata strips command,
+output, credentials and unknown nested fields before any result enters Query.
+Editing performs a separate fresh volatile read and checks the selected revision.
+An unchanged revision preserves the local command/form draft through Refresh;
+a changed or removed job blocks stale saves until the editor is reopened. Saves,
+queueing and deletion remain direct non-retrying requests; follow-up read failures
+report the saved outcome without repeating the action. Command readers are
+explicitly discarded before a successful save refresh to avoid rereading the
+obsolete editor revision.
+
+Command/output readers register with the workspace refresh coordinator and
+reuse an in-flight read. Output is hidden while access is rechecked and every
+opening performs a fresh read. Generation/AbortSignal/scope guards discard late
+results after closing, switching services or changing user/organization. Editor
+and output dialogs offer Refresh controls using the same cache coordinator.
+401 revalidates authentication; 403/404 clear protected local values. Commands,
+output and write/action results never enter Query or its mutation cache.
+
+Tests: jobs-query.spec.ts, existing container-jobs.spec.ts, job-metadata.test.mjs
+and jobs-query-live.spec.ts using disposable PostgreSQL. The live case creates,
+edits, queues and deletes a paused job on an undeployed service, so the worker
+records a skipped occurrence without executing a container command. The existing
+opt-in Rust job execution tests cover actual Docker timeout/retry/output behavior.
