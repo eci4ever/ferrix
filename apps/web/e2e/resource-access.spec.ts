@@ -53,6 +53,7 @@ test('Organization admins configure classroom restriction and service assignment
   await dialog.getByRole('button',{name:'Clear selection'}).click()
   await expect(dialog.getByRole('button',{name:'Save access'})).toBeDisabled()
   await dialog.getByRole('combobox', {name:'Organization member'}).fill('student@example.com')
+  await expect(page.getByRole('option', {name:/Student A/})).toBeVisible()
   await dialog.getByRole('combobox', {name:'Organization member'}).press('ArrowDown')
   await dialog.getByRole('combobox', {name:'Organization member'}).press('Enter')
   await dialog.getByLabel('Resource permission').selectOption('developer')
