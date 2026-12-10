@@ -1,7 +1,8 @@
 import { ReadingStatus } from '@/components/reading-status'
 import { TelemetryHistory } from './telemetry-history'
 import { useEffect, useState } from 'react'
-import { ApiRequestError, request } from '@/lib/api'
+import { useOperationalQuery } from './workspace-queries'
+import { serviceMetricsMetadata, type ServiceMetricsData as Metrics } from '@/lib/service-telemetry-metadata'
 import { Meter, formatBytes } from './monitoring'
 import { ServiceStatus } from './service-status'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -15,73 +16,16 @@ import {
 } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 
-type Metrics = {
-  container_id: string | null
-  state: string
-  checked_at: string
-  cpu_cores_used: number | null
-  cpu_limit_cores: number | null
-  cpu_percent_of_limit: number | null
-  memory_used_bytes: number | null
-  memory_raw_bytes: number | null
-  memory_limit_bytes: number | null
-  memory_percent_of_limit: number | null
-}
 const percent = (value: number | null) =>
   value === null ? 'Unavailable' : `${value.toFixed(1)}%`
 export function ServiceMetrics({ serviceId }: { serviceId: string }) {
-  const [data, setData] = useState<Metrics | null>(null)
+  const query = useOperationalQuery<Metrics>(['service-metrics', serviceId], `/services/${serviceId}/metrics`, true, { staleTime: 0, refetchInterval: 5000, sanitize: serviceMetricsMetadata })
+  const [verified, setVerified] = useState(false)
   const [lastSample, setLastSample] = useState<number | null>(null)
-  const [error, setError] = useState('')
-  const [retry, setRetry] = useState(0)
-  useEffect(() => {
-    const controller = new AbortController()
-    let inFlight = false
-    async function refresh() {
-      if (document.hidden || inFlight) return
-      inFlight = true
-      try {
-        const result = await request<Metrics>(
-          `/services/${serviceId}/metrics`,
-          {
-            signal: AbortSignal.any([
-              controller.signal,
-              AbortSignal.timeout(12_000),
-            ]),
-          },
-        )
-        if (!controller.signal.aborted) {
-          setData(result)
-          if (result.cpu_cores_used !== null || result.memory_used_bytes !== null) {
-            setLastSample(Date.parse(result.checked_at))
-          }
-          setError('')
-        }
-      } catch (e) {
-        if (controller.signal.aborted) return
-        if (e instanceof ApiRequestError && [401, 403, 404].includes(e.status)) {
-          setData(null)
-          setLastSample(null)
-        }
-        if (!controller.signal.aborted)
-          setError(
-            e instanceof Error
-              ? e.message
-              : 'Could not read service resource usage.',
-          )
-      } finally {
-        inFlight = false
-      }
-    }
-    void refresh()
-    const timer = window.setInterval(() => void refresh(), 5000)
-    document.addEventListener('visibilitychange', refresh)
-    return () => {
-      controller.abort()
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
-    }
-  }, [serviceId, retry])
+  useEffect(() => { if (query.isSuccess && !query.isFetching) setVerified(true) }, [query.isSuccess, query.isFetching])
+  const data = verified ? query.data : undefined
+  const error = query.error?.message ?? ''
+  useEffect(() => { if (data && (data.cpu_cores_used !== null || data.memory_used_bytes !== null)) setLastSample(Date.parse(data.checked_at)) }, [data])
   const hasReading = !!data && (data.cpu_cores_used !== null || data.memory_used_bytes !== null)
   const reason = error ? 'Service usage could not be refreshed.' : data
     ? data.state === 'not_deployed' ? 'This service has no active deployment.'
@@ -103,7 +47,7 @@ export function ServiceMetrics({ serviceId }: { serviceId: string }) {
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           {data ? <ServiceStatus state={data.state} label /> : null}
-          <ReadingStatus sampleAt={lastSample} stale={!!error || !hasReading} loading={!data && !error} reason={reason} />
+          <ReadingStatus sampleAt={data ? lastSample : null} stale={!!error || !hasReading} loading={!data && !error} reason={reason} />
         </CardContent>
       </Card>
       {error ? (
@@ -117,7 +61,8 @@ export function ServiceMetrics({ serviceId }: { serviceId: string }) {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setRetry((value) => value + 1)}
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
             >
               Retry
             </Button>
