@@ -88,3 +88,14 @@ test('Hide history cancels an in-flight log search and Refresh does not wait for
  }finally{release()}
  await page.getByRole('button',{name:'View history',exact:true}).click();await expect(page.locator('pre').filter({hasText:'PRIVATE-log-alice-a-0'})).toBeVisible()
 })
+
+test('older log pages retain the applied search and never submit an edited draft',async({page})=>{
+ const f=await setup(page);await openMonitoring(page);await openHistory(page)
+ await page.getByLabel('Search retained logs',{exact:true}).fill('ERROR');await page.getByRole('button',{name:'Search logs',exact:true}).click();await expect(page.getByRole('button',{name:'Search logs',exact:true})).toBeEnabled()
+ await page.getByLabel('Search retained logs',{exact:true}).fill('PRIVATE-WARN-draft');await page.getByRole('button',{name:'Older matching logs',exact:true}).click();await expect(page.locator('pre').filter({hasText:'older'})).toBeVisible()
+ const request=new URL(f.requests.filter(url=>new URL(url).pathname.endsWith('/logs/history')).at(-1)!)
+ expect(request.searchParams.get('q')).toBe('ERROR');expect(request.searchParams.get('before')).toBe('99');await expect(page.getByLabel('Search retained logs',{exact:true})).toHaveValue('PRIVATE-WARN-draft')
+ expect(f.requests.some(url=>url.includes('PRIVATE-WARN-draft'))).toBe(false)
+ await refresh(page);const refreshed=new URL(f.requests.filter(url=>new URL(url).pathname.endsWith('/logs/history')).at(-1)!);expect(refreshed.searchParams.get('q')).toBe('ERROR');expect(refreshed.searchParams.get('before')).toBe('99')
+ await page.getByRole('button',{name:'Search logs',exact:true}).click();await expect(page.getByRole('button',{name:'Search logs',exact:true})).toBeEnabled();const submitted=new URL(f.requests.filter(url=>new URL(url).pathname.endsWith('/logs/history')).at(-1)!);expect(submitted.searchParams.get('q')).toBe('PRIVATE-WARN-draft');expect(submitted.searchParams.has('before')).toBe(false)
+})

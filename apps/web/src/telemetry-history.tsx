@@ -48,8 +48,10 @@ export function TelemetryHistory({serviceId,collapsible=false}:{serviceId?:strin
  async function load(logOnly=false,cursor?:number){
   setError('')
   if(logOnly){
-   if(search===query&&before===cursor)await logRead.retry()
-   else{setSearch(query);setBefore(cursor)}
+   // Pagination belongs to the applied search. Only Search logs submits a draft.
+   const nextSearch=cursor===undefined?query:search
+   if(search===nextSearch&&before===cursor)await logRead.retry()
+   else{setSearch(nextSearch);setBefore(cursor)}
    return
   }
   const next=fixedRange(from,to)
