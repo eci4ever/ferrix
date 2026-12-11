@@ -28,3 +28,19 @@ test('service backup history caches display fields only and excludes logical job
  assert.equal(cache.client.getMutationCache().getAll().length,0)
  await cache.suspend();assert.equal(cache.client.getQueryCache().getAll().length,0)
 })
+
+import { managedDatabaseMetadata, databaseApplicationMetadata, logicalBackupMetadata } from '../src/lib/managed-database-metadata.ts'
+
+test('managed database and logical history metadata exclude secrets and physical jobs', async () => {
+ const cache=createWorkspaceCache({user_id:'owner',session_id:'session',organization_id:'org',role:'owner',system_role:'user'})
+ const secret={password:'PRIVATE-password',credentials_cipher:'PRIVATE-cipher',pending_credentials_cipher:'PRIVATE-pending',environment:'PRIVATE-env',connection_uri:'PRIVATE-uri',s3:{secret_key:'PRIVATE-s3'},snapshot:{secret:'PRIVATE-snapshot'}}
+ const database={id:'db',application_id:'app',database_name:'app_db',username:'app_user',status:'ready',max_connections:10,message:'Ready',...secret}
+ const job={id:'logical',managed_database_id:'db',operation:'backup',status:'succeeded',message:'Completed',pruned_at:null,pruning:false,created_at:'2026-12-11T00:00:00Z',scheduled_for:null,...secret}
+ for(const [key,value] of [['databases',managedDatabaseMetadata([database])],['applications',databaseApplicationMetadata([{id:'app',name:'App',kind:'application',...secret},{id:'server',name:'Server',kind:'database'}])],['logical',logicalBackupMetadata([job,{...job,id:'physical',managed_database_id:null}])]])await cache.client.fetchQuery({queryKey:[...cache.key,key],queryFn:({signal})=>cache.read(signal,async()=>value)})
+ const stored=JSON.stringify(cache.client.getQueryCache().getAll().map(q=>q.state.data))
+ assert.equal(stored.includes('PRIVATE-'),false);assert.equal(stored.includes('physical'),false);assert.equal(stored.includes('server'),false)
+ assert.equal(cache.client.getQueryData([...cache.key,'databases'])[0].database_name,'app_db')
+ assert.equal(cache.client.getQueryData([...cache.key,'logical'])[0].managed_database_id,'db')
+ assert.equal(cache.client.getMutationCache().getAll().length,0)
+ await cache.suspend();assert.equal(cache.client.getQueryCache().getAll().length,0)
+})

@@ -242,7 +242,7 @@ listed below; decrypted values and streams intentionally stay outside Query:
 
 | Area | Remaining readers | Boundary for a later migration |
 | --- | --- | --- |
-| Backups/databases | Project backups, managed databases and logical backup jobs | Separate metadata from passwords, connection strings, archives and restore material |
+| Backups/databases | Project backups/recovery | Separate metadata from passwords, connection strings, archives and restore material |
 | Configuration | Shared variables and service notes | Keep decrypted environment values and private notes outside shared cache |
 | Shell/public | Notification inbox (disk warning is migrated), server clock, session validation, public social-provider status | Preserve shell authentication ordering; public queries cannot reuse authenticated cache |
 | Streams/actions | Terminal, service/Swarm logs, uploads, downloads, backup export and OAuth actions | Remain volatile/direct; integrate eligible reads with the Refresh coordinator rather than caching secrets/output |
@@ -548,3 +548,34 @@ empty history and manager/developer authorization against disposable PostgreSQL
 without queuing operations. Run a selected disposable suite with, for example,
 `python3 scripts/tests/services-ui.py e2e/backup-history-query-live.spec.ts`;
 without arguments the runner retains its full-suite behavior.
+
+
+## Managed databases and logical backup history
+
+Managed MariaDB database records, application choices and logical backup history
+use separate display-only queries in the authenticated user/session/organization/
+role scope. Database/application lists poll every ten seconds and logical history
+polls every three seconds while visible. Opening the Database tab revalidates all
+three reads before displaying warm metadata or forms. Failed reads remove the
+editor and stale drafts; Retry only reads metadata. Parent service permissions
+and the manager-only database/backup APIs remain authoritative.
+
+Refresh workspace awaits active reads, preserves a valid provisioning selection
+and restore confirmation draft, and clears credential previews. Polling closes
+restore dialogs when retention removes the selected backup or its database becomes
+ineligible. Pending logical jobs block conflicting writes. Provision, backup,
+restore, account changes and deletion remain explicit non-retrying requests.
+Accepted writes with failed follow-up reads are reported separately; Refresh and
+Retry never replay them. Late actions cannot update a retired workspace.
+
+Only allowlisted database identifiers/status, application choices and logical job
+display metadata enter Query. Physical jobs stay outside logical history.
+Passwords, encrypted credential/config snapshots, connection previews, archives
+and write responses remain outside Query and mutation storage. The application
+connection reveal remains a volatile direct read; Refresh clears its output and
+aborts obsolete reads. Delayed previews cannot reopen a dialog after Refresh.
+
+Tests: managed-database-query.spec.ts, backup-history-query.spec.ts and
+backup-metadata.test.mjs. managed-database-query-live.spec.ts verifies empty
+metadata/history, Refresh and manager/developer authorization using disposable
+PostgreSQL without provisioning a database or queuing a backup/restore.
