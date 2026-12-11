@@ -134,6 +134,11 @@ pub(crate) async fn request_access(
             let service = parts[1].parse().map_err(|_| hidden())?;
             read_service(state, id, service).await?;
             let suffix = parts[2..].join("/");
+            // A scan report has the same read boundary as deployment history.
+            // Keep this exact shape: unrelated deployment actions remain denied.
+            if method == "GET" && matches!(&parts[2..], ["deployments", _, "scan"]) {
+                return Ok(());
+            }
             if method == "GET"
                 && matches!(
                     suffix.as_str(),
