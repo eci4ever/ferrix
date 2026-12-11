@@ -1,0 +1,17 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createWorkspaceCache } from '../src/lib/workspace-cache.ts'
+import { backupPolicyMetadata, logicalBackupPolicyMetadata, backupSummaryMetadata } from '../src/lib/backup-metadata.ts'
+
+test('backup policy and summary caches exclude credentials, archives and restore material at every level',async()=>{
+ const cache=createWorkspaceCache({user_id:'manager',session_id:'s',organization_id:'a',role:'owner',system_role:'user'})
+ const secrets={access_key:'PRIVATE-access',secret_key:'PRIVATE-secret',session_token:'PRIVATE-token',password:'PRIVATE-pass',connection_uri:'PRIVATE-uri',archive:'PRIVATE-archive',restore_key:'PRIVATE-restore',credentials:{secret:'PRIVATE-nested'}}
+ const policy={enabled:false,cron:'0 2 * * *',timezone:'UTC',keep_last:5,next_run_at:null,last_run_at:null,last_message:'No run',application_offline:false,s3:{endpoint:'https://s3.example.invalid',region:'us-east-1',bucket:'bucket',prefix:'prefix',path_style:true,credentials_saved:true,...secrets},...secrets}
+ const summary={last_success:{at:'2026-12-10T00:00:00Z',pruned:false,...secrets},last_failure:{at:'2026-12-09T00:00:00Z',message:'Failed',...secrets},schedule:{enabled:false,next_run_at:null,last_message:'Paused',...secrets},...secrets}
+ for(const [key,read] of [['policy',()=>backupPolicyMetadata(policy)],['logical',()=>logicalBackupPolicyMetadata(policy)],['summary',()=>backupSummaryMetadata(summary)]])await cache.client.fetchQuery({queryKey:[...cache.key,key],queryFn:({signal})=>cache.read(signal,async()=>read())})
+ assert.equal(JSON.stringify(cache.client.getQueryCache().getAll().map(q=>q.state.data)).includes('PRIVATE-'),false)
+ assert.equal(cache.client.getQueryData([...cache.key,'policy']).s3.credentials_saved,true)
+ assert.equal('s3' in cache.client.getQueryData([...cache.key,'logical']),false)
+ assert.equal(cache.client.getMutationCache().getAll().length,0)
+ await cache.suspend();assert.equal(cache.client.getQueryCache().getAll().length,0)
+})
