@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useScopedWorkspaceQuery, useWorkspaceCache, useWorkspaceRefreshRead } from './workspace-queries'
+import { domainsMetadata, type DomainMetadata as Domain, type DomainsMetadata as Domains } from '@/lib/domain-metadata'
 import type { FormEvent } from 'react'
 import { ArrowUpRight, RefreshCw, Trash2 } from 'lucide-react'
 import { FormDialog } from '@/components/form-dialog'
@@ -33,33 +35,6 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 
-type Domain = {
-  id: string
-  hostname: string
-  route_kind: 'direct'|'lan'|'tunnel'
-  canonical: boolean
-  http_status: string
-  tunnel_status: string
-  verification_token: string
-  verified_at: string | null
-  dns_status: 'pending' | 'ready' | 'mismatch' | 'unavailable'
-  tls_status: 'pending' | 'active' | 'unavailable' | 'disabled'
-  certificate_expires_at: string | null
-  checked_at: string | null
-  message: string | null
-}
-type Domains = {
-  private?:boolean
-  diagnostic_url?:string|null
-  dashboard_origin?:string
-  domains: Domain[]
-  legacy_automatic_url?: string | null
-  automatic_url: string | null
-  target_ip: string | null
-  https_enabled: boolean
-  local: boolean
-  port: number | null
-}
 const dnsLabels = {
   pending: 'Waiting for DNS',
   ready: 'DNS ready',
@@ -73,44 +48,76 @@ const tlsLabels = {
   disabled: 'HTTPS disabled',
 }
 
-export function ServiceDomains({
-  serviceId,
-  canManage,
-}: {
-  serviceId: string
-  canManage: boolean
-}) {
-  const [data, setData] = useState<Domains | null>(null)
-  const [error, setError] = useState('')
+export function ServiceDomains({ serviceId, canManage }: { serviceId: string; canManage: boolean }) {
+  const base = `/services/${serviceId}/domains`
+  const query = useScopedWorkspaceQuery<Domains>(['service-domains', base], base, true, 0, { staleTime: 0, sanitize: domainsMetadata })
+  const [verified, setVerified] = useState('')
+  useEffect(() => { if (query.isSuccess && !query.isFetching) setVerified(base) }, [base, query.isSuccess, query.isFetching])
   const [notice, setNotice] = useState('')
+  const cache = useWorkspaceCache(), mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const notify = useCallback((value: string) => { if (mounted.current && cache.active) setNotice(value) }, [cache])
+  return <div className="flex flex-col gap-4">
+    {notice ? <p role="status" className="text-sm">{notice}</p> : null}
+    {query.error ? <Alert variant="destructive"><AlertTitle>Could not load domains</AlertTitle><AlertDescription>{query.error.message}<Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>Retry domains</Button></AlertDescription></Alert>
+      : !query.data || verified !== base ? <Skeleton className="h-48 w-full" />
+      : <DomainsEditor key={`${base}:${canManage}`} data={query.data} serviceId={serviceId} canManage={canManage} setNotice={notify} />}
+  </div>
+}
+
+function DomainsEditor({ data, serviceId, canManage, setNotice }: { data: Domains; serviceId: string; canManage: boolean; setNotice: (value: string) => void }) {
+  const cache = useWorkspaceCache()
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const [challenges, setChallenges] = useState<Record<string, string>>({})
+  const [error, setError] = useState('')
   const [adding, setAdding] = useState(false)
   const [config,setConfig]=useState('')
   const [canonical,setCanonical]=useState(false)
   const [busy, setBusy] = useState(false)
   const [removing, setRemoving] = useState<Domain | null>(null)
+  const volatileGeneration = useRef(0)
+  // Refresh also retires in-flight volatile reads, so an older response cannot
+  // reveal values again after the coordinator has cleared them.
+  const clearVolatile = useCallback(async () => { volatileGeneration.current++; setChallenges({}); setConfig('') }, [])
+  useWorkspaceRefreshRead(clearVolatile)
   const base = `/services/${serviceId}/domains`
-  useEffect(() => {
-    const controller = new AbortController()
-    request<Domains>(base, { signal: controller.signal })
-      .then(setData)
-      .catch((e) => {
-        if (!controller.signal.aborted)
-          setError(e instanceof Error ? e.message : 'Could not load domains.')
-      })
-    return () => controller.abort()
-  }, [base])
-  async function action(work: () => Promise<void>) {
+  async function guardedRequest<T>(path: string, options?: RequestInit): Promise<T> {
+    const result = await request<T>(path, options)
+    if (!mounted.current || !cache.active) throw new Error('Workspace changed.')
+    return result
+  }
+  async function action(work: () => Promise<void>, mutates = true) {
+    if (busy || !cache.active) return
     setBusy(true)
     setError('')
     setNotice('')
     try {
       await work()
-      setData(await request<Domains>(base))
+      if (mounted.current && cache.active && mutates) {
+        try { await cache.invalidate() }
+        catch { if (cache.active) setNotice('Saved, but workspace data could not be refreshed. Refresh workspace to try again.') }
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not update domains.')
+      if (mounted.current && cache.active) {
+        setChallenges({}); setConfig('')
+        setError(e instanceof Error ? e.message : 'Could not update domains.')
+      }
     } finally {
-      setBusy(false)
+      if (mounted.current && cache.active) setBusy(false)
     }
+  }
+  function verificationValue(domain: Domain) {
+    return <span className="inline-flex max-w-full flex-col items-start gap-2">
+      {challenges[domain.id] ? <span className="break-all font-mono select-all">{challenges[domain.id]}</span> : null}
+      <Button type="button" variant="outline" size="sm" aria-label={`${challenges[domain.id] ? 'Hide' : 'Show'} TXT value for ${domain.hostname}`} disabled={busy} onClick={() => void action(async () => {
+        if (challenges[domain.id]) { setChallenges(current => { const next = { ...current }; delete next[domain.id]; return next }); return }
+        const generation = volatileGeneration.current
+        const result = await guardedRequest<{ domains: { id: string; verification_token: string }[] }>(base)
+        if (generation !== volatileGeneration.current) return
+        setChallenges(current => ({ ...current, [domain.id]: result.domains.find(row => row.id === domain.id)?.verification_token ?? '' }))
+      }, false)}>{challenges[domain.id] ? 'Hide' : 'Show'} TXT value</Button>
+    </span>
   }
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -119,7 +126,7 @@ export function ServiceDomains({
     const hostname = String(fields.get('hostname') ?? '')
     const route_kind=String(fields.get('route_kind')??'direct')
     await action(async () => {
-      await request(base, {
+      await guardedRequest(base, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ hostname, route_kind, canonical }),
@@ -145,17 +152,12 @@ export function ServiceDomains({
               variant="outline"
               size="sm"
               disabled={busy}
-              onClick={() => void action(async () => {})}
+              onClick={() => void action(async () => { await cache.invalidate() }, false)}
             >
               Retry
             </Button>
           </AlertDescription>
         </Alert>
-      ) : null}
-      {notice ? (
-        <p role="status" className="text-sm">
-          {notice}
-        </p>
       ) : null}
       {!data && !error ? <Skeleton className="h-48 w-full" /> : null}
       {data ? (
@@ -309,7 +311,7 @@ export function ServiceDomains({
                   ) : null}
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4">
-                  {domain.route_kind==='tunnel'?<><p className="text-sm text-muted-foreground">Configure a Cloudflare published hostname for this application, then publish the TXT ownership record below. Public DNS can remain proxied; no public server IPv4 or inbound port is required.</p><p className="break-all text-xs">TXT: _ferrix-challenge.{domain.hostname} → {domain.verification_token}</p>{canManage?<Button variant="outline" onClick={()=>void action(async()=>{const result=await request<{ingress_rule:unknown}>(`${base}/${domain.id}/tunnel-config`);setConfig(JSON.stringify(result.ingress_rule,null,2))})}>Review tunnel rule</Button>:null}</>:data.local ? (
+                  {domain.route_kind==='tunnel'?<><p className="text-sm text-muted-foreground">Configure a Cloudflare published hostname for this application, then publish the TXT ownership record below. Public DNS can remain proxied; no public server IPv4 or inbound port is required.</p><div className="break-all text-xs">TXT: _ferrix-challenge.{domain.hostname} → {verificationValue(domain)}</div>{canManage?<Button variant="outline" onClick={()=>void action(async()=>{const generation=volatileGeneration.current;const result=await guardedRequest<{ingress_rule:unknown}>(`${base}/${domain.id}/tunnel-config`);if(generation===volatileGeneration.current)setConfig(JSON.stringify(result.ingress_rule,null,2))}, false)}>Review tunnel rule</Button>:null}</>:data.local ? (
                     <p className="text-sm text-muted-foreground">
                       This hostname resolves locally. Select Check DNS & HTTPS
                       to activate it. Local HTTPS requires trusting the Caddy
@@ -333,7 +335,7 @@ export function ServiceDomains({
                         </dd>
                         <dt>TXT value</dt>
                         <dd className="break-all font-mono select-all">
-                          {domain.verification_token}
+                          {verificationValue(domain)}
                         </dd>
                       </dl>
                     </>
@@ -362,14 +364,14 @@ export function ServiceDomains({
                     </p>
                   ) : null}
                   <div className="flex flex-wrap gap-2">
-                    {canManage&&domain.verified_at&&domain.dns_status==='ready'&&!domain.canonical?<Button variant="outline" disabled={busy} onClick={()=>void action(async()=>{await request(`${base}/${domain.id}/preferred`,{method:'POST'});setNotice('Preferred website URL updated.')})}>Use as preferred URL</Button>:null}
+                    {canManage&&domain.verified_at&&domain.dns_status==='ready'&&!domain.canonical?<Button variant="outline" disabled={busy} onClick={()=>void action(async()=>{await guardedRequest(`${base}/${domain.id}/preferred`,{method:'POST'});setNotice('Preferred website URL updated.')})}>Use as preferred URL</Button>:null}
                     {canManage ? (
                       <Button
                         variant="outline"
                         disabled={busy}
                         onClick={() =>
                           void action(async () => {
-                            await request(`${base}/${domain.id}/check`, {
+                            await guardedRequest(`${base}/${domain.id}/check`, {
                               method: 'POST',
                               signal: AbortSignal.timeout(40_000),
                             })
@@ -424,7 +426,7 @@ export function ServiceDomains({
               onClick={() =>
                 void action(async () => {
                   if (!removing) return
-                  await request(`${base}/${removing.id}`, { method: 'DELETE' })
+                  await guardedRequest(`${base}/${removing.id}`, { method: 'DELETE' })
                   setRemoving(null)
                   setNotice('Domain removed.')
                 })

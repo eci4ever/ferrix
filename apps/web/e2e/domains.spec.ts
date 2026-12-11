@@ -108,6 +108,8 @@ test('Domains explains DNS, checks HTTPS and confirms removal on mobile', async 
   await expect(
     page.getByText('_ferrix-challenge.app.example.com', { exact: true }),
   ).toBeVisible()
+  await expect(page.getByText('example-public-dns-proof-token', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Show TXT value for app.example.com', exact: true }).click()
   await expect(
     page.getByText('example-public-dns-proof-token', { exact: true }),
   ).toBeVisible()
@@ -139,7 +141,8 @@ test('Domains explains DNS, checks HTTPS and confirms removal on mobile', async 
   member = true
   await page.reload()
   await page.getByRole('tab', { name: 'Domains', exact: true }).click()
-  await expect(page.getByText('HTTPS active', { exact: true })).toBeVisible()
+  await expect(page.getByText('Domains are managed by your organization managers.', { exact: true })).toBeVisible()
+  await expect(page.getByText('example-public-dns-proof-token', { exact: true })).toHaveCount(0)
   await expect(
     page.getByRole('button', { name: 'Add domain', exact: true }),
   ).toHaveCount(0)

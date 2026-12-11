@@ -11,7 +11,7 @@
     "test:security": "node --test tests/picomatch-security.test.cjs tests/dev-origin.test.mjs tests/tooling-security.test.cjs",
     "test:bundle": "npm run build && node --test tests/bundle-budget.test.mjs",
     "test:charts": "node --test tests/monitoring-chart-data.test.mjs",
-    "test:state": "node --test tests/workspace-cache.test.mjs tests/ai-metadata.test.mjs tests/account-settings-metadata.test.mjs tests/access-metadata.test.mjs tests/source-metadata.test.mjs tests/operations-metadata.test.mjs tests/job-metadata.test.mjs tests/template-metadata.test.mjs tests/service-telemetry-metadata.test.mjs tests/backup-metadata.test.mjs tests/scan-metadata.test.mjs"
+    "test:state": "node --test tests/workspace-cache.test.mjs tests/ai-metadata.test.mjs tests/account-settings-metadata.test.mjs tests/access-metadata.test.mjs tests/source-metadata.test.mjs tests/operations-metadata.test.mjs tests/job-metadata.test.mjs tests/template-metadata.test.mjs tests/service-telemetry-metadata.test.mjs tests/backup-metadata.test.mjs tests/scan-metadata.test.mjs tests/domain-metadata.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
