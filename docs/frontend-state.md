@@ -242,7 +242,6 @@ listed below; decrypted values and streams intentionally stay outside Query:
 
 | Area | Remaining readers | Boundary for a later migration |
 | --- | --- | --- |
-| Scheduling/operations | Domains | Cache scoped metadata; keep commands, job output, raw logs and webhook secrets local |
 | Backups/databases | Backup lists/jobs, project backups and managed databases | Separate metadata from passwords, connection strings, archives and restore material |
 | Configuration | Shared variables and service notes | Keep decrypted environment values and private notes outside shared cache |
 | Shell/public | Notification inbox (disk warning is migrated), server clock, session validation, public social-provider status | Preserve shell authentication ordering; public queries cannot reuse authenticated cache |
@@ -466,7 +465,7 @@ backup-query-live.spec.ts. The live UI test saves a disabled policy with dummy S
 credentials, checks redacted reads and member denial, and never connects to S3 or
 runs a backup. The Rust backup-policy integration checks physical/logical schedule
 authorization and retention in an isolated schema. Backup lists/jobs, project
-backup workflows, managed database/credential editors, domains and shell/
+backup workflows, managed database/credential editors and shell/
 public readers remain in the migration audit for later work or volatile handling.
 
 ## Deployment image scans
@@ -491,3 +490,28 @@ credentials, raw reports, environment and unknown fields never enter Query.
 Tests: deployment-scan-query.spec.ts, service-security.spec.ts and
 scan-metadata.test.mjs cover lazy reads, refresh, retry, access denial, warm
 reentry, user/organization isolation, mobile layout and credential exclusion.
+
+## Service domains
+
+Domains use a service-path query in the authenticated user/session/organization/
+role scope. Entry waits for a fresh read before showing warm metadata or manager
+controls. Workspace Refresh awaits active metadata without repeating actions,
+keeps an open add-domain draft/checkbox, and clears revealed TXT/tunnel values.
+Failed reads hide the editor; Retry fetches metadata again. Scope or permission
+changes discard old drafts and volatile output. Backend permissions are unchanged,
+including restrictions on resource reads in restricted organizations.
+
+Only whitelisted DNS/TLS status, routing and display metadata enter Query. TXT
+ownership values are now revealed explicitly with Show TXT value; that read and
+Review tunnel rule keep their results only in local state. Neither ownership
+values nor rules/credentials/action responses enter Query or mutation storage.
+Late read/write completions cannot populate a retired workspace. Completed
+mutations invalidate metadata; failed follow-up refreshes report saved-but-stale
+separately and never repeat POST/DELETE. A read failure resets the editor rather
+than preserving a potentially unauthorized form.
+
+Tests: domain-query.spec.ts, domains.spec.ts and domain-metadata.test.mjs cover
+Refresh, drafts, Retry, failed follow-up saves, warm access checks, live role
+changes, user/org isolation, late volatile reads, DNS/check/removal/mobile flows
+and nested cache exclusions. Backup histories/project recovery, managed database
+metadata and eligible shell readers remain candidates in the audit above.
