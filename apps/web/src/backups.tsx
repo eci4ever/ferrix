@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useScopedWorkspaceQuery, useWorkspaceCache } from './workspace-queries'
+import { serviceBackupHistoryMetadata, type ServiceBackupJob as DatabaseJob } from '@/lib/backup-history-metadata'
 import type { FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { BackupPolicy } from './backup-policy'
@@ -32,96 +34,61 @@ import {
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 
-type DatabaseJob = {
-  managed_database_id?: string | null
-  id: string
-  application_id: string
-  service_name: string
-  project_id: string
-  source_backup_id: string | null
-  operation: 'backup' | 'restore'
-  engine: string
-  status: 'queued' | 'running' | 'succeeded' | 'failed'
-  message: string
-  storage?: 'local' | 's3'
-  scheduled_for?: string | null
-  pruning?: boolean
-  pruned_at?: string | null
-  retention_error?: string | null
-  sha256?: string | null
-  size_bytes: number | null
-  created_at: string
-  started_at: string | null
-  finished_at: string | null
-}
-export function ServiceBackups({
-  serviceId,
-  serviceName,
-  canManage,
-  application = false,
-}: {
-  serviceId: string
-  serviceName: string
-  canManage: boolean
-  application?: boolean
-}) {
-  const [jobs, setJobs] = useState<DatabaseJob[] | null>(null)
-  const [error, setError] = useState('')
-  const [pollError, setPollError] = useState('')
+type ServiceBackupsProps = { serviceId: string; serviceName: string; canManage: boolean; application?: boolean }
+
+export function ServiceBackups(props: ServiceBackupsProps) {
+  const base = `/services/${props.serviceId}/backups`
+  const cache = useWorkspaceCache(), mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const query = useScopedWorkspaceQuery<DatabaseJob[]>(['service-backup-history', base], base, props.canManage, 0, { staleTime: 0, refetchInterval: 3000, sanitize: serviceBackupHistoryMetadata })
+  const [verified, setVerified] = useState('')
   const [notice, setNotice] = useState('')
+  useEffect(() => { if (!props.canManage) setVerified(''); else if (query.isSuccess && !query.isFetching) setVerified(base) }, [base, props.canManage, query.isSuccess, query.isFetching])
+  const notify = useCallback((value: string) => { if (mounted.current && cache.active) setNotice(value) }, [cache])
+  if (!props.canManage) return <p>Backups and restores are managed by your organization managers.</p>
+  return <div className="flex flex-col gap-4">
+    {notice ? <p role="status" className="text-sm">{notice}</p> : null}
+    {query.error ? <Alert variant="destructive"><AlertTitle>Could not load backup history</AlertTitle><AlertDescription>{query.error.message}<Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>Retry backup history</Button></AlertDescription></Alert>
+      : !query.data || verified !== base ? <Skeleton className="h-48 w-full" />
+      : <ServiceBackupHistory key={base} {...props} jobs={query.data} setNotice={notify} />}
+  </div>
+}
+
+function ServiceBackupHistory({ serviceId, serviceName, canManage, application = false, jobs, setNotice }: ServiceBackupsProps & { jobs: DatabaseJob[]; setNotice: (value: string) => void }) {
+  const cache = useWorkspaceCache(), mounted = useRef(true), actionLock = useRef(false)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmBackup, setConfirmBackup] = useState(false)
   const restoreTriggerId = useRef('')
   const [restoring, setRestoring] = useState<DatabaseJob | null>(null)
   const base = `/services/${serviceId}/backups`
-  useEffect(() => {
-    const controller = new AbortController()
-    let inFlight = false
-    async function refresh() {
-      if (document.hidden || inFlight) return
-      inFlight = true
-      try {
-        const data = await request<DatabaseJob[]>(base, {
-          signal: controller.signal,
-        })
-        if (!controller.signal.aborted) {
-          setJobs(data.filter(job => !job.managed_database_id))
-          setPollError('')
-        }
-      } catch (e) {
-        if (!controller.signal.aborted)
-          setPollError(
-            e instanceof Error ? e.message : 'Could not read backup status.',
-          )
-      } finally {
-        inFlight = false
-      }
-    }
-    void refresh()
-    const timer = window.setInterval(() => void refresh(), 3000)
-    document.addEventListener('visibilitychange', refresh)
-    return () => {
-      controller.abort()
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
-    }
-  }, [base])
-  const pending =
-    jobs?.some((job) => job.status === 'queued' || job.status === 'running') ??
-    false
+  // A changed timestamp/message must not reset the restore-name draft. Remove
+  // only a selection that is no longer eligible after polling/Refresh.
+  useEffect(() => { setRestoring(current => current && !jobs.some(job => job.id === current.id && job.application_id === serviceId && job.operation === 'backup' && job.status === 'succeeded' && !job.pruning && !job.pruned_at) ? null : current) }, [jobs, serviceId])
+  const pending = jobs.some(job => job.status === 'queued' || job.status === 'running')
+  async function guardedRequest<T>(path: string, options?: RequestInit): Promise<T> {
+    const result = await request<T>(path, options)
+    if (!mounted.current || !cache.active) throw new Error('Workspace changed.')
+    return result
+  }
   async function action(work: () => Promise<void>) {
+    if (actionLock.current || pending || !cache.active) return
+    actionLock.current = true
     setBusy(true)
     setError('')
     setNotice('')
     try {
       await work()
-      setJobs((await request<DatabaseJob[]>(base)).filter(job => !job.managed_database_id))
+      if (mounted.current && cache.active) {
+        try { await cache.invalidate() }
+        catch { if (cache.active) setNotice('Request accepted, but workspace data could not be refreshed. Refresh workspace to try again.') }
+      }
     } catch (e) {
-      setError(
-        e instanceof Error ? e.message : 'Could not queue database operation.',
-      )
+      if (mounted.current && cache.active) setError(e instanceof Error ? e.message : 'Could not queue database operation.')
     } finally {
-      setBusy(false)
+      actionLock.current = false
+      if (mounted.current && cache.active) setBusy(false)
     }
   }
   async function restore(event: FormEvent<HTMLFormElement>) {
@@ -129,7 +96,7 @@ export function ServiceBackups({
     const name = String(new FormData(event.currentTarget).get('name') ?? '')
     await action(async () => {
       if (!restoring) return
-      await request(`${base}/${restoring.id}/restore`, {
+      await guardedRequest(`${base}/${restoring.id}/restore`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
@@ -252,16 +219,11 @@ export function ServiceBackups({
 
   return (
     <div className="flex flex-col gap-4">
-      {error || pollError ? (
+      {error ? (
         <Alert variant="destructive">
           <AlertTitle>Unable to continue</AlertTitle>
-          <AlertDescription>{error || pollError}</AlertDescription>
+          <AlertDescription>{error}</AlertDescription>
         </Alert>
-      ) : null}
-      {notice ? (
-        <p role="status" className="text-sm">
-          {notice}
-        </p>
       ) : null}
       <Card>
         <CardHeader>
@@ -281,10 +243,10 @@ export function ServiceBackups({
           {canManage ? (
             <Button
               className="self-start"
-              disabled={busy || pending || jobs === null}
+              disabled={busy || pending}
               onClick={() => application ? setConfirmBackup(true) :
                 void action(async () => {
-                  await request(base, { method: 'POST' })
+                  await guardedRequest(base, { method: 'POST' })
                   setNotice('Backup request accepted.')
                 })
               }
@@ -312,19 +274,15 @@ export function ServiceBackups({
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {jobs === null ? (
-            <Skeleton className="h-32 w-full" />
-          ) : (
-            <DataTable
-              label="Backup history"
-              data={jobs}
-              initialSorting={[{ id: 'created', desc: true }]}
-              columns={historyColumns}
-            />
-          )}
+          <DataTable
+            label="Backup history"
+            data={jobs}
+            initialSorting={[{ id: 'created', desc: true }]}
+            columns={historyColumns}
+          />
         </CardContent>
       </Card>
-      <Dialog open={confirmBackup} onOpenChange={open=>{if(!busy)setConfirmBackup(open)}}><DialogContent><DialogHeader><DialogTitle>Back up Application offline?</DialogTitle><DialogDescription>Ferrix will stop this service, archive its complete data directory including SQLite WAL/SHM files, then restore its previous running or stopped state. Deploy and runtime controls are blocked during the operation. This causes downtime if the service is running.</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" disabled={busy} onClick={()=>setConfirmBackup(false)}>Cancel</Button><Button disabled={busy} onClick={()=>void action(async()=>{await request(base,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({offline:true})});setConfirmBackup(false);setNotice('Offline backup request accepted.')})}>Stop temporarily and back up</Button></DialogFooter>{error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}</DialogContent></Dialog>
+      <Dialog open={confirmBackup} onOpenChange={open=>{if(!busy)setConfirmBackup(open)}}><DialogContent><DialogHeader><DialogTitle>Back up Application offline?</DialogTitle><DialogDescription>Ferrix will stop this service, archive its complete data directory including SQLite WAL/SHM files, then restore its previous running or stopped state. Deploy and runtime controls are blocked during the operation. This causes downtime if the service is running.</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" disabled={busy} onClick={()=>setConfirmBackup(false)}>Cancel</Button><Button disabled={busy || pending} onClick={()=>void action(async()=>{await guardedRequest(base,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({offline:true})});setConfirmBackup(false);setNotice('Offline backup request accepted.')})}>Stop temporarily and back up</Button></DialogFooter>{error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}</DialogContent></Dialog>
       <Dialog
         open={restoring !== null}
         onOpenChange={(open) => {
