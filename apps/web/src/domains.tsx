@@ -76,8 +76,10 @@ function DomainsEditor({ data, serviceId, canManage, setNotice }: { data: Domain
   const [canonical,setCanonical]=useState(false)
   const [busy, setBusy] = useState(false)
   const [removing, setRemoving] = useState<Domain | null>(null)
-  // Revealed values remain volatile and are cleared on workspace Refresh.
-  const clearVolatile = useCallback(async () => { setChallenges({}); setConfig('') }, [])
+  const volatileGeneration = useRef(0)
+  // Refresh also retires in-flight volatile reads, so an older response cannot
+  // reveal values again after the coordinator has cleared them.
+  const clearVolatile = useCallback(async () => { volatileGeneration.current++; setChallenges({}); setConfig('') }, [])
   useWorkspaceRefreshRead(clearVolatile)
   const base = `/services/${serviceId}/domains`
   async function guardedRequest<T>(path: string, options?: RequestInit): Promise<T> {
@@ -110,7 +112,9 @@ function DomainsEditor({ data, serviceId, canManage, setNotice }: { data: Domain
       {challenges[domain.id] ? <span className="break-all font-mono select-all">{challenges[domain.id]}</span> : null}
       <Button type="button" variant="outline" size="sm" aria-label={`${challenges[domain.id] ? 'Hide' : 'Show'} TXT value for ${domain.hostname}`} disabled={busy} onClick={() => void action(async () => {
         if (challenges[domain.id]) { setChallenges(current => { const next = { ...current }; delete next[domain.id]; return next }); return }
+        const generation = volatileGeneration.current
         const result = await guardedRequest<{ domains: { id: string; verification_token: string }[] }>(base)
+        if (generation !== volatileGeneration.current) return
         setChallenges(current => ({ ...current, [domain.id]: result.domains.find(row => row.id === domain.id)?.verification_token ?? '' }))
       }, false)}>{challenges[domain.id] ? 'Hide' : 'Show'} TXT value</Button>
     </span>
@@ -307,7 +311,7 @@ function DomainsEditor({ data, serviceId, canManage, setNotice }: { data: Domain
                   ) : null}
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4">
-                  {domain.route_kind==='tunnel'?<><p className="text-sm text-muted-foreground">Configure a Cloudflare published hostname for this application, then publish the TXT ownership record below. Public DNS can remain proxied; no public server IPv4 or inbound port is required.</p><div className="break-all text-xs">TXT: _ferrix-challenge.{domain.hostname} → {verificationValue(domain)}</div>{canManage?<Button variant="outline" onClick={()=>void action(async()=>{const result=await guardedRequest<{ingress_rule:unknown}>(`${base}/${domain.id}/tunnel-config`);setConfig(JSON.stringify(result.ingress_rule,null,2))}, false)}>Review tunnel rule</Button>:null}</>:data.local ? (
+                  {domain.route_kind==='tunnel'?<><p className="text-sm text-muted-foreground">Configure a Cloudflare published hostname for this application, then publish the TXT ownership record below. Public DNS can remain proxied; no public server IPv4 or inbound port is required.</p><div className="break-all text-xs">TXT: _ferrix-challenge.{domain.hostname} → {verificationValue(domain)}</div>{canManage?<Button variant="outline" onClick={()=>void action(async()=>{const generation=volatileGeneration.current;const result=await guardedRequest<{ingress_rule:unknown}>(`${base}/${domain.id}/tunnel-config`);if(generation===volatileGeneration.current)setConfig(JSON.stringify(result.ingress_rule,null,2))}, false)}>Review tunnel rule</Button>:null}</>:data.local ? (
                     <p className="text-sm text-muted-foreground">
                       This hostname resolves locally. Select Check DNS & HTTPS
                       to activate it. Local HTTPS requires trusting the Caddy

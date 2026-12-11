@@ -83,3 +83,21 @@ test('late TXT read is discarded on organization switch',async({page})=>{
  try{await page.getByRole('button',{name:'Show TXT value for alice-a-0.example.test',exact:true}).click();await page.getByRole('button',{name:'Switch organization',exact:true}).click();await page.getByRole('menuitem',{name:'Organization b',exact:true}).click();await expect(page.getByRole('heading',{name:'App alice-b-0',exact:true})).toBeVisible()}finally{release()}
  await expect(page.getByRole('heading',{name:'alice-b-0.example.test',exact:true})).toBeVisible();await expect(page.getByText('PRIVATE-TXT-alice-a-0',{exact:true})).toHaveCount(0)
 })
+
+for(const kind of ['TXT','tunnel'] as const)test(`Refresh retires an in-flight ${kind} read in the same workspace`,async({page})=>{
+ const f=await setup(page);await openDomains(page)
+ const readsBefore=f.reads.filter(path=>path===domains).length
+ const path=kind==='TXT'?domains:domains+'/domain/tunnel-config',release=f.delay(path)
+ try{
+  await page.getByRole('button',{name:kind==='TXT'?'Show TXT value for alice-a-0.example.test':'Review tunnel rule',exact:true}).click()
+  await page.getByRole('button',{name:'Refresh workspace',exact:true}).click()
+  if(kind==='TXT'){await expect(page.getByRole('button',{name:'Refresh workspace',exact:true})).toBeDisabled();await expect.poll(()=>f.reads.filter(path=>path===domains).length).toBeGreaterThanOrEqual(readsBefore+2)}
+  else await expect(page.getByRole('button',{name:'Refresh workspace',exact:true})).toBeEnabled()
+ }finally{release()}
+ await expect(page.getByRole('button',{name:'Refresh workspace',exact:true})).toBeEnabled()
+ // Waiting for the action lock to clear proves that the late read completed.
+ await expect(page.getByRole('button',{name:'Show TXT value for alice-a-0.example.test',exact:true})).toBeEnabled()
+ await expect(page.getByText('PRIVATE-TXT-alice-a-0',{exact:true})).toHaveCount(0)
+ await expect(page.getByRole('dialog',{name:'Cloudflare Tunnel rule',exact:true})).toHaveCount(0)
+ expect(f.writes).toHaveLength(0)
+})

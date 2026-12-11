@@ -505,7 +505,9 @@ Only whitelisted DNS/TLS status, routing and display metadata enter Query. TXT
 ownership values are now revealed explicitly with Show TXT value; that read and
 Review tunnel rule keep their results only in local state. Neither ownership
 values nor rules/credentials/action responses enter Query or mutation storage.
-Late read/write completions cannot populate a retired workspace. Completed
+Late read/write completions cannot populate a retired workspace. Refresh also
+retires in-flight TXT/tunnel reads in the same workspace, preventing an older
+response from revealing a value after Refresh has cleared it. Completed
 mutations invalidate metadata; failed follow-up refreshes report saved-but-stale
 separately and never repeat POST/DELETE. A read failure resets the editor rather
 than preserving a potentially unauthorized form.
