@@ -350,6 +350,79 @@ async fn scenario(app: &axum::Router, pool: &sqlx::PgPool) {
             StatusCode::NO_CONTENT
         );
     }
+    // Scan reports are read-only service metadata, including in restricted orgs.
+    let scan_id = Uuid::new_v4();
+    sqlx::query("INSERT INTO deployments(id,application_id,image,container_port,status,scan_status,scan_report) VALUES($1,$2,'nginx:alpine',80,'failed','blocked',$3)")
+        .bind(scan_id).bind(overview_service).bind(json!([{"id":"CVE-fixture","severity":"HIGH","package":"fixture","installed":"1","fixed":"2"}])).execute(pool).await.unwrap();
+    let scan_path = format!("/api/v1/services/{service_a}/deployments/{scan_id}/scan");
+    for permission in ["viewer", "developer"] {
+        assert_eq!(
+            post(
+                app,
+                &format!("/api/v1/services/{service_a}/assignments"),
+                json!({"user_id":a_user,"permission":permission}),
+                &admin
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+        let response = get(app, &scan_path, a).await;
+        assert_eq!(response.0, StatusCode::OK, "{permission}: {}", response.1);
+        assert_eq!(response.1["findings"][0]["id"], "CVE-fixture");
+        assert_eq!(get(app, &scan_path, b).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(
+            get(
+                app,
+                &format!("/api/v1/services/{service_b}/deployments/{scan_id}/scan"),
+                b
+            )
+            .await
+            .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get(
+                app,
+                &format!(
+                    "/api/v1/services/{service_a}/deployments/{}/scan",
+                    Uuid::new_v4()
+                ),
+                a
+            )
+            .await
+            .0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        post(
+            app,
+            &format!("/api/v1/services/{service_a}/assignments"),
+            json!({"user_id":a_user,"permission":null}),
+            &admin
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(get(app, &scan_path, a).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        post(
+            app,
+            &format!("/api/v1/services/{service_a}/assignments"),
+            json!({"user_id":a_user,"permission":"developer"}),
+            &admin
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    sqlx::query("DELETE FROM deployments WHERE id=$1")
+        .bind(scan_id)
+        .execute(pool)
+        .await
+        .unwrap();
     // Scope grants do not promote a member into organization administration.
     assert_eq!(
         get(app, "/api/v1/auth/session", a).await.1["role"],
