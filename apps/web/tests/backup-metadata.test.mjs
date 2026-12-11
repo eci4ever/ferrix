@@ -15,3 +15,16 @@ test('backup policy and summary caches exclude credentials, archives and restore
  assert.equal(cache.client.getMutationCache().getAll().length,0)
  await cache.suspend();assert.equal(cache.client.getQueryCache().getAll().length,0)
 })
+
+import { serviceBackupHistoryMetadata } from '../src/lib/backup-history-metadata.ts'
+
+test('service backup history caches display fields only and excludes logical jobs, snapshots and credentials',async()=>{
+ const cache=createWorkspaceCache({user_id:'owner',session_id:'session',organization_id:'org',role:'owner',system_role:'user'})
+ const job={id:'backup',application_id:'service',service_name:'DB',project_id:'project',source_backup_id:null,operation:'backup',engine:'postgres',status:'succeeded',message:'Completed',storage:'s3',size_bytes:1024,created_at:'2026-12-11T00:00:00Z',started_at:null,finished_at:null,config_cipher:'PRIVATE-config',env_cipher:'PRIVATE-env',s3_cipher:'PRIVATE-s3',credentials:{access_key:'PRIVATE-access',secret_key:'PRIVATE-secret'},archive:'PRIVATE-archive',connection_uri:'PRIVATE-uri',recovery_key:'PRIVATE-recovery'}
+ await cache.client.fetchQuery({queryKey:[...cache.key,'history'],queryFn:({signal})=>cache.read(signal,async()=>serviceBackupHistoryMetadata([job,{...job,id:'PRIVATE-logical',managed_database_id:'logical'}]))})
+ const stored=cache.client.getQueryData([...cache.key,'history'])
+ assert.equal(stored.length,1);assert.equal(stored[0].storage,'s3');assert.equal(stored[0].id,'backup')
+ assert.equal(JSON.stringify(stored).includes('PRIVATE-'),false)
+ assert.equal(cache.client.getMutationCache().getAll().length,0)
+ await cache.suspend();assert.equal(cache.client.getQueryCache().getAll().length,0)
+})

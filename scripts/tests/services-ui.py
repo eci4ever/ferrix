@@ -7,6 +7,7 @@ import secrets
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -71,7 +72,7 @@ try:
                     if attempt == 119:
                         raise RuntimeError('Preview failed to become ready; no user data was changed.')
                     time.sleep(.5)
-        subprocess.run(['npm', 'run', 'test:e2e'], cwd=root / 'apps/web', env=env | {'FERRIX_E2E_URL': f'http://127.0.0.1:{web_port}', 'FERRIX_E2E_DISPOSABLE': '1', 'FERRIX_E2E_SESSION_CACHE': str(Path(session_dir) / 'session.json')}, check=True)
+        subprocess.run(['npm', 'run', 'test:e2e', '--', *sys.argv[1:]], cwd=root / 'apps/web', env=env | {'FERRIX_E2E_URL': f'http://127.0.0.1:{web_port}', 'FERRIX_E2E_DISPOSABLE': '1', 'FERRIX_E2E_SESSION_CACHE': str(Path(session_dir) / 'session.json')}, check=True)
 finally:
     stop(web)
     stop(api)

@@ -242,7 +242,7 @@ listed below; decrypted values and streams intentionally stay outside Query:
 
 | Area | Remaining readers | Boundary for a later migration |
 | --- | --- | --- |
-| Backups/databases | Backup lists/jobs, project backups and managed databases | Separate metadata from passwords, connection strings, archives and restore material |
+| Backups/databases | Project backups, managed databases and logical backup jobs | Separate metadata from passwords, connection strings, archives and restore material |
 | Configuration | Shared variables and service notes | Keep decrypted environment values and private notes outside shared cache |
 | Shell/public | Notification inbox (disk warning is migrated), server clock, session validation, public social-provider status | Preserve shell authentication ordering; public queries cannot reuse authenticated cache |
 | Streams/actions | Terminal, service/Swarm logs, uploads, downloads, backup export and OAuth actions | Remain volatile/direct; integrate eligible reads with the Refresh coordinator rather than caching secrets/output |
@@ -393,8 +393,8 @@ Tests: `template-transfer-query.spec.ts`, `service-transfer.spec.ts`,
 `template-metadata.test.mjs` and `template-transfer-query-live.spec.ts`. The live
 suite uses the disposable PostgreSQL Services UI runner; it verifies catalog,
 refresh, real clone and member denial without deploying or provisioning a database.
-Domains (including ownership challenges/tunnel rules), backup/database workflows,
-shared secret editors, private notes and shell/public readers
+Project recovery, managed database workflows, shared secret editors, private
+notes and shell/public readers
 remain listed in the audit above for later work or deliberate volatile handling.
 
 
@@ -464,8 +464,8 @@ Tests: backup-query.spec.ts, backup-metadata.test.mjs and the disposable Postgre
 backup-query-live.spec.ts. The live UI test saves a disabled policy with dummy S3
 credentials, checks redacted reads and member denial, and never connects to S3 or
 runs a backup. The Rust backup-policy integration checks physical/logical schedule
-authorization and retention in an isolated schema. Backup lists/jobs, project
-backup workflows, managed database/credential editors and shell/
+authorization and retention in an isolated schema. Project backup
+workflows, managed database/credential editors and shell/
 public readers remain in the migration audit for later work or volatile handling.
 
 ## Deployment image scans
@@ -517,3 +517,34 @@ Refresh, drafts, Retry, failed follow-up saves, warm access checks, live role
 changes, user/org isolation, late volatile reads, DNS/check/removal/mobile flows
 and nested cache exclusions. Backup histories/project recovery, managed database
 metadata and eligible shell readers remain candidates in the audit above.
+
+## Service backup and restore history
+
+Physical database and application-volume backup lists use a lazy service-path
+query with three-second visible polling. The authenticated cache scope includes
+user, session, organization and roles. Warm entry validates a fresh read before
+rendering history or management forms. Read failures remove stale history and
+restore/policy forms; Retry performs only a read. Existing manager-only UI/API
+permissions remain unchanged, including developer assignments in restricted orgs.
+
+Only allowlisted job display metadata enter Query. Logical-database operations
+are excluded from physical history. Config/environment/S3 snapshots, credentials,
+connection strings, archives and backup/restore responses stay outside Query and
+mutation storage. Backup/restore remain explicit, non-retrying requests; guarded
+completions cannot repopulate a retired workspace. Accepted requests with failed
+follow-up reads are reported separately and never replayed by Refresh or Retry.
+
+Refresh awaits the active list and preserves local table search/page and a valid
+restore-name draft. A backup removed by retention closes its restore editor;
+queued/running jobs continue to block conflicting operations. Scope/role/access
+changes discard prior drafts and controls. Application backups retain their
+existing offline confirmation and create-new-stopped-service restore behavior.
+
+Tests: backup-history-query.spec.ts, backup-query.spec.ts and
+backup-metadata.test.mjs cover polling/Refresh, table state, drafts, retention,
+Retry, failed follow-up reads, offline confirmation, scope/permission boundaries,
+late actions and cache exclusions. backup-history-query-live.spec.ts exercises
+empty history and manager/developer authorization against disposable PostgreSQL
+without queuing operations. Run a selected disposable suite with, for example,
+`python3 scripts/tests/services-ui.py e2e/backup-history-query-live.spec.ts`;
+without arguments the runner retains its full-suite behavior.
