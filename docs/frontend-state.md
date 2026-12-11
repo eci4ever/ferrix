@@ -242,7 +242,7 @@ listed below; decrypted values and streams intentionally stay outside Query:
 
 | Area | Remaining readers | Boundary for a later migration |
 | --- | --- | --- |
-| Scheduling/operations | Domains and deployment scans | Cache scoped metadata; keep commands, job output, raw logs and webhook secrets local |
+| Scheduling/operations | Domains | Cache scoped metadata; keep commands, job output, raw logs and webhook secrets local |
 | Backups/databases | Backup lists/jobs, project backups and managed databases | Separate metadata from passwords, connection strings, archives and restore material |
 | Configuration | Shared variables and service notes | Keep decrypted environment values and private notes outside shared cache |
 | Shell/public | Notification inbox (disk warning is migrated), server clock, session validation, public social-provider status | Preserve shell authentication ordering; public queries cannot reuse authenticated cache |
@@ -466,5 +466,28 @@ backup-query-live.spec.ts. The live UI test saves a disabled policy with dummy S
 credentials, checks redacted reads and member denial, and never connects to S3 or
 runs a backup. The Rust backup-policy integration checks physical/logical schedule
 authorization and retention in an isolated schema. Backup lists/jobs, project
-backup workflows, managed database/credential editors, domains/scans and shell/
+backup workflows, managed database/credential editors, domains and shell/
 public readers remain in the migration audit for later work or volatile handling.
+
+## Deployment image scans
+
+Scan dialogs use lazy scoped Query reads keyed by service, deployment and the
+current scan status. Status changes fetch the updated report. Each opening waits
+for fresh access validation before showing warm data; failed reads hide old
+findings and offer Retry. Closing deactivates the read, and scope changes discard
+the dialog with the rest of the workspace. Viewer/member access remains subject
+to the service API; no management permission is newly granted.
+
+Stable deployment-history cell renderers preserve an open dialog and its search
+while runtime/history polling replaces rows. The header action group wraps on
+narrow screens to keep Refresh reachable.
+
+Refresh scan refetches the selected report without a write. Refresh workspace
+includes an active scan query and leaves closed dialogs inactive. Findings search
+and table pagination remain local. A nested allowlist accepts only display
+summary counts, bounded findings and the sanitized API error/timestamps; registry
+credentials, raw reports, environment and unknown fields never enter Query.
+
+Tests: deployment-scan-query.spec.ts, service-security.spec.ts and
+scan-metadata.test.mjs cover lazy reads, refresh, retry, access denial, warm
+reentry, user/organization isolation, mobile layout and credential exclusion.
