@@ -2,7 +2,8 @@ import { useOperationalQuery } from './workspace-queries'
 import { useAccountRefresh } from './account-settings-queries'
 import { sessionMetadata, securityMetadata, securityAuditMetadata } from '@/lib/account-settings-metadata'
 import { SocialAccounts } from './social-accounts'
-import { useEffect, useId, useRef, useState } from 'react'
+import { QueryClient, useQuery } from '@tanstack/react-query'
+import { useId, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import type { FormEvent, ReactNode } from 'react'
 import { Eye, EyeOff, Layers3 } from 'lucide-react'
@@ -77,8 +78,16 @@ function LoginVerification({ busy, submit, cancel }: { busy: boolean; submit: (e
 
 export function LoginPage({ setupRequired, refresh, initialMode = 'login' }: { setupRequired: boolean; refresh: Refresh; initialMode?: 'login' | 'signup' }) {
   const [challenge, setChallenge] = useState(() => new URLSearchParams(window.location.search).get('social') === 'mfa')
-  const [providers, setProviders] = useState<Record<string, boolean>>({})
-  useEffect(() => { const abort = new AbortController(); request<Record<string, boolean>>('/auth/social/providers', { signal: abort.signal }).then(setProviders).catch(() => {}); return () => abort.abort() }, [])
+  const [publicClient] = useState(() => new QueryClient())
+  const { data: providers = { google: false, github: false } } = useQuery({
+    queryKey: ['public-social-providers'],
+    enabled: !setupRequired && initialMode === 'login' && !challenge,
+    retry: false, gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const flags = await request<Record<string, boolean>>('/auth/social/providers', { signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) })
+      return { google: flags.google === true, github: flags.github === true }
+    },
+  }, publicClient)
   const invitation = initialMode === 'signup' && !setupRequired
   const [reset, setReset] = useState(false)
   const [showCode, setShowCode] = useState(false)

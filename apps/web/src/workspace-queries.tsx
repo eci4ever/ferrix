@@ -32,7 +32,7 @@ export function useWorkspaceQuery<K extends keyof WorkspaceData>(resource: K) {
   return useScopedWorkspaceQuery<WorkspaceData[K]>([resource], `/${resource}`)
 }
 
-type WorkspaceQueryOptions<T> = { refetchInterval?: number; staleTime?: number; sanitize?: (data: T) => T; reportRefreshError?: RefreshErrorGuard }
+type WorkspaceQueryOptions<T> = { refetchOnWindowFocus?: boolean | 'always'; refetchInterval?: number; staleTime?: number; sanitize?: (data: T) => T; reportRefreshError?: RefreshErrorGuard }
 
 export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string | (() => string), enabled = true, delayMs = 0, options: WorkspaceQueryOptions<T> = {}) {
   const cache = useWorkspaceCache()
