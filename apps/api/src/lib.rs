@@ -37,8 +37,20 @@ pub struct AppState {
 }
 
 pub fn router(state: AppState) -> Router {
+    build_router(state, releases::Checker::new())
+}
+
+/// Only the running API starts outbound release polling. Test routers stay offline.
+pub fn server_router(state: AppState) -> Router {
+    let checker = releases::Checker::new();
+    let app = build_router(state, checker.clone());
+    checker.start();
+    app
+}
+
+fn build_router(state: AppState, release_checker: releases::Checker) -> Router {
     let monitor = monitoring::start();
-    let (release_cache, release_checker) = releases::start();
+    let release_cache = release_checker.subscribe();
     let protected = Router::new()
         .merge(ai::routes())
         .merge(notifications::routes())

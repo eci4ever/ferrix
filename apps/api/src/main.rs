@@ -1,5 +1,5 @@
 mod shutdown;
-use ferrix_api::{AppState, router};
+use ferrix_api::{AppState, server_router};
 use sqlx::postgres::PgPoolOptions;
 use std::{net::SocketAddr, time::Duration};
 use tracing_subscriber::EnvFilter;
@@ -56,7 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ferrix_api::auth::initialize_ingress(&state).await?;
     ferrix_api::gateway::initialize_names(&state).await?;
     ferrix_api::self_update::initialize(&state).await;
-    let mut app = router(state.clone());
+    let mut app = server_router(state.clone());
     if let Ok(directory) = std::env::var("FERRIX_STATIC_DIR") {
         let index = std::path::Path::new(&directory).join("index.html");
         if !index.is_file() {
