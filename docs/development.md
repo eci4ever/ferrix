@@ -31,6 +31,16 @@ npm run dev
 
 For PostgreSQL integration tests, set `FERRIX_TEST_DATABASE_URL` to the `DATABASE_URL` in your own `.env`. Never point tests at another user's database.
 
+For Docker integration tests, export this clone's `DOCKER_HOST` as well. The Docker CLI can use the selected context while the Rust test process still looks for the system socket. On a shared Mac, verify the socket belongs to the current login before running the tests. Avoid changing the global socket or another user's Docker context.
+
+```sh
+export DOCKER_HOST="$(sed -n 's/^DOCKER_HOST=//p' .env)"
+export FERRIX_TEST_DATABASE_URL="$(sed -n 's/^DATABASE_URL=//p' .env)"
+docker compose ps
+```
+
+See [Security review](security-review.md) for the control checklist and residual risks.
+
 Stop only your own services with `docker compose stop` from your clone. Do not use `down -v` unless intentionally deleting your own development data. The previous project named `ferrix` and its volume are legacy data; leave them intact until nmfairus chooses to migrate or remove them.
 
 The credentials in Compose are local development credentials. Each user must have Docker access in their own login session. On macOS, availability of Docker/OrbStack across separate login sessions depends on the installed runtime; separate Compose projects isolate resource names, not access to the daemon. Container inventory can still show other users' containers on a shared daemon.

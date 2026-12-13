@@ -57,6 +57,9 @@ async fn call(
         )
         .await
         .unwrap();
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(response.headers()["referrer-policy"], "no-referrer");
     let status = response.status();
     let cookie = response
         .headers()

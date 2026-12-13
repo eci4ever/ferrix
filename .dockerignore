@@ -36,6 +36,12 @@ docs/*
 **/.env
 **/.env.*
 **/.npmrc
+**/ferrix-recovery.env
+**/*.fcp
+**/*.p8
+**/*.jks
+**/.netrc
+**/.git
 **/*.pem
 **/*.key
 **/*.p12
