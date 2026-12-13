@@ -51,7 +51,7 @@ jobs:
             exit 1
           fi
       - name: Build the image to be tested and published
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/database-images/Dockerfile
