@@ -2,11 +2,11 @@
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
+use std::{sync::Arc, time::Duration};
+use tokio::{
+    sync::{Mutex, Notify, watch},
+    time::Instant,
 };
-use tokio::sync::{Mutex, watch};
 
 use crate::{ApiError, auth::Identity};
 
@@ -86,25 +86,77 @@ fn stable_version(tag: &str) -> Option<(u64, u64, u64)> {
 pub(crate) struct Checker(Arc<CheckerInner>);
 struct CheckerInner {
     sender: watch::Sender<ReleaseStatus>,
-    attempted: Mutex<Option<Instant>>,
+    gate: Mutex<Gate>,
+    reschedule: Notify,
+}
+struct Gate {
+    attempted: Option<Instant>,
+    next: Instant,
+    limited: bool,
 }
 const MANUAL_INTERVAL: Duration = Duration::from_secs(30);
 
 impl Checker {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(CheckerInner {
+            sender: watch::channel(ReleaseStatus::initial()).0,
+            gate: Mutex::new(Gate {
+                attempted: None,
+                next: Instant::now(),
+                limited: false,
+            }),
+            reschedule: Notify::new(),
+        }))
+    }
+
+    pub(crate) fn subscribe(&self) -> watch::Receiver<ReleaseStatus> {
+        self.0.sender.subscribe()
+    }
+
+    pub(crate) fn start(self) {
+        tokio::spawn(async move { self.run(ENDPOINT).await });
+    }
+
+    async fn run(&self, endpoint: &str) {
+        loop {
+            let next = self.0.gate.lock().await.next;
+            tokio::select! {
+                _ = self.0.sender.closed() => break,
+                _ = self.0.reschedule.notified() => continue,
+                _ = tokio::time::sleep_until(next) => { let _ = self.refresh(false, endpoint).await; }
+            }
+        }
+    }
+
     async fn refresh(&self, manual: bool, endpoint: &str) -> Result<ReleaseStatus, ApiError> {
-        let mut attempted = self.0.attempted.try_lock().map_err(|_| {
+        use axum::http::StatusCode;
+        let mut gate = self.0.gate.try_lock().map_err(|_| {
             ApiError(
-                axum::http::StatusCode::TOO_MANY_REQUESTS,
+                StatusCode::TOO_MANY_REQUESTS,
                 "A release check is already running. Try again shortly.",
             )
         })?;
-        if manual && attempted.is_some_and(|at| at.elapsed() < MANUAL_INTERVAL) {
+        if gate.limited && Instant::now() < gate.next {
             return Err(ApiError(
-                axum::http::StatusCode::TOO_MANY_REQUESTS,
+                StatusCode::TOO_MANY_REQUESTS,
+                "GitHub rate limit reached. Ferrix will retry automatically.",
+            ));
+        }
+        if !manual && Instant::now() < gate.next {
+            return Ok(self.0.sender.borrow().clone());
+        }
+        if manual
+            && gate
+                .attempted
+                .is_some_and(|at| at.elapsed() < MANUAL_INTERVAL)
+        {
+            return Err(ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
                 "Please wait 30 seconds between release checks.",
             ));
         }
-        *attempted = Some(Instant::now());
+        gate.attempted = Some(Instant::now());
+        let mut retry = None;
         let result = async {
             let client = reqwest::Client::builder()
                 .timeout(Duration::from_secs(10))
@@ -112,12 +164,23 @@ impl Checker {
                 .user_agent(concat!("Ferrix/", env!("CARGO_PKG_VERSION")))
                 .build()
                 .map_err(|error| error.to_string())?;
-            let release = fetch(&client, endpoint).await?;
+            let release = match fetch(&client, endpoint).await? {
+                Fetch::Release(release) => release,
+                Fetch::Limited(delay) => {
+                    retry = Some(delay);
+                    return Err(format!("GitHub rate limit, retry in {}s", delay.as_secs()));
+                }
+            };
             let mut next = self.0.sender.borrow().clone();
             next.apply(release).map_err(str::to_owned)?;
             Ok::<_, String>(next)
         }
         .await;
+        gate.limited = retry.is_some();
+        gate.next = Instant::now() + retry.unwrap_or(INTERVAL);
+        if manual {
+            self.0.reschedule.notify_one();
+        }
         match result {
             Ok(next) => {
                 self.0.sender.send_replace(next);
@@ -133,26 +196,6 @@ impl Checker {
     }
 }
 
-pub(crate) fn start() -> (watch::Receiver<ReleaseStatus>, Checker) {
-    let (sender, receiver) = watch::channel(ReleaseStatus::initial());
-    let checker = Checker(Arc::new(CheckerInner {
-        sender,
-        attempted: Mutex::new(None),
-    }));
-    let worker = checker.clone();
-    tokio::spawn(async move {
-        let mut ticks = tokio::time::interval(INTERVAL);
-        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            tokio::select! {
-                _ = worker.0.sender.closed() => break,
-                _ = ticks.tick() => { let _ = worker.refresh(false, ENDPOINT).await; }
-            }
-        }
-    });
-    (receiver, checker)
-}
-
 pub(crate) async fn check(
     Extension(checker): Extension<Checker>,
     identity: Identity,
@@ -161,14 +204,49 @@ pub(crate) async fn check(
     Ok(Json(checker.refresh(true, ENDPOINT).await?))
 }
 
-async fn fetch(client: &reqwest::Client, endpoint: &str) -> Result<GithubRelease, String> {
-    let mut response = client
+enum Fetch {
+    Release(GithubRelease),
+    Limited(Duration),
+}
+
+fn rate_limit_delay(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    now: i64,
+) -> Option<Duration> {
+    use reqwest::StatusCode;
+    let number = |name: &str| headers.get(name)?.to_str().ok()?.parse::<u64>().ok();
+    let exhausted = number("x-ratelimit-remaining") == Some(0);
+    let retry = number("retry-after");
+    if status != StatusCode::TOO_MANY_REQUESTS
+        && !(status == StatusCode::FORBIDDEN && (exhausted || retry.is_some()))
+    {
+        return None;
+    }
+    // A secondary limit can have a nonzero remaining quota and an unrelated reset.
+    let reset = number("x-ratelimit-reset")
+        .filter(|_| exhausted)
+        .map(|epoch| epoch.saturating_sub(now.max(0) as u64).saturating_add(1));
+    let seconds = retry.max(reset).unwrap_or(300).clamp(60, 86400);
+    Some(Duration::from_secs(seconds))
+}
+
+async fn fetch(client: &reqwest::Client, endpoint: &str) -> Result<Fetch, String> {
+    let response = client
         .get(endpoint)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2026-03-10")
         .send()
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    if let Some(delay) = rate_limit_delay(
+        response.status(),
+        response.headers(),
+        Utc::now().timestamp(),
+    ) {
+        return Ok(Fetch::Limited(delay));
+    }
+    let mut response = response
         .error_for_status()
         .map_err(|error| error.to_string())?;
     let mut body = Vec::new();
@@ -178,7 +256,9 @@ async fn fetch(client: &reqwest::Client, endpoint: &str) -> Result<GithubRelease
         }
         body.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&body).map_err(|error| error.to_string())
+    serde_json::from_slice(&body)
+        .map(Fetch::Release)
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) async fn get(
@@ -266,11 +346,17 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let client = reqwest::Client::new();
         let mut status = ReleaseStatus::initial();
-        status
-            .apply(fetch(&client, &format!("{base}/latest")).await.unwrap())
-            .unwrap();
+        let Fetch::Release(latest) = fetch(&client, &format!("{base}/latest")).await.unwrap()
+        else {
+            panic!()
+        };
+        status.apply(latest).unwrap();
+        assert!(matches!(
+            fetch(&client, &format!("{base}/limited")).await,
+            Ok(Fetch::Limited(_))
+        ));
         let checked_at = status.checked_at;
-        for path in ["limited", "large", "invalid"] {
+        for path in ["large", "invalid"] {
             assert!(fetch(&client, &format!("{base}/{path}")).await.is_err());
             // A failed fetch never replaces the last confirmed cache entry.
             assert_eq!(status.latest_version.as_deref(), Some("99.0.0"));
@@ -288,11 +374,8 @@ mod tests {
             .route("/latest", get(|| async { Json(serde_json::json!({"tag_name":"v99.0.0", "draft":false, "prerelease":false})) }))
             .route("/failed", get(|| async { axum::http::StatusCode::BAD_GATEWAY }));
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let (sender, cache) = watch::channel(ReleaseStatus::initial());
-        let checker = Checker(Arc::new(CheckerInner {
-            sender,
-            attempted: Mutex::new(None),
-        }));
+        let checker = Checker::new();
+        let cache = checker.subscribe();
         let status = checker
             .refresh(true, &format!("{base}/latest"))
             .await
@@ -309,7 +392,7 @@ mod tests {
                 .0,
             axum::http::StatusCode::TOO_MANY_REQUESTS
         );
-        let mut gate = checker.0.attempted.lock().await;
+        let mut gate = checker.0.gate.lock().await;
         assert_eq!(
             checker
                 .refresh(true, &format!("{base}/latest"))
@@ -319,7 +402,7 @@ mod tests {
                 .0,
             axum::http::StatusCode::TOO_MANY_REQUESTS
         );
-        *gate = Some(Instant::now() - MANUAL_INTERVAL);
+        gate.attempted = Some(Instant::now() - MANUAL_INTERVAL);
         drop(gate);
         let status = checker
             .refresh(true, &format!("{base}/failed"))
@@ -337,7 +420,7 @@ mod tests {
                 .0,
             axum::http::StatusCode::TOO_MANY_REQUESTS
         );
-        *checker.0.attempted.lock().await = Some(Instant::now() - MANUAL_INTERVAL);
+        checker.0.gate.lock().await.attempted = Some(Instant::now() - MANUAL_INTERVAL);
         assert!(
             !checker
                 .refresh(true, &format!("{base}/latest"))
@@ -345,6 +428,92 @@ mod tests {
                 .unwrap()
                 .check_failed
         );
+        server.abort();
+    }
+
+    #[test]
+    fn distinguishes_rate_limits_from_permission_failures() {
+        use reqwest::{StatusCode, header::HeaderMap};
+        let mut h = HeaderMap::new();
+        let delay = |h: &HeaderMap| rate_limit_delay(StatusCode::FORBIDDEN, h, 1000);
+        assert_eq!(delay(&h), None);
+        assert_eq!(
+            rate_limit_delay(StatusCode::TOO_MANY_REQUESTS, &h, 1000),
+            Some(Duration::from_secs(300))
+        );
+        h.insert("x-ratelimit-reset", "1500".parse().unwrap());
+        h.insert("x-ratelimit-remaining", "9".parse().unwrap());
+        assert_eq!(delay(&h), None);
+        h.insert("retry-after", "120".parse().unwrap());
+        assert_eq!(delay(&h), Some(Duration::from_secs(120)));
+        h.insert("x-ratelimit-remaining", "0".parse().unwrap());
+        assert_eq!(delay(&h), Some(Duration::from_secs(501)));
+        assert_eq!(rate_limit_delay(StatusCode::OK, &h, 1000), None);
+        h.insert("retry-after", "invalid".parse().unwrap());
+        h.insert("x-ratelimit-reset", "900".parse().unwrap());
+        assert_eq!(delay(&h), Some(Duration::from_secs(60)));
+    }
+
+    #[tokio::test]
+    async fn manual_limit_blocks_both_paths_then_worker_recovers_cached_release() {
+        use axum::{Router, routing::get};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/latest", listener.local_addr().unwrap());
+        let app = Router::new().route(
+            "/latest",
+            get(move || async move {
+                use axum::response::IntoResponse;
+                if count.fetch_add(1, Ordering::SeqCst) == 1 {
+                    return (
+                        axum::http::StatusCode::FORBIDDEN,
+                        [("x-ratelimit-remaining", "0"), ("retry-after", "120")],
+                    )
+                        .into_response();
+                }
+                Json(serde_json::json!({"tag_name":"v99.0.0","draft":false,"prerelease":false}))
+                    .into_response()
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let checker = Checker::new();
+        let mut cache = checker.subscribe();
+        let worker = checker.clone();
+        let url = endpoint.clone();
+        let task = tokio::spawn(async move { worker.run(&url).await });
+        let timeout = Duration::from_secs(5);
+        tokio::time::timeout(timeout, cache.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        let checked = cache.borrow_and_update().checked_at.unwrap();
+        checker.0.gate.lock().await.attempted = Some(Instant::now() - MANUAL_INTERVAL);
+        let stale = checker.refresh(true, &endpoint).await.unwrap();
+        assert!(stale.check_failed);
+        assert_eq!(stale.latest_version.as_deref(), Some("99.0.0"));
+        assert_eq!(stale.checked_at, Some(checked));
+        cache.borrow_and_update();
+        checker.0.gate.lock().await.attempted = None;
+        for manual in [true, false] {
+            assert_eq!(
+                checker.refresh(manual, &endpoint).await.err().unwrap().0,
+                axum::http::StatusCode::TOO_MANY_REQUESTS
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        // Simulate the end of the upstream window without a real two-minute delay.
+        checker.0.gate.lock().await.next = Instant::now();
+        checker.0.reschedule.notify_one();
+        tokio::time::timeout(timeout, cache.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!cache.borrow().check_failed);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        drop(cache);
+        tokio::time::timeout(timeout, task).await.unwrap().unwrap();
         server.abort();
     }
 
@@ -371,11 +540,7 @@ mod tests {
                 .0,
             axum::http::StatusCode::FORBIDDEN
         );
-        let (sender, _) = watch::channel(ReleaseStatus::initial());
-        let checker = Checker(Arc::new(CheckerInner {
-            sender,
-            attempted: Mutex::new(None),
-        }));
+        let checker = Checker::new();
         assert_eq!(
             check(Extension(checker.clone()), identity.clone())
                 .await
@@ -384,10 +549,10 @@ mod tests {
                 .0,
             axum::http::StatusCode::FORBIDDEN
         );
-        assert!(checker.0.attempted.lock().await.is_none());
+        assert!(checker.0.gate.lock().await.attempted.is_none());
         identity.system_role = "admin".into();
         // An admin reaches the gate; no external request is needed in this permission test.
-        *checker.0.attempted.lock().await = Some(Instant::now());
+        checker.0.gate.lock().await.attempted = Some(Instant::now());
         assert_eq!(
             check(Extension(checker), identity.clone())
                 .await
