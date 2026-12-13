@@ -5,6 +5,7 @@ test('service breadcrumbs, tabs and runtime status remain clear', async ({ page 
   await page.route('**/api/v1/**', async route => {
     const path = new URL(route.request().url()).pathname
     const responses: Record<string, unknown> = {
+      '/api/v1/platform/disk-alert': { alert: { level: 'normal' } },
       '/api/v1/auth/session': { name: 'Admin', system_role: 'admin', role: 'owner', organization_id: 'org', organization_name: 'Team' },
       '/api/v1/auth/setup': { setup_required: false }, '/api/v1/auth/organizations': [], '/api/v1/status': { database: true, docker: true, version: 'test' },
       '/api/v1/server-time': { unix_ms: Date.now(), timezone: 'UTC', utc_offset: '+00:00' },

@@ -230,3 +230,37 @@ test('access denial wins over a simultaneous transient metadata error', async ({
   await expect(page.getByLabel('Application name', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Deploy', exact: true })).toHaveCount(0)
 })
+
+test('idle configuration slows history only and Deployments resumes immediately', async ({ page }) => {
+  const { reads } = await setup(page)
+  const count = (endpoint: string) => reads.filter(path => path === '/services/service/' + endpoint).length
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  await page.goto('/projects/project/services/service')
+  await expect(page.getByText(/Status checked/)).toBeVisible()
+  await page.getByRole('tab', { name: 'Configuration', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Load configuration' })).toBeVisible()
+  await page.clock.pauseAt(now + 10000)
+  const history = count('deployments'), runtime = count('runtime')
+  await page.clock.runFor(3100)
+  await expect.poll(() => count('runtime')).toBeGreaterThan(runtime)
+  expect(count('deployments')).toBe(history)
+  await page.clock.runFor(12000)
+  await expect.poll(() => count('deployments')).toBe(history + 1)
+  await page.getByRole('tab', { name: 'Deployments', exact: true }).click()
+  await expect.poll(() => count('deployments')).toBe(history + 2)
+})
+
+test('running deployments keep fast history polling on Configuration', async ({ page }) => {
+  await setup(page)
+  let reads = 0
+  await page.route('**/api/v1/services/service/deployments', route => route.fulfill({ json: [
+    { id: 'release', status: 'running', logs: 'Building ' + (++reads), image: 'nginx', created_at: new Date().toISOString() },
+  ] }))
+  await page.goto('/projects/project/services/service')
+  await expect(page.getByText('Deployment in progress', { exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Configuration', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Load configuration' })).toBeVisible()
+  const before = reads
+  await expect.poll(() => reads, { timeout: 7000 }).toBeGreaterThan(before)
+})
