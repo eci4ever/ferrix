@@ -7,7 +7,8 @@ Router owns navigation, URL filters/pagination and session validation.
 
 Every authenticated user/session/organization/role combination receives a separate
 memory-only QueryClient. Keys include that entire scope followed by the resource
-name. Home and Projects share their `projects` query. Authentication session payloads,
+name. Home reads up to five recent projects from `home-summary`. Projects loads its own
+`projects` query on demand. Workspace invalidation covers both keys. Authentication session payloads,
 passwords, provider secrets and API key values are not placed in this cache; only
 non-credential scope IDs and roles identify its keys.
 Nothing is persisted to localStorage or another browser storage mechanism.

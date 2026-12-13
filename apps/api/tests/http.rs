@@ -1143,15 +1143,17 @@ async fn check_home_summary(
     let (_, empty, _) = get(app, "/api/v1/home-summary", owner).await;
     assert_eq!(empty["projects"], 1);
     assert_eq!(empty["services"], 0);
+    assert_eq!(empty["recent_projects"][0]["service_count"], 0);
     assert_eq!(empty["needs_attention"], 0);
     assert_eq!(empty["attention"], json!([]));
     sqlx::query("INSERT INTO projects (id,name,organization_id,created_at) SELECT gen_random_uuid(),'summary_fixture', $1, now()-interval '8 days' FROM generate_series(1,101)")
         .bind(org).execute(pool).await.unwrap();
-    let project: uuid::Uuid =
-        sqlx::query_scalar("SELECT id FROM projects WHERE name='summary_fixture' LIMIT 1")
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let project: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM projects WHERE name='summary_fixture' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
     let env = uuid::Uuid::new_v4();
     sqlx::query("INSERT INTO environments(id,project_id,name) VALUES($1,$2,'production')")
         .bind(env)
@@ -1195,6 +1197,16 @@ async fn check_home_summary(
     ] {
         assert_eq!(summary[key], value, "{key}");
     }
+    let recent = summary["recent_projects"].as_array().unwrap();
+    assert_eq!(recent.len(), 5);
+    assert_eq!(recent[1]["id"], project.to_string());
+    assert_eq!(recent[1]["service_count"], 4);
+    let (_, list, _) = get(app, "/api/v1/projects", owner).await;
+    for (item, expected) in recent.iter().zip(list.as_array().unwrap()) {
+        for field in ["id", "name", "description", "service_count"] {
+            assert_eq!(item[field], expected[field]);
+        }
+    }
     assert_eq!(summary["attention"][0]["id"], services[1].to_string());
     assert_eq!(summary["attention"][0]["project_id"], project.to_string());
     for i in 0..6 {
@@ -1219,6 +1231,7 @@ async fn check_home_summary(
         assert_eq!(other[key], 0, "other org {key}");
     }
     assert_eq!(other["attention"], json!([]));
+    assert_eq!(other["recent_projects"], json!([]));
     post(
         app,
         "/api/v1/auth/organizations/switch",

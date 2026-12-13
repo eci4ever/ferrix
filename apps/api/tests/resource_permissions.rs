@@ -443,7 +443,11 @@ async fn scenario(app: &axum::Router, pool: &sqlx::PgPool) {
         get(app, "/api/v1/projects", a).await.1[0]["service_count"],
         1
     );
-    assert_eq!(get(app, "/api/v1/home-summary", a).await.1["services"], 1);
+    let summary = get(app, "/api/v1/home-summary", a).await.1;
+    assert_eq!(summary["services"], 1);
+    assert_eq!(summary["recent_projects"].as_array().unwrap().len(), 1);
+    assert_eq!(summary["recent_projects"][0]["id"], project_id);
+    assert_eq!(summary["recent_projects"][0]["service_count"], 1);
     assert_eq!(
         get(app, "/api/v1/projects", a)
             .await

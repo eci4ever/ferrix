@@ -15,7 +15,7 @@ test('Home shows summary totals, attention links, empty and failure states on mo
       '/api/v1/status': { database: true, docker: true, version: 'test' },
       '/api/v1/projects': [],
       '/api/v1/server-time': { unix_ms: Date.now(), timezone: 'UTC', utc_offset: '+00:00' },
-      '/api/v1/home-summary': { projects: empty ? 0 : 102, projects_new_7d: 0, services: empty ? 0 : 8, applications: empty ? 0 : 4, databases: empty ? 0 : 3, deployments_24h: 0, succeeded_24h: 0, failed_24h: 0, in_progress_24h: 0, needs_attention: empty ? 0 : 1, attention: empty ? [] : [{ id: 'service', project_id: 'project', name: 'Failed service' }] },
+      '/api/v1/home-summary': { recent_projects: [], projects: empty ? 0 : 102, projects_new_7d: 0, services: empty ? 0 : 8, applications: empty ? 0 : 4, databases: empty ? 0 : 3, deployments_24h: 0, succeeded_24h: 0, failed_24h: 0, in_progress_24h: 0, needs_attention: empty ? 0 : 1, attention: empty ? [] : [{ id: 'service', project_id: 'project', name: 'Failed service' }] },
     }
     return route.fulfill({ json: bodies[path] ?? {} })
   })
@@ -32,6 +32,8 @@ test('Home shows summary totals, attention links, empty and failure states on mo
   await page.reload()
   await expect(page.getByText('Database unavailable. Use Refresh to retry.')).toBeVisible()
   await expect(page.getByText('Unavailable', { exact: true })).toHaveCount(4)
+  await expect(page.getByText('Recent projects unavailable.')).toBeVisible()
+  await expect(page.getByText('No projects yet')).toHaveCount(0)
   failed = false
   await page.getByRole('button', { name: 'Refresh workspace', exact: true }).click()
   await expect(page.getByText('No failed latest deployments')).toBeVisible()

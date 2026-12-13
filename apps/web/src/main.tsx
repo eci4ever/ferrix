@@ -171,15 +171,13 @@ function Shell() {
 }
 
 function HomePage() {
-  const projectsQuery = useWorkspaceQuery('projects')
   const summaryQuery = useWorkspaceQuery('home-summary')
-  const projects = { data: projectsQuery.isError ? null : projectsQuery.data ?? null, error: projectsQuery.error?.message ?? null }
   const summary = { data: summaryQuery.isError ? null : summaryQuery.data ?? null, error: summaryQuery.error?.message ?? null }
   const totals: HomeSummary | null = summary.data
   const { account, status } = rootRoute.useLoaderData()
   if (!account.data) return null
-  const recent: Project[] = projects.data ?? []
-  if (projectsQuery.isPending || summaryQuery.isPending) return <WorkspaceSkeleton />
+  const recent: Project[] = totals?.recent_projects ?? []
+  if (summaryQuery.isPending) return <WorkspaceSkeleton />
   return <div className="flex flex-1 flex-col gap-6">
     <div className="flex flex-wrap items-start justify-between gap-4"><div className="min-w-0"><h1 className="break-words text-2xl font-semibold tracking-tight md:text-3xl">Welcome back, {account.data.name}</h1><p className="mt-1 text-sm text-muted-foreground">Your deployment workspace at a glance.</p></div><Button asChild variant="secondary"><Link to="/projects">Go to projects<ArrowRight data-icon="inline-end" /></Link></Button></div>
     <div className="flex flex-col gap-6">
@@ -192,7 +190,7 @@ function HomePage() {
       {summary.error ? <ErrorNotice message={`${summary.error} Use Refresh to retry.`} /> : null}
       {status.data ? <div className="flex flex-wrap gap-4 text-sm"><Connection name="PostgreSQL" connected={status.data.database} /><Connection name="Docker" connected={status.data.docker} /></div> : null}
       {status.error ? <ErrorNotice message={status.error} /> : null}
-      <Card><CardHeader><CardTitle>Recent projects</CardTitle><CardDescription>Your most recently created projects</CardDescription><CardAction><Button asChild variant="ghost"><Link to="/projects">View all<ArrowRight data-icon="inline-end" /></Link></Button></CardAction></CardHeader><CardContent>{projects.error ? <ErrorNotice message={projects.error} /> : recent.length ? <DataTable label="Recent projects" searchable={false} paginated={false} data={recent.slice(0, 5)} columns={[
+      <Card><CardHeader><CardTitle>Recent projects</CardTitle><CardDescription>Your most recently created projects</CardDescription><CardAction><Button asChild variant="ghost"><Link to="/projects">View all<ArrowRight data-icon="inline-end" /></Link></Button></CardAction></CardHeader><CardContent>{summary.error ? <p className="text-sm text-muted-foreground">Recent projects unavailable.</p> : recent.length ? <DataTable label="Recent projects" searchable={false} paginated={false} data={recent} columns={[
         { id: 'name', label: 'Project', value: project => project.name, cell: project => <div className="min-w-48 max-w-sm whitespace-normal"><TableText text={project.name} label="project name"><Link className="font-medium hover:underline" to="/projects/$projectId" params={{ projectId: project.id }}>{project.name}</Link></TableText><div className="text-xs text-muted-foreground"><TableText text={project.description || 'No description'} label="project description" lines={2} /></div></div> },
         { id: 'created', label: 'Created', value: project => project.created_at, cell: project => <time dateTime={project.created_at}>{new Date(project.created_at).toLocaleDateString()}</time> },
         { id: 'services', label: 'Services', value: project => project.service_count, numeric: true },
