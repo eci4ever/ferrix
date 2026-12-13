@@ -52,6 +52,9 @@ for (const identity of [{ role: 'owner', system_role: 'admin' }, { role: 'owner'
     }
     if (path === '/auth/social/accounts') accountReads++
     const responses: Record<string, unknown> = {
+      '/platform/disk-alert': { alert: { level: 'normal' } },
+      '/notifications': { notifications: [], unread: 0 },
+      '/server-time': { unix_ms: Date.now(), timezone: 'UTC', utc_offset: '+00:00' },
       '/auth/session': { user_id: 'user', name: 'Test', email: 'user@example.com', organization_id: 'org', organization_name: 'Lab', ...identity },
       '/auth/setup': { setup_required: false }, '/auth/organizations': [], '/auth/profile': {}, '/auth/sessions': [], '/auth/security': {}, '/auth/audit': [],
       '/status': { version: 'test', database: true, docker: true },

@@ -1,3 +1,4 @@
+import { useScopedWorkspaceQuery, useWorkspaceCache } from './workspace-queries'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 const WebhookSettings=lazy(()=>import('./operations').then(module=>({default:module.WebhookSettings})))
 import { Link } from '@tanstack/react-router'
@@ -19,43 +20,35 @@ type Inbox = { notifications: Notification[]; unread: number }
 export function Notifications({manager=false}:{manager?:boolean}) {
   const [open, setOpen] = useState(false)
   const [filter, setFilter] = useState<'all' | 'unread'>('all')
-  const [inbox, setInbox] = useState<Inbox | null>(null)
-  const [error, setError] = useState('')
-  const [version, setVersion] = useState(0)
+  const cache = useWorkspaceCache()
+  const [actionError, setError] = useState('')
+  const path = filter === 'unread' ? '/notifications?unread=true' : '/notifications'
+  const query = useScopedWorkspaceQuery<Inbox>(['inbox', filter], path, true, 0, {
+    reportRefreshError: () => false, staleTime: 0, refetchInterval: 15000,
+    sanitize: ({ notifications, unread }) => {
+      if (!Array.isArray(notifications) || !Number.isFinite(unread)) throw new Error('Invalid notification response. Refresh to try again.')
+      return { unread, notifications: notifications.map(({ id, project_id, service_id, kind, title, message, created_at, read }) =>
+        ({ id, project_id, service_id, kind, title, message, created_at, read })) }
+    },
+  })
+  const inbox = query.isSuccess && query.isFetchedAfterMount ? query.data : null
+  const error = actionError || query.error?.message
   const [busy, setBusy] = useState(false)
   const [confirmation, setConfirmation] = useState<Notification | 'all' | null>(null)
   const acting = useRef(false)
-  const generation = useRef(0)
   const refreshButton = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    const abort = new AbortController()
-    let timer: ReturnType<typeof setTimeout>
-    async function poll() {
-      const revision = generation.current
-      if (!document.hidden && !acting.current) try {
-        const result = await request<Inbox>(filter === 'unread' ? '/notifications?unread=true' : '/notifications', { signal: abort.signal })
-        if (!Array.isArray(result.notifications) || !Number.isFinite(result.unread)) throw new Error('Invalid notification response. Refresh to try again.')
-        if (!abort.signal.aborted && revision === generation.current && !acting.current) { setInbox(result); setError('') }
-      } catch (reason) { if (!abort.signal.aborted && revision === generation.current) setError(reason instanceof Error ? reason.message : 'Could not load notifications.') }
-      if (!abort.signal.aborted) timer = setTimeout(poll, 15_000)
-    }
-    function visible() { if (!document.hidden) { clearTimeout(timer); void poll() } }
-    void poll()
-    document.addEventListener('visibilitychange', visible)
-    return () => { abort.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', visible) }
-  }, [version, filter])
+  useEffect(() => { if (query.error) setConfirmation(null) }, [query.error])
   async function action(path: string, success?: string, dismissed?: Notification | 'all') {
     if (acting.current) return
-    acting.current = true; generation.current++; setBusy(true); setError('')
+    acting.current = true; setBusy(true); setError('')
     try {
-      await request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-      if (dismissed) {
-        setInbox(current => !current ? current : dismissed === 'all' ? { notifications: [], unread: 0 } : { notifications: current.notifications.filter(item => item.id !== dismissed.id), unread: Math.max(0, current.unread - (dismissed.read ? 0 : 1)) })
-        setConfirmation(null)
-      }
+      await request(path, { method: 'POST', notifyOnError: false, headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      if (!cache.active) return
+      if (dismissed) setConfirmation(null)
       if (success) toast.success(success)
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not update your inbox.') }
-    finally { acting.current = false; setBusy(false); setVersion(value => value + 1) }
+      await cache.client.invalidateQueries({ queryKey: [...cache.key, 'inbox'] })
+    } catch (reason) { if (cache.active) setError(reason instanceof Error ? reason.message : 'Could not update your inbox.') }
+    finally { acting.current = false; setBusy(false) }
   }
   const visibleNotifications = inbox?.notifications.filter(item => filter === 'all' || !item.read) ?? []
   const mark = (id?: string) => action(id ? `/notifications/${id}/read` : '/notifications/read-all')
@@ -72,7 +65,7 @@ export function Notifications({manager=false}:{manager?:boolean}) {
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" disabled={busy || !inbox?.unread} onClick={() => void mark()}><CheckCheck aria-hidden="true" />Mark all as read</Button>
             <Button variant="outline" size="sm" disabled={busy || !(inbox?.notifications.length || inbox?.unread)} onClick={() => setConfirmation('all')}><Trash2 aria-hidden="true" />Clear all</Button>
-            <Button ref={refreshButton} variant="ghost" size="sm" disabled={busy} onClick={() => setVersion(value => value + 1)}><RefreshCw aria-hidden="true" />Refresh</Button>
+            <Button ref={refreshButton} variant="ghost" size="sm" disabled={busy} onClick={() => { setError(''); void query.refetch() }}><RefreshCw aria-hidden="true" />Refresh</Button>
           </div>
           {error ? <Alert variant="destructive"><AlertTitle>Could not update notifications</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
           {!inbox && !error ? <Skeleton className="h-32" /> : visibleNotifications.length ? <ul className="flex flex-col gap-3" aria-label="Notifications">{visibleNotifications.map(item => <li key={item.id}><Card>

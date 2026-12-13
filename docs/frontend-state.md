@@ -1,8 +1,7 @@
 # Frontend state management
 
-Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors, lifecycle schedules, PR previews, notification webhook metadata, resource-access editors, Scheduled Jobs/history metadata, PHP template catalog/status/creation choices, service transfer destinations, service metrics, retained service history metadata, backup summaries and service/logical backup policies. TanStack
-Router owns navigation, URL filters/pagination and session validation. Other
-pages retain their existing loaders/effects during the incremental migration.
+Ferrix uses TanStack Query for Home summaries, project listings, Activity, Users, Organization management, project/service details, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors, lifecycle schedules, PR previews, notification webhook metadata, resource-access editors, Scheduled Jobs/history metadata, PHP template catalog/status/creation choices, service transfer destinations, service metrics, retained service history metadata, backup summaries, policies and histories, managed databases, project recovery, capacity, inbox, server clock and public provider availability. TanStack
+Router owns navigation, URL filters/pagination and session validation.
 
 ## Cache boundaries
 
@@ -235,22 +234,24 @@ use direct requests, outside Query's mutation cache. Tests:
 `container-registries-live.spec.ts`, `api-keys.spec.ts`, and
 `access-metadata.test.mjs`.
 
-## Remaining migration audit
+## Workspace and public data boundaries
 
-The main authenticated pages use Query. The remaining manual/effect readers are
-listed below; decrypted values and streams intentionally stay outside Query:
+Project recovery history polls every five seconds while open. Only display
+fields enter Query. Recovery keys, bundles, mappings and import previews stay
+local. Capacity uses separate project, organization and host keys, with the
+existing platform admin controls. Both panels check fresh data on entry.
 
-| Area | Remaining readers | Boundary for a later migration |
-| --- | --- | --- |
-| Backups/databases | Project backups/recovery | Separate metadata from passwords, connection strings, archives and restore material |
-| Configuration | Shared variables and service notes | Keep decrypted environment values and private notes outside shared cache |
-| Shell/public | Notification inbox (disk warning is migrated), server clock, session validation, public social-provider status | Preserve shell authentication ordering; public queries cannot reuse authenticated cache |
-| Streams/actions | Terminal, service/Swarm logs, uploads, downloads, backup export and OAuth actions | Remain volatile/direct; integrate eligible reads with the Refresh coordinator rather than caching secrets/output |
+The inbox uses separate all/unread queries and polls every 15 seconds. A write
+invalidates both filters. The clock samples server time every minute and ticks
+locally. Refresh awaits both, but their errors are shown locally so an unrelated
+save does not report a failed refresh. Login uses a separate short-lived public
+client for the Google and GitHub availability flags.
 
-`useEffect` alone does not identify an unmigrated reader: many migrated forms use
-it to synchronize local drafts or clear errors. Authentication stays in Router;
-queries do not replace authoritative session validation.
-
+Shared variables and service notes register direct reads with workspace Refresh.
+Content and revisions stay together outside Query. Refresh preserves edits against
+their original revision, while explicit reload discards them. Access denial
+clears private data. Router session validation, terminal streams, logs, uploads,
+downloads and OAuth actions remain direct.
 
 ## Source and GitHub App
 
@@ -393,9 +394,7 @@ Tests: `template-transfer-query.spec.ts`, `service-transfer.spec.ts`,
 `template-metadata.test.mjs` and `template-transfer-query-live.spec.ts`. The live
 suite uses the disposable PostgreSQL Services UI runner; it verifies catalog,
 refresh, real clone and member denial without deploying or provisioning a database.
-Project recovery, managed database workflows, shared secret editors, private
-notes and shell/public readers
-remain listed in the audit above for later work or deliberate volatile handling.
+
 
 
 ## Service telemetry
@@ -428,7 +427,7 @@ Tests: service-telemetry-query.spec.ts, service-observability.spec.ts,
 docker-monitoring-query.spec.ts, service-telemetry-metadata.test.mjs and the
 disposable PostgreSQL service-telemetry-query-live.spec.ts. The live test uses an
 undeployed service and verifies viewer assignment/revocation and Refresh without
-creating a runtime container. Remaining readers are listed in the audit above.
+creating a runtime container.
 
 
 ## Backup summaries and policies
@@ -464,9 +463,7 @@ Tests: backup-query.spec.ts, backup-metadata.test.mjs and the disposable Postgre
 backup-query-live.spec.ts. The live UI test saves a disabled policy with dummy S3
 credentials, checks redacted reads and member denial, and never connects to S3 or
 runs a backup. The Rust backup-policy integration checks physical/logical schedule
-authorization and retention in an isolated schema. Project backup
-workflows, managed database/credential editors and shell/
-public readers remain in the migration audit for later work or volatile handling.
+authorization and retention in an isolated schema.
 
 ## Deployment image scans
 
@@ -515,8 +512,7 @@ than preserving a potentially unauthorized form.
 Tests: domain-query.spec.ts, domains.spec.ts and domain-metadata.test.mjs cover
 Refresh, drafts, Retry, failed follow-up saves, warm access checks, live role
 changes, user/org isolation, late volatile reads, DNS/check/removal/mobile flows
-and nested cache exclusions. Backup histories/project recovery, managed database
-metadata and eligible shell readers remain candidates in the audit above.
+and nested cache exclusions.
 
 ## Service backup and restore history
 
