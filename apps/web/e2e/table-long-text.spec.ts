@@ -64,14 +64,15 @@ test('long table values disclose, copy and sort full text with keyboard and mobi
 
 test('long project links and two-line descriptions remain accessible', async ({ page }) => {
   const description = 'Unbroken-description-'.repeat(100)
+  const projects = [{ id: 'project', name: longName, description, created_at: '2026-12-07T00:00:00Z', service_count: 0 }]
   await page.route('**/api/v1/**', route => {
     const path = new URL(route.request().url()).pathname.replace('/api/v1', '')
     const data: Record<string, unknown> = {
       '/auth/session': { user_id: 'admin', name: 'Admin', role: 'owner', system_role: 'admin', organization_id: 'org' },
       '/auth/setup': { setup_required: false }, '/auth/organizations': [], '/auth/profile': {},
       '/status': { version: 'test', docker: true, database: true },
-      '/home-summary': { projects: 1, projects_new_7d: 1, services: 0, applications: 0, databases: 0, deployments_24h: 0, succeeded_24h: 0, failed_24h: 0, in_progress_24h: 0, needs_attention: 0, attention: [] },
-      '/projects': [{ id: 'project', name: longName, description, created_at: '2026-12-07T00:00:00Z', service_count: 0 }],
+      '/home-summary': { recent_projects: projects, projects: 1, projects_new_7d: 1, services: 0, applications: 0, databases: 0, deployments_24h: 0, succeeded_24h: 0, failed_24h: 0, in_progress_24h: 0, needs_attention: 0, attention: [] },
+      '/projects': projects,
     }
     return route.fulfill({ json: data[path] ?? {} })
   })

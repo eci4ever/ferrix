@@ -36,15 +36,16 @@ export function ProjectList({ projects, canManage = false, listState, onListChan
   const [runtime, setRuntime] = useState<Record<string, ProjectRuntime>>({})
   const [runtimeError, setRuntimeError] = useState(false)
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
-  const projectIds = projects.map(project => project.id).join(',')
+  const projectIds = listState.view === 'cards' ? projects.map(project => project.id).join(',') : ''
   useEffect(() => {
+    if (!projectIds) return
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
     let controller: AbortController | undefined
     setRuntime({}); setRuntimeError(false); setCheckedAt(null)
     async function poll() {
       if (stopped) return
-      if (!document.hidden && projectIds) {
+      if (!document.hidden) {
         controller = new AbortController()
         try {
           const result = await request<{ checked_at: string; projects: ProjectRuntime[] }>('/projects/service-status', { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]) })

@@ -4,7 +4,8 @@ type Scope = { user: string; org: string; session: string; signedIn: boolean; na
 const pause = () => { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done }); return { promise, resolve } }
 async function workspace(page: Page) {
   const state: Scope = { user: 'alice', org: 'a', session: 'alice-session', signedIn: true, name: 'Alice A private project', total: 11, role: 'owner' }
-  const reads = { projects: 0, summary: 0 }, writes: string[] = [], errors: string[] = []
+  let clockGate: ReturnType<typeof pause> | null = null
+  const reads = { projects: 0, summary: 0, runtime: 0 }, writes: string[] = [], errors: string[] = []
   let summaryGate: ReturnType<typeof pause> | null = null, projectGate: ReturnType<typeof pause> | null = null, failSummary = false, failSignOut = false, failProjects = false
   page.on('pageerror', error => errors.push(error.message))
   await page.route('**/api/v1/**', async route => {
@@ -26,6 +27,8 @@ async function workspace(page: Page) {
       return route.fulfill({ status: 204 })
     }
     if (path === '/auth/session' && !state.signedIn) return route.fulfill({ status: 401, json: { error: 'Signed out' } })
+    if (path === '/projects/service-status') reads.runtime++
+    if (path === '/server-time' && clockGate) await clockGate.promise
     const current = { ...state }
     if (path === '/projects') {
       reads.projects++
@@ -37,19 +40,21 @@ async function workspace(page: Page) {
       if (summaryGate) await summaryGate.promise
       if (failSummary) return route.fulfill({ status: 503, json: { error: 'Summary unavailable.' } })
     }
+    const projects = [{ id: `${current.user}-${current.org}`, name: current.name, description: '', service_count: 0, created_at: '2026-12-08T00:00:00Z' }]
     const responses: Record<string, unknown> = {
       '/auth/session': { user_id: current.user, session_id: current.session, organization_id: current.org, organization_name: `Organization ${current.org}`, name: current.user, email: `${current.user}@example.com`, role: current.role, system_role: 'user' },
       '/auth/setup': { setup_required: false }, '/auth/profile': {},
       '/auth/organizations': [{ id: 'a', name: 'Organization a', role: 'owner' }, { id: 'b', name: 'Organization b', role: 'owner' }],
       '/status': { database: true, docker: true, version: 'test' },
       '/server-time': { unix_ms: Date.now(), timezone: 'UTC', utc_offset: 'UTC+00:00' },
-      '/projects': [{ id: `${current.user}-${current.org}`, name: current.name, description: '', service_count: 0, created_at: '2026-12-08T00:00:00Z' }],
+      '/projects': projects,
       '/projects/service-status': { checked_at: new Date().toISOString(), projects: [] },
-      '/home-summary': { projects: current.total, projects_new_7d: 0, services: 0, applications: 0, databases: 0, deployments_24h: 0, succeeded_24h: 0, failed_24h: 0, in_progress_24h: 0, needs_attention: 0, attention: [] },
+      '/home-summary': { recent_projects: projects, projects: current.total, projects_new_7d: 0, services: 0, applications: 0, databases: 0, deployments_24h: 0, succeeded_24h: 0, failed_24h: 0, in_progress_24h: 0, needs_attention: 0, attention: [] },
     }
     await route.fulfill({ json: responses[path] ?? {} }).catch(() => {})
   })
   return { state, reads, writes, errors,
+    delayClock() { clockGate = pause(); return clockGate },
     delaySummary() { summaryGate = pause(); return summaryGate },
     delayProjects() { projectGate = pause(); return projectGate },
     releaseProjects() { projectGate?.resolve(); projectGate = null },
@@ -68,18 +73,18 @@ async function signIn(page: Page, user: string) {
   await page.getByRole('button', { name: 'Login', exact: true }).click()
 }
 
-test('Home and Projects share cached reads while URL filters stay local', async ({ page }) => {
+test('Home skips the full list and Projects loads it once while URL filters stay local', async ({ page }) => {
   const data = await workspace(page)
   await page.goto('/dashboard')
   await expect(page.getByText('11', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: data.state.name, exact: true })).toBeVisible()
-  const initial = data.reads.projects
+  expect(data.reads.projects).toBe(0)
   await page.getByRole('link', { name: 'Projects', exact: true }).click()
   await expect(page.getByRole('link', { name: data.state.name, exact: true })).toBeVisible()
-  expect(data.reads.projects).toBe(initial)
+  expect(data.reads.projects).toBe(1)
   await page.getByRole('textbox', { name: 'Filter projects', exact: true }).fill('private')
   await expect(page).toHaveURL(/q=private/)
-  expect(data.reads.projects).toBe(initial)
+  expect(data.reads.projects).toBe(1)
   expect(data.errors).toEqual([])
 })
 test('Refresh waits for query reads, reports errors and recovers without write retries', async ({ page }) => {
@@ -105,6 +110,7 @@ test('Refresh waits for query reads, reports errors and recovers without write r
   data.failSummary(false)
   await refresh.click()
   await expect(page.getByText('22', { exact: true })).toBeVisible()
+  expect(data.reads.projects).toBe(0)
   expect(data.writes).toEqual([])
 })
 test('organization changes cancel late data and replace the complete cache scope', async ({ page }) => {
@@ -222,12 +228,35 @@ test('Refresh stays busy until all active reads settle after a sibling failure',
   const data = await workspace(page)
   await page.goto('/dashboard')
   await expect(page.getByText('11', { exact: true })).toBeVisible()
-  data.delayProjects(); data.failSummary(true)
+  const clock = data.delayClock()
+  data.failSummary(true)
   const refresh = page.getByRole('button', { name: 'Refresh workspace', exact: true })
   await refresh.click()
   await expect(page.getByText('Summary unavailable. Use Refresh to retry.', { exact: true })).toBeVisible()
   await expect(refresh).toBeDisabled()
-  data.releaseProjects()
+  clock.resolve()
   await expect(refresh).toBeEnabled()
   await expect(page.getByText('Refresh failed. Please try again.', { exact: true })).toBeVisible()
+})
+
+test('Projects polls runtime only while cards are shown', async ({ page }) => {
+  const data = await workspace(page)
+  await page.clock.install()
+  await page.goto('/projects?view=table')
+  const cards = page.getByRole('radio', { name: 'Card view', exact: true })
+  await expect(cards).toBeVisible()
+  await page.clock.fastForward(11_000)
+  expect(data.reads.runtime).toBe(0)
+  await cards.click()
+  await expect.poll(() => data.reads.runtime).toBe(1)
+  await expect(page.getByText(/every 10 seconds/).first()).toBeVisible()
+  await page.clock.fastForward(11_000)
+  await expect.poll(() => data.reads.runtime).toBe(2)
+  await page.getByRole('radio', { name: 'Table view', exact: true }).click()
+  await expect(page.getByRole('table', { name: 'Projects', exact: true })).toBeVisible()
+  await page.clock.fastForward(11_000)
+  expect(data.reads.runtime).toBe(2)
+  await cards.click()
+  await expect.poll(() => data.reads.runtime).toBe(3)
+  expect(data.errors).toEqual([])
 })

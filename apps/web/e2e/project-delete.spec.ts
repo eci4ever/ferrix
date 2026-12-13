@@ -14,6 +14,7 @@ test('project deletion requires an exact name and blocks projects with services'
       '/api/v1/auth/session': { name: 'Admin', system_role: 'admin', role: 'owner', organization_id: 'org', organization_name: 'Team' },
       '/api/v1/auth/setup': { setup_required: false }, '/api/v1/auth/organizations': [], '/api/v1/projects': projects,
       '/api/v1/projects/service-status': { checked_at: new Date().toISOString(), projects: [] },
+      '/api/v1/platform/disk-alert': { alert: { level: 'normal', usage_percent: 30, message: '' } },
       '/api/v1/status': { database: true, docker: true, version: 'test' },
       '/api/v1/server-time': { unix_ms: Date.now(), timezone: 'UTC', utc_offset: '+00:00' },
     }

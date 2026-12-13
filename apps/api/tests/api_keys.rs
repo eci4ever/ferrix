@@ -1198,6 +1198,8 @@ async fn project_scope_checks(app: &Router, pool: &PgPool, cookie: &str) {
     let summary = key(app, "GET", "/api/v1/home-summary", Value::Null, value).await;
     assert_eq!(summary.status, StatusCode::OK);
     assert_eq!(summary.body["projects"], 1);
+    assert_eq!(summary.body["recent_projects"].as_array().unwrap().len(), 1);
+    assert_eq!(summary.body["recent_projects"][0]["id"], project);
     assert_eq!(summary.body["services"], 1);
     let statuses = key(
         app,

@@ -220,7 +220,8 @@ Docker volumes are not removed by deleting the project.
 ### Project runtime summaries
 
 Project cards poll authenticated `GET /api/v1/projects/service-status` every ten
-seconds while the tab is visible. The endpoint covers the same 100 latest projects
+seconds while the tab is visible. Table view cancels the active request and stops
+the timer. Returning to cards starts a new read. The endpoint covers the same 100 latest projects
 as the project list and all their environments. It uses one organization-filtered
 Docker inventory with a five-second timeout and verifies active container IDs and
 ownership labels. Polling does not renew session inactivity expiry.
@@ -242,6 +243,12 @@ applications and databases across every environment.
 Deployments count requests created in the last 24 hours, broken down into
 succeeded, failed and queued/running. Projects created in the last seven days
 are counted separately.
+
+The same response includes `recent_projects` with up to five visible projects
+ordered by creation time and ID descending. Each row includes its ID, name,
+description, creation time and visible service count. Projects with no visible
+services have a zero count. Home and Refresh workspace avoid fetching the full
+Projects list. Opening Projects for the first time loads that list separately.
 
 Needs attention counts services whose latest deployment (creation time, then ID)
 failed, regardless of age; a newer successful or pending deployment clears that
