@@ -24,7 +24,7 @@ export function Notifications({manager=false}:{manager?:boolean}) {
   const [actionError, setError] = useState('')
   const path = filter === 'unread' ? '/notifications?unread=true' : '/notifications'
   const query = useScopedWorkspaceQuery<Inbox>(['inbox', filter], path, true, 0, {
-    reportRefreshError: () => false, staleTime: 0, refetchInterval: 15000, refetchOnWindowFocus: 'always',
+    reportRefreshError: () => false, staleTime: 0, refetchInterval: 15000,
     sanitize: ({ notifications, unread }) => {
       if (!Array.isArray(notifications) || !Number.isFinite(unread)) throw new Error('Invalid notification response. Refresh to try again.')
       return { unread, notifications: notifications.map(({ id, project_id, service_id, kind, title, message, created_at, read }) =>

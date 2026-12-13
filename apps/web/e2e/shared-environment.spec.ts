@@ -116,3 +116,35 @@ test('inbox refreshes unread filter after a single write', async ({page})=>{
   await expect(page.getByRole('button',{name:'Mark as unread'})).toBeVisible()
   expect(marks).toBe(1)
 })
+
+test('revoking history access retires an in-flight recovery key even after retry', async ({page}) => {
+  await setup(page)
+  let denied = false
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const endpoint = '/api/v1/projects/project/backups'
+  await page.route('**' + endpoint, async route => {
+    if (route.request().method() === 'POST') {
+      await gate
+      return route.fulfill({json:{recovery_key:'retired-key'}})
+    }
+    return route.fulfill(denied ? {status:403,json:{error:'Access revoked'}} : {json:[]})
+  })
+  await page.goto('/projects/project')
+  await page.getByRole('button',{name:'Manage project backups'}).click()
+  await page.getByRole('button',{name:'Create encrypted backup'}).click()
+  await page.getByRole('dialog').getByRole('checkbox').check()
+  const sent = page.waitForRequest(r => r.url().endsWith(endpoint) && r.method()==='POST')
+  await page.getByRole('button',{name:'Create backup',exact:true}).click()
+  await sent
+  denied = true
+  await page.locator('button[aria-label="Refresh workspace"]').dispatchEvent('click')
+  await expect(page.getByText('Access revoked')).toBeVisible()
+  denied = false
+  await page.getByRole('button',{name:'Retry project backups'}).click()
+  const create = page.getByRole('button',{name:'Create encrypted backup'})
+  await expect(create).toBeVisible()
+  release()
+  await expect(create).toBeEnabled()
+  await expect(page.getByLabel('Project recovery key')).toHaveCount(0)
+})

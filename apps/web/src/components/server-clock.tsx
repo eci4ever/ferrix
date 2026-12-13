@@ -11,7 +11,7 @@ export function ServerClock() {
   const query = useQuery({
     queryKey: [...cache.key, 'server-time'],
     meta: { reportRefreshError: () => false },
-    enabled: cache.active, refetchInterval: 60000, refetchOnWindowFocus: 'always',
+    enabled: cache.active, refetchInterval: 60000,
     queryFn: ({ signal }) => cache.read(signal, async signal => {
       const start = performance.now()
       const { unix_ms, timezone, utc_offset } = await request<ClockResponse>('/server-time', {
