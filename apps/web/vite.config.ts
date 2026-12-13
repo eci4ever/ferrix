@@ -33,6 +33,13 @@ export default defineConfig(() => {
       },
     },
   },
-  server: { port: Number(env.FERRIX_WEB_PORT || 5173), strictPort: true, proxy: { '/api/': { target: api, ws: true, rewriteWsOrigin: false }, '/health': api } },
+  server: {
+    headers: {
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+    },
+    port: Number(env.FERRIX_WEB_PORT || 5173), strictPort: true, proxy: { '/api/': { target: api, ws: true, rewriteWsOrigin: false }, '/health': api } },
   }
 })

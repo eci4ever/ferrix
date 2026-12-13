@@ -224,7 +224,7 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
     }
     if req.headers().contains_key(header::AUTHORIZATION) {
         // Credential selection is explicit: a malformed bearer never falls back to cookies.
-        let response = if req
+        return if req
             .headers()
             .get(header::ORIGIN)
             .is_some_and(|origin| origin.to_str().ok() != Some(state.auth.origin.as_str()))
@@ -233,7 +233,6 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
         } else {
             api_keys::run(&state, req, next).await
         };
-        return security_headers(response);
     }
     if !matches!(
         *req.method(),
@@ -252,9 +251,15 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
     {
         return e.into_response();
     }
-    security_headers(next.run(req).await)
+    next.run(req).await
 }
-fn security_headers(mut response: Response) -> Response {
+
+// Wrap the entire API, including early rejections, callbacks and updater responses.
+pub(crate) async fn security_headers(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::REFERRER_POLICY,
+        header::HeaderValue::from_static("no-referrer"),
+    );
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());

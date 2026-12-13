@@ -72,9 +72,16 @@ with tempfile.TemporaryDirectory(prefix='ferrix-production-') as directory:
         with request('/') as response:
             html = response.read().decode()
             assert 'text/html' in response.headers['Content-Type']
+            assert response.headers['Cache-Control'] == 'no-store'
+            assert response.headers['X-Frame-Options'] == 'DENY'
+            assert response.headers['Referrer-Policy'] == 'no-referrer'
+            for policy in ("frame-ancestors 'none'", "script-src 'self'", "object-src 'none'", "base-uri 'none'"):
+                assert policy in response.headers['Content-Security-Policy']
         asset = re.search(r'src="(/assets/[^\"]+\.js)"', html).group(1)
         with request(asset) as response:
             assert 'javascript' in response.headers['Content-Type']
+            assert response.headers['X-Content-Type-Options'] == 'nosniff'
+            assert response.headers.get('Cache-Control') != 'no-store'
         for path in ['/login', '/signup', '/dashboard', '/favicon.svg']:
             with request(path) as response:
                 assert response.status == 200
@@ -91,6 +98,7 @@ with tempfile.TemporaryDirectory(prefix='ferrix-production-') as directory:
             raise AssertionError('Cross-origin setup accepted')
         except urllib.error.HTTPError as error:
             assert error.code == 403
+            assert error.headers['Cache-Control'] == 'no-store'
         with request('/api/v1/auth/setup', registration) as response:
             assert 'Secure' in response.headers['Set-Cookie']
             assert 'HttpOnly' in response.headers['Set-Cookie']

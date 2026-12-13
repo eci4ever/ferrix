@@ -125,6 +125,7 @@ fn build_router(state: AppState, release_checker: releases::Checker) -> Router {
             get(|| async { Json(serde_json::json!({"service":"ferrix", "status":"ok"})) }),
         )
         .layer(axum::middleware::from_fn(self_update::guard))
+        .layer(axum::middleware::map_response(auth::sessions::security_headers))
         .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<axum::body::Body>| {
             // OAuth/App callbacks carry single-use codes in the query string.
             tracing::debug_span!("http_request", method = %request.method(), path = request.uri().path())

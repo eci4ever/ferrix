@@ -21,7 +21,9 @@ forbidden = [
     'apps/web/e2e/fake.spec.ts', 'apps/api/tests/secret.rs',
     'apps/api/src/private.key', 'apps/web/public/.env.local',
     'apps/web/node_modules/secret.js', 'docs/private.md', '.git/config',
-    'apps/api/src/debug.log',
+    'apps/api/src/debug.log', 'apps/web/public/ferrix-recovery.env',
+    'apps/web/src/state.fcp', 'apps/api/src/signing.p8', 'apps/web/vendor/store.jks',
+    'apps/web/public/.netrc', 'apps/api/src/nested/.git/config',
 ]
 with tempfile.TemporaryDirectory(prefix='ferrix-context-check-') as directory:
     context = Path(directory)

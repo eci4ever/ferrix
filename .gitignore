@@ -12,3 +12,14 @@ __pycache__/
 
 ferrix-recovery.env
 *.fcp
+
+# Local credentials and signing material
+.netrc
+*.p8
+*.jks
+*.p12
+*.pfx
+*.key
+*.pem
+!apps/api/src/deployments/github/fixtures/app-test-key.pem
+!apps/api/src/deployments/github/fixtures/app-test-public.pem
