@@ -13,12 +13,13 @@ RUN gosu postgres true && postgres --version
 LABEL io.ferrix.database.patch="2026-12-07" io.ferrix.database.major="17"
 
 FROM mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476 AS mariadb
-RUN apt-get update \
+RUN apt-get -o APT::Update::Error-Mode=any update \
  && apt-get upgrade -y --no-install-recommends \
+ && for pkg in libc-bin libc6; do dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$pkg")" ge 2.39-0ubuntu8.13 || exit 1; done \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=gosu --chmod=0755 /out/gosu /usr/local/bin/gosu
 RUN gosu mysql true && mariadbd --version
-LABEL io.ferrix.database.patch="2026-12-07" io.ferrix.database.major="11.4"
+LABEL io.ferrix.database.patch="2026-12-14" io.ferrix.database.major="11.4"
 
 FROM redis:8-alpine@sha256:87c61606a75b9881ae72965b6c1e3a6d676294877cad108035812c34b06b7434 AS redis
 RUN apk upgrade --no-cache && redis-server --version
@@ -36,8 +37,9 @@ RUN go mod edit -require=golang.org/x/net@v0.62.0 \
 RUN ./make build -pkgs=bsondump,mongodump,mongoexport,mongofiles,mongoimport,mongorestore,mongostat,mongotop
 
 FROM mongo:8@sha256:a387ca714af4a646dc05ae2006998315875726f93be45fe83be5f7076b636afa AS mongodb
-RUN apt-get update \
+RUN apt-get -o APT::Update::Error-Mode=any update \
  && apt-get upgrade -y --no-install-recommends \
+ && for pkg in libc-bin libc6; do dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$pkg")" ge 2.39-0ubuntu8.13 || exit 1; done \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=gosu --chmod=0755 /out/gosu /usr/local/bin/gosu
 COPY --from=mongo-tools --chmod=0755 /src/bin/ /usr/bin/
@@ -48,4 +50,4 @@ RUN rm -rf /opt/js-yaml && mkdir -p /opt/js-yaml \
  && ln -sf /opt/js-yaml/dist/js-yaml.js /js-yaml.js \
  && gosu mongodb true && mongod --version && mongodump --version \
  && grep -q '"version": "3.15.2"' /opt/js-yaml/package.json
-LABEL io.ferrix.database.patch="2026-12-07" io.ferrix.database.major="8"
+LABEL io.ferrix.database.patch="2026-12-14" io.ferrix.database.major="8"
