@@ -248,26 +248,33 @@ function ManagedService({ initial, projectId, canManage, canAdmin, refreshVersio
   const [confirmStop, setConfirmStop] = useState(false)
   const inFlight = useRef<{ promise: Promise<void>; signal?: AbortSignal } | null>(null)
   const configurationButton = useRef<HTMLButtonElement>(null)
+  const historyPath = `/services/${initial.id}/deployments${deploymentId ? `?deployment=${deploymentId}` : ''}`
+  const lastHistory = useRef<string | null>(null)
   const refreshDeploymentHistory = useCallback((signal?: AbortSignal): Promise<void> => {
     if (inFlight.current && !inFlight.current.signal?.aborted) return inFlight.current.promise
-    const pending = request<Deployment[]>(`/services/${initial.id}/deployments${deploymentId ? `?deployment=${deploymentId}` : ''}`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000) }).then(history => {
+    const pending = request<Deployment[]>(historyPath, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000) }).then(history => {
       if (signal?.aborted) return
+      lastHistory.current = historyPath
       setDeployments(history)
       setQueuedDeployment(id => id && history.some(deployment => deployment.id === id && !['queued', 'running'].includes(deployment.status)) ? null : id)
       setHistoryError('')
     }).finally(() => { if (inFlight.current?.promise === pending) inFlight.current = null })
     inFlight.current = { promise: pending, signal }
     return pending
-  }, [initial.id, deploymentId])
+  }, [historyPath])
+  const pending = queuedDeployment !== null || deployments.some(d => d.status === 'queued' || d.status === 'running')
+  const watchHistory = tab === 'general' || tab === 'deployments'
+  const historyInterval = watchHistory || pending || historyError ? 3000 : 15000
   useWorkspaceRefreshRead(refreshDeploymentHistory)
   useEffect(() => {
     const controller = new AbortController()
     const poll = () => { if (!document.hidden) void refreshDeploymentHistory(controller.signal).catch(e => { if (!controller.signal.aborted) setHistoryError(message(e)) }) }
-    poll()
-    const timer = window.setInterval(poll, 3000)
+    if (watchHistory || lastHistory.current !== historyPath) poll()
+    // Keep runtime live, but avoid fetching 30 deployment logs on every idle tick.
+    const timer = window.setInterval(poll, historyInterval)
     document.addEventListener('visibilitychange', poll)
     return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', poll) }
-  }, [refreshDeploymentHistory])
+  }, [refreshDeploymentHistory, watchHistory, historyPath, historyInterval])
   async function action(operation: () => Promise<void>, label: string | null = null) { if (actionLock.current) return; actionLock.current = true; setActiveAction(label); setBusy(true); setError(''); setNotice(''); try { await operation(); try { if (label) await cache.invalidate() } catch { setNotice('Saved. Refresh workspace to reload service data.') } } catch (e) { setError(message(e)) } finally { actionLock.current = false; setActiveAction(null); setBusy(false) } }
   function configure() { void action(async () => { setSettings(await request<Settings>(`/services/${service.id}/configuration`)); setEditing(true); setTab('configuration') }) }
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -281,7 +288,6 @@ function ManagedService({ initial, projectId, canManage, canAdmin, refreshVersio
   function control(operation: 'start' | 'stop' | 'reload') {
     void action(async () => { await request(`/services/${service.id}/control`, { ...post({ operation }), signal: AbortSignal.timeout(100_000) }); setConfirmStop(false); setNotice(operation === 'stop' ? 'Service stopped. Data is retained.' : operation === 'start' ? 'Service started. Check runtime for readiness.' : 'Service restarted using its deployed configuration.') }, operation)
   }
-  const pending = queuedDeployment !== null || deployments.some(d => d.status === 'queued' || d.status === 'running')
   const databaseBusy = service.database_operation_pending ?? false
   const currentState = pollError ? 'unavailable' : serviceState(runtime?.state, runtime?.health)
   const deployed = !pollError && runtime && !['not_deployed', 'unavailable', 'missing'].includes(runtime.state)

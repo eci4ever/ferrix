@@ -33,16 +33,16 @@ function ActivityContent({ identity, organizationId, urlState, onUrlChange }: Ac
   if (service) query.set('service_id', service)
   if (action) query.set('action', action)
   const parameters = query.toString()
-  const [debounced, setDebounced] = useState(parameters)
+  // Observe the new key immediately so Refresh never refetches the previous search.
+  const [settledSearch, setSettledSearch] = useState(search)
+  const activity = useScopedWorkspaceQuery<Result>(['activity', parameters], `/auth/activity?${parameters}`, true,
+    search && search !== settledSearch ? 250 : 0)
   useEffect(() => {
-    const timer = setTimeout(() => setDebounced(parameters), 250)
-    return () => clearTimeout(timer)
-  }, [parameters])
-  const activity = useScopedWorkspaceQuery<Result>(['activity', debounced], `/auth/activity?${debounced}`)
-  const transitioning = parameters !== debounced
-  const result = transitioning ? undefined : activity.data
-  const error = !transitioning && activity.error ? activity.error.message : ''
-  const loading = transitioning || activity.isPending
+    if (!activity.isPending) setSettledSearch(search)
+  }, [activity.isPending, search])
+  const result = activity.data
+  const error = activity.error?.message ?? ''
+  const loading = activity.isPending
   useEffect(() => {
     if (result && page && page * 25 >= result.total) update({ page: Math.max(1, Math.ceil(result.total / 25)) })
   }, [result, page, update])

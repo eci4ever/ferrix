@@ -224,3 +224,16 @@ test('Fixed history bounds stay fixed and cached service history waits for renew
     expect(url.searchParams.get('to')).toBe(to)
   }
 })
+
+test('Monitoring only mounts tables for expanded readings', async ({ page }) => {
+  await setup(page)
+  await page.goto('/monitoring')
+  const summaries = page.getByText('View exact readings', { exact: true })
+  await expect(summaries).toHaveCount(5)
+  const tables = page.locator('details table')
+  expect(await tables.count()).toBe(0)
+  await summaries.first().click()
+  await expect(tables).toHaveCount(1)
+  await summaries.first().click()
+  await expect(tables).toHaveCount(0)
+})

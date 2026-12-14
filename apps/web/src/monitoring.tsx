@@ -6,7 +6,7 @@ import { formatBytes as bytes } from '@/lib/format-bytes'
 import { MonitoringHistory } from './monitoring-history'
 import type { MonitoringSearch } from '@/lib/monitoring-search'
 import { TelemetrySettings } from './telemetry-settings'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -30,15 +30,16 @@ export function Meter({ value, label = 'Current usage' }: { value: number | null
   return <div role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value == null ? undefined : Math.max(0, Math.min(100, value))} aria-valuetext={value == null ? 'Unavailable' : percent(value)} className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-series-primary" style={{ width: `${Math.max(0, Math.min(100, value ?? 0))}%` }} /></div>
 }
 function History({ samples, series, max, format = bytes, intervalSeconds = 5 }: { samples: Sample[]; series: Series[]; max?: number; format?: (n: number | null) => string; intervalSeconds?: number }) {
+  const [expanded, setExpanded] = useState(false)
   const end = samples.at(-1)?.at ?? Date.now()
   const rows = samples.map(sample => ({ ...sample, id: String(sample.at) }))
   const chartRows = insertChartGaps(rows, series.map(item => item.key), (previous, next) => next.at - previous.at > intervalSeconds * 3000)
   return <>
     <Suspense fallback={<Skeleton className="mt-4 h-56 w-full" />}><MonitoringChart rows={chartRows} series={series} label={`${series.map(item => item.name).join(' and ')} over the last 15 minutes. Exact readings below.`} domain={[end - 15 * 60 * 1000, end]} maximum={max} format={format} /></Suspense>
-    <details className="mt-4 text-xs text-muted-foreground"><summary className="w-fit cursor-pointer rounded-sm focus-visible:outline-2">View exact readings</summary><div className="mt-3"><DataTable label={`${series.map(s => s.name).join(' and ')} readings`} data={samples.map(sample => ({ ...sample, id: String(sample.at) }))} columns={[
+    <details onToggle={event => setExpanded(event.currentTarget.open)} className="mt-4 text-xs text-muted-foreground"><summary className="w-fit cursor-pointer rounded-sm focus-visible:outline-2">View exact readings</summary>{expanded && <div className="mt-3"><DataTable label={`${series.map(s => s.name).join(' and ')} readings`} data={rows} columns={[
       { id: 'at', label: 'Time', value: sample => sample.at, numeric: true, cell: sample => time(sample.at) },
       ...series.map(line => ({ id: line.key, label: line.name, value: (sample: Sample) => sample[line.key], numeric: true, cell: (sample: Sample) => format(sample[line.key]) })),
-    ]} /></div></details>
+    ]} /></div>}</details>
   </>
 }
 function DockerStorage({ storage, now, refreshFailed }: { storage: Storage; now: number; refreshFailed: boolean }) {

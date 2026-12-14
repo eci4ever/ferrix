@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 
 for (const [system, role] of [['admin', 'member'], ['user', 'owner'], ['user', 'admin'], ['user', 'member']]) test(`Activity filters and refresh for ${system}/${role}`, async ({ page }) => {
+  await page.clock.install()
   const queries: URLSearchParams[] = []
   let action = 'profile.updated'
   let fail = false
@@ -34,8 +35,11 @@ for (const [system, role] of [['admin', 'member'], ['user', 'owner'], ['user', '
   await page.getByLabel('Search Activity', { exact: true }).fill('profile')
   await expect.poll(() => queries.at(-1)?.get('q')).toBe('profile')
   await expect(table).toContainText(action)
+  // Pagination must start without advancing the search debounce timer.
+  await page.clock.pauseAt(Date.now() + 1000)
   await page.getByRole('button', { name: 'Next Activity page', exact: true }).click()
   await expect.poll(() => queries.at(-1)?.get('page')).toBe('1')
+  await page.clock.resume()
   action = 'organization.switched'
   await page.getByRole('button', { name: 'Refresh workspace', exact: true }).click()
   await expect(table).toContainText(action)
