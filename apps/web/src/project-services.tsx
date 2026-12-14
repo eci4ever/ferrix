@@ -20,7 +20,7 @@ import type { FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, ArrowUpRight, Globe, Check, ChevronDown, CircleAlert, Copy, Database, Layers, Plus, Rocket, Search, Trash2, RefreshCw, Play, Square, Eye, EyeOff } from 'lucide-react'
 import { FormDialog } from '@/components/form-dialog'
-import { ConfigurationFields, configurationFrom } from './deployments'
+import { ConfigurationFields, configurationFrom, ResourceFields } from './deployments'
 import { ProjectBreadcrumb } from './project-breadcrumb'
 import { ProjectBackups } from './project-backups'
 import { ResourceQuotas } from './resource-quotas'
@@ -62,7 +62,7 @@ type Service = { cutover_pending?: boolean; traffic_enabled?:boolean; restore_bl
 type DockerService = Omit<Service, 'kind'> & { kind: DockerKind }
 type Environment = { id: string; name: string }
 type EnvironmentList = { project_name: string; environments: Environment[] }
-type Settings = ContainerSecurity & { readiness?:Readiness; memory_mib?: number; cpus?: number; worker_mode?: boolean; command?: string[]; storage?: {target:string;read_only:boolean}|null; storage_volume?: string|null; engine?: DatabaseEngine; image_id?: string | null; registry_image?: string | null; root_password?: string | null; name: string; image?: string; container_port?: number; database_name?: string; username?: string; password?: string; connection_uri?: string; credentials_locked?: boolean; environment?: string }
+type Settings = ContainerSecurity & { active_limits?: { memory_mib: number; cpus: number } | null; readiness?:Readiness; memory_mib?: number; cpus?: number; worker_mode?: boolean; command?: string[]; storage?: {target:string;read_only:boolean}|null; storage_volume?: string|null; engine?: DatabaseEngine; image_id?: string | null; registry_image?: string | null; root_password?: string | null; name: string; image?: string; container_port?: number; database_name?: string; username?: string; password?: string; connection_uri?: string; credentials_locked?: boolean; environment?: string }
 type Runtime = { state: string; health?: string; host_port?: number; container_id?: string; internal_host?: string; internal_port?: number }
 type Deployment = { scan_status?: string; scan_summary?: ScanSummary|null; source_archive_sha256?: string | null; source_repository?: string | null; source_branch?: string | null; git_commit?: string | null; trigger_kind?: string; trigger_sender?: string | null; requested_by?: string | null; requested_by_name?: string | null; requested_by_key_id?: string | null; requested_by_key_name?: string | null; rollback_of?: string | null; image: string; image_id?: string | null; id: string; status: string; logs: string; created_at: string }
 const types = { application: { label: 'Application', icon: Globe }, database: { label: 'Database', icon: Database } }
@@ -95,12 +95,22 @@ function ServiceFields({ settings, busy, engine = settings?.engine ?? 'postgres'
       {!settings && engine === 'redis' ? <FieldDescription>Redis uses database 0 with password authentication and AOF persistence.</FieldDescription> : null}
       {settings?.root_password ? <Field><FieldLabel htmlFor="database-root-password">Root password</FieldLabel><Input id="database-root-password" name="root_password" type="password" required minLength={16} maxLength={128} defaultValue={settings.root_password} readOnly={settings.credentials_locked} disabled={busy} autoComplete="off" /></Field> : null}
     </>
+    {settings?.active_limits && <FieldDescription>
+      Active deployment: {settings.active_limits.cpus} CPU cores · {settings.active_limits.memory_mib} MiB
+      {settings.active_limits.cpus !== settings.cpus || settings.active_limits.memory_mib !== settings.memory_mib ? ' · Saved limits pending deployment' : ''}
+    </FieldDescription>}
+    <div className="grid gap-4 sm:grid-cols-2">
+      <ResourceFields key={engine} initial={settings} disabled={busy} defaultMemory={engine === 'mongodb' ? 1024 : 512} />
+    </div>
     {settings ? <ContainerSecurityFields initial={settings} disabled={busy} /> : null}
   </FieldGroup>
 }
 function serviceForm(form: HTMLFormElement) {
   const data = new FormData(form)
-  return { ...securityFrom(data,30), engine: String(data.get('engine') ?? 'postgres'), root_password: data.has('root_password') ? String(data.get('root_password')) : null, name: String(data.get('name')), database_name: String(data.get('database_name')), username: String(data.get('username')), ...(data.has('image_id') ? { image_id: String(data.get('image_id')).trim() || null } : {}), ...(data.has('password') ? { password: String(data.get('password')) } : {}) }
+  return {
+    memory_mib: Number(data.get('memory_mib')),
+    cpus: Number(data.get('cpus')),
+    ...securityFrom(data,30), engine: String(data.get('engine') ?? 'postgres'), root_password: data.has('root_password') ? String(data.get('root_password')) : null, name: String(data.get('name')), database_name: String(data.get('database_name')), username: String(data.get('username')), ...(data.has('image_id') ? { image_id: String(data.get('image_id')).trim() || null } : {}), ...(data.has('password') ? { password: String(data.get('password')) } : {}) }
 }
 
 function ProjectServicesContent({ projectId, canManage, canAdmin=false, urlState, onUrlChange }: { projectId: string; canManage: boolean; canAdmin?:boolean; refreshVersion: number; urlState: ServiceListSearch; onUrlChange: (patch: ServiceListSearch) => void }) {

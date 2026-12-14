@@ -70,6 +70,66 @@ async fn remove_service(
         .unwrap()
         .status()
 }
+async fn resize_database(app: &Router, owner: &str, member: &str, service: Uuid, config: &Value) {
+    let path = format!("/api/v1/services/{service}/configuration");
+    let mut edit = config.clone();
+    edit["memory_mib"] = json!(3072);
+    edit["cpus"] = json!(2);
+    assert_eq!(
+        call(app, &path, member, Some(edit.clone())).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (code, saved, _) = call(app, &path, owner, Some(edit)).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(saved["pending_changes"], true);
+    let read = call(app, &path, owner, None).await.1;
+    assert_eq!(read["active_limits"]["cpus"], 1.0);
+    assert_eq!(
+        read["active_limits"]["memory_mib"],
+        if config["engine"] == "mongodb" {
+            1024
+        } else {
+            512
+        }
+    );
+    assert_eq!(read["memory_mib"], 3072);
+    assert_eq!(read["cpus"], 2.0);
+    for field in ["password", "username", "root_password", "database_name"] {
+        assert!(config[field] == read[field], "database credentials changed");
+    }
+}
+
+async fn verify_database_limits(
+    state: &AppState,
+    app: &Router,
+    owner: &str,
+    service: Uuid,
+    deployment: &Value,
+) {
+    let info = state
+        .docker
+        .inspect_container(deployment["container_id"].as_str().unwrap(), None)
+        .await
+        .unwrap();
+    let host = info.host_config.unwrap();
+    assert_eq!(host.memory, Some(3072 * 1024 * 1024));
+    assert_eq!(host.nano_cpus, Some(2_000_000_000));
+    let path = format!("/api/v1/services/{service}");
+    let current = call(app, &path, owner, None).await.1;
+    assert_eq!(current["pending_changes"], false);
+    let config = call(app, &format!("{path}/configuration"), owner, None)
+        .await
+        .1;
+    assert_eq!(
+        config["active_limits"],
+        json!({"memory_mib":3072,"cpus":2.0})
+    );
+    let saved = call(app, &format!("{path}/configuration"), owner, Some(config))
+        .await
+        .1;
+    assert_eq!(saved["pending_changes"], false);
+}
+
 async fn wait_status(app: &Router, cookie: &str, application: Uuid, status: &str) -> Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
     loop {
@@ -687,8 +747,10 @@ async fn docker_deployment_flow_and_isolation() {
         assert!(output.status.success(),"database initialization failed");
         let mut edit=config.clone();edit["password"]=json!("changed-password-is-not-allowed");
         assert_eq!(call(&app,&format!("/api/v1/services/{database}/configuration"),&owner,Some(edit)).await.0,StatusCode::CONFLICT);
+        resize_database(&app,&owner,&member,database,&config).await;
         assert_eq!(call(&app,&db_deploy,&owner,Some(json!({}))).await.0,StatusCode::ACCEPTED);
         let second=wait_status(&app,&owner,database,"succeeded").await;
+        verify_database_limits(&state,&app,&owner,database,&second).await;
         assert_ne!(first["container_id"],second["container_id"]);
         let output=tokio::process::Command::new("docker").args(["exec",second["container_id"].as_str().unwrap(),"psql","-U","ferrix","-d","ferrix","-At","-c","SELECT value FROM persistence_check"]).output().await.unwrap();
         assert!(output.status.success());assert_eq!(String::from_utf8_lossy(&output.stdout).trim(),"survives-redeploy");
@@ -758,8 +820,10 @@ async fn docker_deployment_flow_and_isolation() {
             let anonymous=match engine {"mongodb"=>"mongosh --quiet --eval 'db.getSiblingDB(\"ferrix\").persistence_check.findOne()'","mariadb"=>"mariadb -uferrix ferrix -e 'SELECT * FROM persistence_check'",_=>"redis-cli --no-auth-warning GET persistence_check"};
             let output=tokio::process::Command::new("docker").args(["exec",container,"sh","-c",anonymous]).output().await.unwrap();
             assert!(!output.status.success() || String::from_utf8_lossy(&output.stdout).contains("NOAUTH"),"{engine}: unauthenticated data access must fail");
+            resize_database(&app,&owner,&member,service,&settings).await;
             assert_eq!(call(&app,&format!("{endpoint}/deploy"),&owner,Some(json!({}))).await.0,StatusCode::ACCEPTED);
             let second=wait_status(&app,&owner,service,"succeeded").await;
+            verify_database_limits(&state,&app,&owner,service,&second).await;
             assert_ne!(first["container_id"],second["container_id"]);
             let script=match engine {
                 "mongodb"=>"mongosh --quiet --host 127.0.0.1 --username \"$MONGO_INITDB_ROOT_USERNAME\" --password \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval 'print(db.getSiblingDB(\"ferrix\").persistence_check.findOne().value)'",

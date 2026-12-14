@@ -78,6 +78,8 @@ pub(in crate::deployments) async fn configure(
             .ok_or("Database configuration is missing.")?,
     )
     .map_err(|_| "Could not decrypt database configuration.")?;
+    application_runtime::validate_limits(database.memory_mib(), database.cpus())
+        .map_err(|e| e.1.to_owned())?;
     database.security.validate().map_err(|e| e.1.to_owned())?;
     database.security.apply(config);
     let name = format!("ferrix-db-{}", job.application_id.simple());
@@ -168,7 +170,7 @@ pub(in crate::deployments) async fn configure(
                 "--requirepass".into(),
                 database.password.clone(),
                 "--maxmemory".into(),
-                "384mb".into(),
+                format!("{}mb", database.memory_mib() * 3 / 4),
                 "--maxmemory-policy".into(),
                 "noeviction".into(),
             ]);
@@ -187,6 +189,7 @@ pub(in crate::deployments) async fn configure(
         .host_config
         .as_mut()
         .ok_or("Missing database host configuration.")?;
+    application_runtime::apply_limits(host, database.memory_mib(), database.cpus());
     host.port_bindings = None;
     let mut mounts = vec![Mount {
         typ: Some(MountTypeEnum::VOLUME),
@@ -195,7 +198,6 @@ pub(in crate::deployments) async fn configure(
         ..Default::default()
     }];
     if database.engine == DatabaseEngine::Mongodb {
-        host.memory = Some(1024 * 1024 * 1024);
         let config_volume = format!("{name}-config");
         let info = match state.docker.inspect_volume(&config_volume).await {
             Ok(info) => info,

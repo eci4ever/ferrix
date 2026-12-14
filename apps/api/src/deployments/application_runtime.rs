@@ -44,23 +44,33 @@ pub(super) struct Storage {
     #[serde(default)]
     pub read_only: bool,
 }
+pub(super) fn validate_limits(memory_mib: i64, cpus: f64) -> Result<(), ApiError> {
+    if !(6..=1_048_576).contains(&memory_mib) {
+        return Err(invalid(
+            "Memory limit must be a whole number from 6 to 1048576 MiB. Unlimited memory is not supported.",
+        ));
+    }
+    if !cpus.is_finite()
+        || !(0.01..=1024.0).contains(&cpus)
+        || (cpus * 100.0 - (cpus * 100.0).round()).abs() > 1e-8
+    {
+        return Err(invalid(
+            "CPU limit must be from 0.01 to 1024 cores in steps of 0.01. Unlimited CPU is not supported.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn apply_limits(host: &mut bollard::models::HostConfig, memory_mib: i64, cpus: f64) {
+    host.memory = Some(memory_mib * 1024 * 1024);
+    host.nano_cpus = Some((cpus * 1_000_000_000.0).round() as i64);
+}
+
 impl RuntimeConfig {
     pub(super) fn validate(&self) -> Result<(), ApiError> {
         self.security.validate()?;
         self.readiness.validate(self.worker_mode)?;
-        if !(6..=1_048_576).contains(&self.memory_mib) {
-            return Err(invalid(
-                "Memory limit must be a whole number from 6 to 1048576 MiB. Unlimited memory is not supported.",
-            ));
-        }
-        if !self.cpus.is_finite()
-            || !(0.01..=1024.0).contains(&self.cpus)
-            || (self.cpus * 100.0 - (self.cpus * 100.0).round()).abs() > 1e-8
-        {
-            return Err(invalid(
-                "CPU limit must be from 0.01 to 1024 cores in steps of 0.01. Unlimited CPU is not supported.",
-            ));
-        }
+        validate_limits(self.memory_mib, self.cpus)?;
         if self.command.len() > 128
             || self.command.iter().map(String::len).sum::<usize>() > 16384
             || self.command.iter().any(|arg| arg.contains('\0'))
@@ -132,8 +142,7 @@ pub(super) async fn configure(
         .host_config
         .as_mut()
         .ok_or("Missing host configuration.")?;
-    host.memory = Some(runtime.memory_mib * 1024 * 1024);
-    host.nano_cpus = Some((runtime.cpus * 1_000_000_000.0).round() as i64);
+    apply_limits(host, runtime.memory_mib, runtime.cpus);
     if !runtime.command.is_empty() {
         config.cmd = Some(runtime.command.clone());
     }
