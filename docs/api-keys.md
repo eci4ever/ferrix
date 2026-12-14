@@ -111,8 +111,12 @@ After injecting `FERRIX_URL` and `FERRIX_API_KEY` into the agent's environment:
 
 ```sh
 python3 scripts/agents/deploy-image.py \
-  --project "Agent project" --application web --image ghcr.io/eci4ever/ferrix-application-nginx@sha256:1c4677932569cb86dc4f80eb88c03eb564cae9b3b318583c7a756a24e8e03b9e --port 80
+  --project "Agent project" --application web --port 80
 ```
+
+The client defaults to the same pinned Nginx image as the Application form.
+Use `--image` to specify another image. For an existing service, the image and
+port must match its saved configuration.
 
 For a project key, the client automatically uses the assigned project returned by
 agent discovery. A conflicting `--project-id` is rejected; `--project` does not

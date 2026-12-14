@@ -1,0 +1,30 @@
+import { expect, test } from '@playwright/test'
+import { DEFAULT_APPLICATION_IMAGE } from '../src/application-defaults'
+import { signInAdmin } from './helpers/session'
+
+test('the suggested Application image passes the deployment scan and becomes active', async ({ page }) => {
+  test.setTimeout(360_000)
+  await signInAdmin(page)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await page.goto('/projects')
+  await button('New project').click()
+  await page.getByLabel('Project name', { exact: true }).fill('Starter image verification')
+  await button('Create project').click()
+  await page.getByRole('link', { name: 'Starter image verification', exact: true }).click()
+  await button('Create Service').click()
+  await page.getByRole('menuitem', { name: 'Application', exact: true }).click()
+  await page.getByLabel('Application name', { exact: true }).fill('Starter Nginx')
+  expect(DEFAULT_APPLICATION_IMAGE).toMatch(/@sha256:[0-9a-f]{64}$/)
+  await expect(page.getByLabel('Docker image', { exact: true })).toHaveValue(DEFAULT_APPLICATION_IMAGE)
+  await page.getByRole('dialog').getByRole('button', { name: 'Create Application', exact: true }).click()
+  await page.getByRole('link', { name: 'Starter Nginx', exact: true }).click()
+  await expect(button('Deploy')).toBeEnabled()
+  const service = new URL(page.url()).pathname.split('/').pop()
+  await button('Deploy').click()
+  await expect(page.getByRole('table', { name: 'Deployment history' })).toContainText(/succeeded|failed/, { timeout: 300_000 })
+  const response = await page.request.get(`/api/v1/services/${service}/deployments`)
+  expect(response.ok()).toBeTruthy()
+  const [{ status, scan_status, image }] = await response.json()
+  expect({ status, scan_status, image }).toEqual({ status: 'succeeded', scan_status: 'passed', image: DEFAULT_APPLICATION_IMAGE })
+  await expect(page.getByText('succeeded · Active', { exact: true })).toBeVisible()
+})

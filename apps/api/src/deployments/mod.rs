@@ -322,7 +322,7 @@ impl Configuration {
             || self.image.contains("://")
         {
             return Err(invalid(
-                "Enter a Docker image reference, for example nginx:alpine.",
+                "Enter a valid Docker image reference with a repository name and optional tag or digest.",
             ));
         }
         if !(1..=65535).contains(&self.container_port) {

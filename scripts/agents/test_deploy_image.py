@@ -25,6 +25,18 @@ def serve(handler):
         thread.join(timeout=2)
 
 
+class ApplicationDefaults(unittest.TestCase):
+    def test_default_matches_pinned_web_starter(self):
+        image = client_module['parse_args']([]).image
+        self.assertRegex(image, r'^ghcr\.io/eci4ever/ferrix-application-nginx@sha256:[0-9a-f]{64}$')
+        web = Path(__file__).resolve().parents[2] / 'apps/web/src/application-defaults.ts'
+        self.assertIn(f"export const DEFAULT_APPLICATION_IMAGE = '{image}'", web.read_text())
+
+    def test_explicit_image_is_preserved(self):
+        image = 'ghcr.io/example/app:production'
+        self.assertEqual(client_module['parse_args'](['--image', image]).image, image)
+
+
 class ClientSecurity(unittest.TestCase):
     def test_rejects_remote_http_url_credentials_and_malformed_keys(self):
         for url in ['http://example.com', 'https://user:password@example.com', 'https://example.com?key=value']:

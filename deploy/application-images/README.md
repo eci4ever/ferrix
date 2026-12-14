@@ -29,6 +29,21 @@ packages without deleting package inventories or adding vulnerability ignores.
 It preserves the official entrypoint, port 80, `/usr/share/nginx/html` web root,
 configuration paths and SIGQUIT stop signal.
 
+## When the scan blocks a deployment
+
+Check **Deployments → Image scan** for the installed and fixed package versions.
+For a starter service still using `nginx:alpine`, review the pinned image above,
+save it in Configuration and redeploy. Keep custom images and source builds on
+their own update path. If the pin itself is blocked, rebuild with updated packages,
+scan and publish a new digest, then update both the web default and the standalone
+client in `scripts/agents/deploy-image.py`. Verify the form and deployment gate
+against a disposable local database with Docker running.
+
+```sh
+python3 scripts/agents/test_deploy_image.py
+python3 scripts/tests/services-ui.py default-image-live.spec.ts
+```
+
 ## Build and verify
 
 ```sh

@@ -15,6 +15,10 @@ import urllib.parse
 import urllib.request
 
 
+# Keep this client usable as a standalone script. The parity test checks the UI pin.
+DEFAULT_APPLICATION_IMAGE = 'ghcr.io/eci4ever/ferrix-application-nginx@sha256:1c4677932569cb86dc4f80eb88c03eb564cae9b3b318583c7a756a24e8e03b9e'
+
+
 class AgentError(Exception):
     pass
 
@@ -119,19 +123,24 @@ def deploy(client, args):
     raise AgentError('Timed out waiting for deployment. It may still be running; inspect Ferrix before retrying.')
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--url', default=os.environ.get('FERRIX_URL', 'http://127.0.0.1:5173'))
     parser.add_argument('--project', default='Agent project')
     parser.add_argument('--project-id', help='Use an existing project ID instead of matching a name')
     parser.add_argument('--environment', default='production')
     parser.add_argument('--application', default='web')
-    parser.add_argument('--image', default='nginx:alpine')
+    parser.add_argument('--image', default=DEFAULT_APPLICATION_IMAGE, help='Container image (default: %(default)s)')
     parser.add_argument('--port', type=int, default=80)
     parser.add_argument('--timeout', type=int, default=300)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535 or not 1 <= args.timeout <= 3600:
         parser.error('Port must be 1–65535 and timeout 1–3600 seconds.')
+    return args
+
+
+def main():
+    args = parse_args()
     try:
         print(json.dumps(deploy(Client(args.url, os.environ.get('FERRIX_API_KEY', '')), args)))
     except AgentError as error:

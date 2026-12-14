@@ -1,3 +1,4 @@
+import { DEFAULT_APPLICATION_IMAGE } from '../src/application-defaults'
 import { test, expect } from '@playwright/test'
 import { signInAdmin } from './helpers/session'
 
@@ -7,7 +8,7 @@ test('Scheduled Jobs metadata, volatile commands and output work with real Postg
  const base=process.env.FERRIX_E2E_URL!,headers={Origin:base}
  const project=await(await page.request.post('/api/v1/projects',{headers,data:{name:'Jobs Query live'}})).json()
  const environment=(await(await page.request.get(`/api/v1/projects/${project.id}/environments`)).json()).environments[0]
- const service=await(await page.request.post(`/api/v1/environments/${environment.id}/services`,{headers,data:{kind:'application',name:'Jobs Query app',image:'nginx:alpine',container_port:80,environment:''}})).json()
+ const service=await(await page.request.post(`/api/v1/environments/${environment.id}/services`,{headers,data:{kind:'application',name:'Jobs Query app',image:DEFAULT_APPLICATION_IMAGE,container_port:80,environment:''}})).json()
  const path=`/api/v1/services/${service.id}/jobs`
  await page.goto(`/projects/${project.id}/services/${service.id}?tab=schedule`);await page.getByRole('tab',{name:'Jobs',exact:true}).click()
  await page.getByRole('button',{name:'Create job',exact:true}).click()
