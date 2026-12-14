@@ -15,6 +15,17 @@ import { Textarea } from '@/components/ui/textarea'
 
 type Configuration = ContainerSecurity & { readiness?:Readiness; memory_mib?: number; cpus?: number; storage_volume?: string | null; worker_mode?: boolean; command?: string[]; storage?: { target: string; read_only: boolean } | null; name: string; image: string; container_port: number; environment: string }
 
+export function ResourceFields({ initial, disabled, defaultMemory = 512 }: {
+  initial?: Pick<Configuration, 'memory_mib' | 'cpus'>
+  disabled: boolean
+  defaultMemory?: number
+}) {
+  return <>
+    <Field><FieldLabel htmlFor="application-memory">Memory limit (MiB)</FieldLabel><InputGroup><InputGroupInput id="application-memory" name="memory_mib" type="number" min={6} max={1048576} step={1} required defaultValue={initial?.memory_mib ?? defaultMemory} disabled={disabled} /><InputGroupAddon align="inline-end"><InputGroupText>MiB</InputGroupText></InputGroupAddon></InputGroup><FieldDescription>RAM limit in MiB. Deploy to apply changes.</FieldDescription></Field>
+    <Field><FieldLabel htmlFor="application-cpus">CPU limit (cores)</FieldLabel><InputGroup><InputGroupInput id="application-cpus" name="cpus" type="number" min={0.01} max={1024} step={0.01} required defaultValue={initial?.cpus ?? 1} disabled={disabled} /><InputGroupAddon align="inline-end"><InputGroupText>cores</InputGroupText></InputGroupAddon></InputGroup><FieldDescription>CPU cores, e.g. 0.75. A non-zero limit is required.</FieldDescription></Field>
+  </>
+}
+
 export function ConfigurationFields({ initial, disabled, source, runtimeLocked = false }: { initial?: Configuration; disabled: boolean; source?: string; runtimeLocked?: boolean }) {
   const [advanced, setAdvanced] = useState<string[]>([])
   const [worker, setWorker] = useState(initial?.worker_mode ?? false)
@@ -25,8 +36,7 @@ export function ConfigurationFields({ initial, disabled, source, runtimeLocked =
     <Field><FieldLabel htmlFor="application-worker"><Checkbox id="application-worker" name="worker_mode" checked={worker} onCheckedChange={value => setWorker(value === true)} disabled={disabled || runtimeLocked} />Background worker</FieldLabel><FieldDescription>No public port or domain. The process must stay running.</FieldDescription></Field>
     <Field><FieldLabel htmlFor="application-port">Container port</FieldLabel><Input id="application-port" name="container_port" type="number" min={1} max={65535} required defaultValue={initial?.container_port ?? 80} disabled={disabled || worker} /><FieldDescription>Internal listening port. Ferrix assigns the host port; ignored for workers.</FieldDescription></Field>
     <Accordion type="multiple" value={advanced} onValueChange={setAdvanced} onInvalidCapture={() => { if (!advanced.includes('runtime')) flushSync(() => setAdvanced(['runtime'])) }}><AccordionItem value="runtime"><AccordionTrigger>Advanced runtime settings</AccordionTrigger><AccordionContent forceMount className="data-[state=closed]:hidden"><FieldGroup>
-    <Field><FieldLabel htmlFor="application-memory">Memory limit (MiB)</FieldLabel><InputGroup><InputGroupInput id="application-memory" name="memory_mib" type="number" min={6} max={1048576} step={1} required defaultValue={initial?.memory_mib ?? 512} disabled={disabled || runtimeLocked} /><InputGroupAddon align="inline-end"><InputGroupText>MiB</InputGroupText></InputGroupAddon></InputGroup><FieldDescription>RAM limit in MiB. Deploy to apply changes.</FieldDescription></Field>
-    <Field><FieldLabel htmlFor="application-cpus">CPU limit (cores)</FieldLabel><InputGroup><InputGroupInput id="application-cpus" name="cpus" type="number" min={0.01} max={1024} step={0.01} required defaultValue={initial?.cpus ?? 1} disabled={disabled || runtimeLocked} /><InputGroupAddon align="inline-end"><InputGroupText>cores</InputGroupText></InputGroupAddon></InputGroup><FieldDescription>CPU cores, e.g. 0.75. A non-zero limit is required.</FieldDescription></Field>
+    <ResourceFields initial={initial} disabled={disabled || runtimeLocked} />
     <ReadinessFields initial={initial?.readiness} worker={worker} disabled={disabled} locked={runtimeLocked} />
     <ContainerSecurityFields initial={initial} disabled={disabled} locked={runtimeLocked} />
     <Field><FieldLabel htmlFor="application-command">Command arguments</FieldLabel><Textarea id="application-command" name="command" defaultValue={JSON.stringify(initial?.command ?? [])} rows={3} disabled={disabled || runtimeLocked} spellCheck={false} /><FieldDescription>JSON array replacing CMD, e.g. ["gateway", "run"]. Use [] for the default; keep secrets in Environment.</FieldDescription></Field>

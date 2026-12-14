@@ -7,6 +7,7 @@ mod image_selection_tests {
 
     pub(super) fn config(engine: DatabaseEngine, image_id: Option<String>) -> DatabaseConfig {
         DatabaseConfig {
+            limits: Default::default(),
             security: super::super::container_security::Security {
                 stop_grace_seconds: 30,
                 non_root_user: None,
@@ -19,6 +20,22 @@ mod image_selection_tests {
             database_name: "kessel".into(),
             username: "kessel".into(),
             password: "test-password-long-enough".into(),
+        }
+    }
+
+    #[test]
+    fn legacy_database_limits_match_the_original_containers() {
+        for (engine, memory) in [
+            (DatabaseEngine::Postgres, 512),
+            (DatabaseEngine::Mariadb, 512),
+            (DatabaseEngine::Mongodb, 1024),
+            (DatabaseEngine::Redis, 512),
+        ] {
+            let data = serde_json::to_value(config(engine, None)).unwrap();
+            assert!(data.get("memory_mib").is_none() && data.get("cpus").is_none());
+            let legacy: DatabaseConfig = serde_json::from_value(data).unwrap();
+            assert_eq!(legacy.memory_mib(), memory);
+            assert_eq!(legacy.cpus(), 1.0);
         }
     }
 
@@ -160,8 +177,33 @@ pub(super) fn random_password() -> String {
     rand::rngs::OsRng.fill_bytes(&mut random);
     hex::encode(random)
 }
+// Missing fields in old snapshots use the original engine-specific Docker limits.
+// Explicit null is invalid, as it is for application resource limits.
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
+pub(super) struct DatabaseLimits {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "specified_limit"
+    )]
+    memory_mib: Option<i64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "specified_limit"
+    )]
+    cpus: Option<f64>,
+}
+fn specified_limit<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(de).map(Some)
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub(super) struct DatabaseConfig {
+    #[serde(flatten)]
+    pub limits: DatabaseLimits,
     #[serde(flatten)]
     pub security: super::container_security::Security,
     #[serde(default)]
@@ -178,7 +220,28 @@ pub(super) struct DatabaseConfig {
     pub password: String,
 }
 impl DatabaseConfig {
+    fn same_settings(&self, mut other: Self) -> bool {
+        if self.memory_mib() != other.memory_mib() || self.cpus() != other.cpus() {
+            return false;
+        }
+        other.limits = self.limits.clone();
+        self == &other
+    }
+    pub(super) fn memory_mib(&self) -> i64 {
+        self.limits
+            .memory_mib
+            .unwrap_or(if self.engine == DatabaseEngine::Mongodb {
+                1024
+            } else {
+                512
+            })
+    }
+    pub(super) fn cpus(&self) -> f64 {
+        self.limits.cpus.unwrap_or(1.0)
+    }
+
     pub(super) fn validate(&self) -> Result<(), ApiError> {
+        application_runtime::validate_limits(self.memory_mib(), self.cpus())?;
         self.security.validate()?;
         if let Some(reference) = &self.registry_image
             && !self.engine.valid_registry_image(reference)
@@ -307,6 +370,8 @@ enum NewService {
     },
     Database {
         name: String,
+        #[serde(flatten)]
+        limits: DatabaseLimits,
         #[serde(default)]
         stop_grace_seconds: Option<i64>,
         #[serde(default)]
@@ -351,6 +416,7 @@ async fn create(
         }
         NewService::Database {
             name: label,
+            limits,
             stop_grace_seconds,
             non_root_user,
             read_only_rootfs,
@@ -360,6 +426,7 @@ async fn create(
             username,
         } => {
             let config = DatabaseConfig {
+                limits,
                 security: super::container_security::Security {
                     stop_grace_seconds: stop_grace_seconds.unwrap_or(30),
                     non_root_user,
@@ -420,13 +487,22 @@ async fn configuration(
     match app.kind.as_str() {
         "application" => super::configuration(State(state), id, Path(service)).await,
         "database" => {
-            let config: DatabaseConfig = open(&state, service, &cipher(&state, service).await?)?;
-            let locked: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM deployments WHERE application_id=$1)",
+            let (saved, active, locked): (Vec<u8>, Option<Vec<u8>>, bool) = sqlx::query_as(
+                "SELECT a.service_cipher, d.service_cipher,
+                        EXISTS(SELECT 1 FROM deployments WHERE application_id=a.id)
+                 FROM applications a LEFT JOIN deployments d
+                 ON d.id=a.active_deployment_id AND d.application_id=a.id WHERE a.id=$1",
             )
             .bind(service)
             .fetch_one(&state.pool)
             .await?;
+            let config: DatabaseConfig = open(&state, service, &saved)?;
+            let active_limits = if let Some(bytes) = active {
+                let deployed: DatabaseConfig = open(&state, service, &bytes)?;
+                Some(json!({"memory_mib":deployed.memory_mib(),"cpus":deployed.cpus()}))
+            } else {
+                None
+            };
             let host = format!("ferrix-{}", service.simple());
             let mut url = url::Url::parse(&format!(
                 "{}://localhost:{}",
@@ -443,7 +519,7 @@ async fn configuration(
                 url.query_pairs_mut().append_pair("authSource", "admin");
             }
             Ok(Json(
-                json!({"stop_grace_seconds":config.security.stop_grace_seconds,"non_root_user":config.security.non_root_user,"read_only_rootfs":config.security.read_only_rootfs,"kind":"database","name":app.name,"engine":config.engine,"image":app.image,"image_id":config.image_id,"registry_image":config.registry_image,"root_password":config.root_password,"database_name":config.database_name,"username":config.username,"password":config.password,"connection_uri":url.as_str(),"credentials_locked":locked}),
+                json!({"active_limits":active_limits,"memory_mib":config.memory_mib(),"cpus":config.cpus(),"stop_grace_seconds":config.security.stop_grace_seconds,"non_root_user":config.security.non_root_user,"read_only_rootfs":config.security.read_only_rootfs,"kind":"database","name":app.name,"engine":config.engine,"image":app.image,"image_id":config.image_id,"registry_image":config.registry_image,"root_password":config.root_password,"database_name":config.database_name,"username":config.username,"password":config.password,"connection_uri":url.as_str(),"credentials_locked":locked}),
             ))
         }
         _ => Err(missing()),
@@ -477,13 +553,15 @@ async fn save(
             .await;
         }
         "database" => {
+            id.manager()?;
             let image_supplied = value.get("image_id").is_some();
             let registry_supplied = value.get("registry_image").is_some();
             let mut edit: DatabaseEdit = serde_json::from_value(value)
                 .map_err(|_| invalid("Invalid database configuration."))?;
             let mut tx = state.pool.begin().await?;
-            let old: Vec<u8> = sqlx::query_scalar(
-                "SELECT service_cipher FROM applications WHERE id=$1 FOR UPDATE",
+            let reserved = quotas::reserve(&state, &mut tx).await?;
+            let (old,active): (Vec<u8>,Option<Vec<u8>>) = sqlx::query_as(
+                "SELECT a.service_cipher,d.service_cipher FROM applications a LEFT JOIN deployments d ON d.id=a.active_deployment_id AND d.application_id=a.id WHERE a.id=$1 FOR UPDATE OF a",
             )
             .bind(service)
             .fetch_one(&mut *tx)
@@ -495,6 +573,9 @@ async fn save(
             .fetch_one(&mut *tx)
             .await?;
             let mut previous = open::<DatabaseConfig>(&state, service, &old)?;
+            edit.config.limits.memory_mib =
+                edit.config.limits.memory_mib.or(previous.limits.memory_mib);
+            edit.config.limits.cpus = edit.config.limits.cpus.or(previous.limits.cpus);
             if !image_supplied {
                 edit.config.image_id = previous.image_id.clone();
             }
@@ -507,7 +588,8 @@ async fn save(
             }
             edit.config.registry_image = previous.registry_image.clone();
             edit.config.validate()?;
-            // Image and runtime security remain editable; initialization credentials stay locked.
+            // Limits, image and runtime security remain editable after initialization.
+            previous.limits = edit.config.limits.clone();
             previous.image_id = edit.config.image_id.clone();
             previous.security = edit.config.security.clone();
             if previous.engine != edit.config.engine {
@@ -521,15 +603,25 @@ async fn save(
                     "Database credentials are locked after the first deployment is queued.",
                 ));
             }
+            // pending_changes compares ciphertext. Reuse the active snapshot for a
+            // no-op save or a revert, including legacy defaults omitted on disk.
+            let cipher = if let Some(active) = active
+                && edit.config.same_settings(open(&state, service, &active)?)
+            {
+                active
+            } else {
+                seal(&state, service, &edit.config)?
+            };
             sqlx::query(
                 "UPDATE applications SET name=$1,service_cipher=$2,updated_at=now() WHERE id=$3",
             )
             .bind(name(&edit.name)?)
-            .bind(seal(&state, service, &edit.config)?)
+            .bind(cipher)
             .bind(service)
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
+            quotas::check(&state, &mut tx, reserved).await?;
             tx.commit().await?;
         }
         _ => return Err(missing()),

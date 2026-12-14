@@ -53,7 +53,6 @@ struct Allocation {
     project: Uuid,
     organization: Uuid,
     kind: String,
-    image: String,
     cipher: Option<Vec<u8>>,
     storage: Option<i64>,
 }
@@ -62,8 +61,16 @@ fn accumulate(map: &mut Totals, p: Uuid, o: Uuid, u: &Usage) {
         map.entry((key.0.into(), key.1)).or_default().add(u);
     }
 }
+fn database_limits(
+    state: &AppState,
+    id: Uuid,
+    cipher: Option<&[u8]>,
+) -> Result<(i64, i64), ApiError> {
+    let db: services::DatabaseConfig = services::open(state, id, cipher.ok_or_else(internal)?)?;
+    Ok((db.memory_mib(), (db.cpus() * 100.).round() as i64))
+}
 async fn usage(state: &AppState, conn: &mut sqlx::PgConnection) -> Result<Totals, ApiError> {
-    let rows:Vec<Allocation>=sqlx::query_as("SELECT a.id,e.project_id AS project,p.organization_id AS organization,a.service_kind AS kind,a.image,a.service_cipher AS cipher,(SELECT size_bytes FROM service_storage_usage s WHERE s.application_id=a.id AND checked_at>now()-interval '5 minutes') AS storage FROM applications a JOIN environments e ON e.id=a.environment_id JOIN projects p ON p.id=e.project_id").fetch_all(&mut *conn).await?;
+    let rows:Vec<Allocation>=sqlx::query_as("SELECT a.id,e.project_id AS project,p.organization_id AS organization,a.service_kind AS kind,a.service_cipher AS cipher,(SELECT size_bytes FROM service_storage_usage s WHERE s.application_id=a.id AND checked_at>now()-interval '5 minutes') AS storage FROM applications a JOIN environments e ON e.id=a.environment_id JOIN projects p ON p.id=e.project_id").fetch_all(&mut *conn).await?;
     let mut totals = Totals::new();
     for row in rows {
         let mut u = Usage {
@@ -78,12 +85,7 @@ async fn usage(state: &AppState, conn: &mut sqlx::PgConnection) -> Result<Totals
             u.memory_mib = runtime.memory_mib;
             u.cpu_centi = (runtime.cpus * 100.).round() as i64;
         } else {
-            u.memory_mib = if row.image.starts_with("mongo:") {
-                1024
-            } else {
-                512
-            };
-            u.cpu_centi = 100;
+            (u.memory_mib, u.cpu_centi) = database_limits(state, row.id, row.cipher.as_deref())?;
         }
         let snapshots:Vec<(Option<Vec<u8>>,String,bool)>=sqlx::query_as("SELECT d.service_cipher,d.status,(d.source_cipher IS NOT NULL OR d.source_upload_id IS NOT NULL) AND d.pinned_image_id IS NULL AS build FROM deployments d WHERE d.application_id=$1 AND (d.id=(SELECT active_deployment_id FROM applications WHERE id=$1) OR d.status IN ('queued','running'))").bind(row.id).fetch_all(&mut *conn).await?;
         let mut active = (0, 0);
@@ -105,6 +107,11 @@ async fn usage(state: &AppState, conn: &mut sqlx::PgConnection) -> Result<Totals
                 }
                 u.memory_mib = u.memory_mib.max(runtime.memory_mib);
                 u.cpu_centi = u.cpu_centi.max((runtime.cpus * 100.).round() as i64);
+            } else {
+                // Database replacements stop the old container before mounting its volume.
+                let (memory, cpu) = database_limits(state, row.id, cipher.as_deref())?;
+                u.memory_mib = u.memory_mib.max(memory);
+                u.cpu_centi = u.cpu_centi.max(cpu);
             }
         }
         if !pending_exclusive {
