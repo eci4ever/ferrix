@@ -4,6 +4,12 @@ on:
   push:
     tags: ['db-images-*']
   workflow_dispatch:
+    inputs:
+      targets:
+        description: Database images to verify and publish
+        type: choice
+        default: all
+        options: [all, ubuntu]
 
 permissions:
   contents: read
@@ -23,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [postgres, mariadb, mongodb, redis]
+        engine: ${{ fromJSON(inputs.targets == 'ubuntu' && '["mariadb","mongodb"]' || '["postgres","mariadb","mongodb","redis"]') }}
     steps:
       - uses: actions/checkout@v7
       - name: Select immutable source tag

@@ -8,10 +8,10 @@ impl DatabaseEngine {
                 "ghcr.io/eci4ever/ferrix-database-postgres@sha256:f47d67e58092ca568e4fc8503bd315f10125c5b1934054e34c1f06481ae8ce98"
             }
             Self::Mariadb => {
-                "ghcr.io/eci4ever/ferrix-database-mariadb@sha256:da5b541ed58b561e329b11a4fc731d6f9678e7635aedb41d6327e913e22a7ab0"
+                "ghcr.io/eci4ever/ferrix-database-mariadb@sha256:3d91e62e8d163e7fd84f9f770d520b203f56ae7c08d4d56bf80e10f1205229fd"
             }
             Self::Mongodb => {
-                "ghcr.io/eci4ever/ferrix-database-mongodb@sha256:8c1f39f8d345bf30b703223e316d8db8c75ee3d18732cccdf1b88bbceeecffd4"
+                "ghcr.io/eci4ever/ferrix-database-mongodb@sha256:3e91d03277c8234472043a55c3a76667d5d4187fff824f6de9a03e2f3c5d9b34"
             }
             Self::Redis => {
                 "ghcr.io/eci4ever/ferrix-database-redis@sha256:340d1fe7eb71c5e1b7eb3bb87d88cc532ac3e5c87fee9a3caaa66b1442db546f"

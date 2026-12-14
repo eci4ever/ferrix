@@ -77,6 +77,23 @@ an anonymous pull from a Docker configuration without credentials.
 
 Publication does not update running database containers or the Ferrix release.
 
+### Ubuntu image refresh
+
+[Publication and scan evidence for the December 14 refresh](https://github.com/eci4ever/ferrix/actions/runs/49246948193)
+uses source tag `70e5d4391b53`.
+
+For a targeted rebuild, run the Database images workflow with `targets=ubuntu`.
+This publishes MariaDB and MongoDB only. The default selection and tag builds
+still cover all four engines. Both Ubuntu targets require successful repository
+updates and check that libc-bin and libc6 are at least 2.39-0ubuntu8.13 before
+scanning. Revisit that minimum when changing the Ubuntu base release.
+
+After publishing, verify the public digest references in the workflow artifacts
+with an anonymous pull. Update only the matching defaults in
+`apps/api/src/deployments/services/database_images.rs`. Services created before
+this change keep their saved references, including services whose first deploy
+was blocked.
+
 ### First published images
 
 [Publication and scan evidence](https://github.com/eci4ever/ferrix/actions/runs/47806988431)
