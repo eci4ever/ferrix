@@ -1,3 +1,4 @@
+import { DEFAULT_APPLICATION_IMAGE } from '../src/application-defaults'
 import { signInAdmin } from './helpers/session'
 import { test, expect } from '@playwright/test'
 
@@ -48,7 +49,7 @@ test('Create Service offers only Application and Database', async ({ page, reque
   await page.getByRole('button', { name: 'Create Service', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Application', exact: true }).click()
   await page.getByLabel('Application name', { exact: true }).fill('nginx')
-  await expect(page.getByLabel('Docker image', { exact: true })).toHaveValue('nginx:alpine')
+  await expect(page.getByLabel('Docker image', { exact: true })).toHaveValue(DEFAULT_APPLICATION_IMAGE)
   await page.getByLabel('Environment variables', { exact: true }).fill('FERRIX_UI_TEST=literal-value')
   await page.getByRole('button', { name: 'Create Application', exact: true }).click()
   await page.getByRole('link', { name: 'nginx', exact: true }).click()

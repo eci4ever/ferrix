@@ -4,6 +4,7 @@ import http.cookiejar
 import json
 import os
 from pathlib import Path
+import runpy
 import secrets
 import signal
 import socket
@@ -16,6 +17,7 @@ import urllib.request
 import uuid
 
 root = Path(__file__).resolve().parents[2]
+starter_image = runpy.run_path(str(root / 'scripts/agents/deploy-image.py'))['DEFAULT_APPLICATION_IMAGE']
 profile = {}
 for line in (root / '.env').read_text().splitlines():
     if line.strip() and not line.lstrip().startswith('#') and '=' in line:
@@ -83,7 +85,7 @@ try:
         api('/auth/setup', {'name': 'Domains test', 'email': 'domains@example.test', 'password': password})
         project = api('/projects', {'name': 'Automatic domain test'})
         environment = api(f'/projects/{project["id"]}/environments')['environments'][0]['id']
-        app = api(f'/environments/{environment}/services', {'kind': 'application', 'name': 'Interactive application', 'image': 'nginx:alpine', 'container_port': 80})
+        app = api(f'/environments/{environment}/services', {'kind': 'application', 'name': 'Interactive application', 'image': starter_image, 'container_port': 80})
         applications.append(app['id'])
         stable_url = app['automatic_url']
         assert urllib.parse.urlsplit(stable_url).hostname == 'interactive-application.localhost'
@@ -163,7 +165,7 @@ try:
             except urllib.error.HTTPError as error:
                 assert error.code == 403
         client = owner_client
-        duplicate_app = api(f'/environments/{environment}/services', {'kind': 'application', 'name': 'Duplicate claim', 'image': 'nginx:alpine', 'container_port': 80})
+        duplicate_app = api(f'/environments/{environment}/services', {'kind': 'application', 'name': 'Duplicate claim', 'image': starter_image, 'container_port': 80})
         applications.append(duplicate_app['id'])
         duplicate = api(f'/services/{duplicate_app["id"]}/domains', {'hostname': custom_host})
         try:

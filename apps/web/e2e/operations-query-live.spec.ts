@@ -1,3 +1,4 @@
+import { DEFAULT_APPLICATION_IMAGE } from '../src/application-defaults'
 import { test, expect } from '@playwright/test'
 import { signInAdmin } from './helpers/session'
 
@@ -7,7 +8,7 @@ test('operations and assignment Query flows use real PostgreSQL and enforce memb
  const base=process.env.FERRIX_E2E_URL!,headers={Origin:base}
  const project=await(await page.request.post('/api/v1/projects',{headers,data:{name:'Operations Query live'}})).json()
  const env=(await(await page.request.get(`/api/v1/projects/${project.id}/environments`)).json()).environments[0]
- const service=await(await page.request.post(`/api/v1/environments/${env.id}/services`,{headers,data:{kind:'application',name:'Operations Query app',image:'nginx:alpine',container_port:80,environment:''}})).json()
+ const service=await(await page.request.post(`/api/v1/environments/${env.id}/services`,{headers,data:{kind:'application',name:'Operations Query app',image:DEFAULT_APPLICATION_IMAGE,container_port:80,environment:''}})).json()
  const invitation=await(await page.request.post('/api/v1/auth/invitations',{headers,data:{email:'operations-query@example.invalid',role:'member'}})).json()
  const member=await browser.newContext({baseURL:base})
  try{
