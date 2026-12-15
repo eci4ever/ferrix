@@ -207,3 +207,9 @@ Application persistent storage, commands, workers and offline backup/import: [Ap
 Ferrix v0.2.2 and later support managed offline Application-volume backup schedules, local/S3 retention and restore into a new stopped Application. See [Application storage](application-storage.md#managed-offline-backups-v022).
 
 Applications can also [build uploaded ZIP/tar source archives](source-uploads.md) using a Dockerfile.
+
+## GitHub Dockerfile build arguments
+
+In Source, select GitHub repository and Use my Dockerfile. Enter public Build Arguments as one literal `KEY=value` per line (4096 bytes total). For example, set `VITE_API_URL=https://api.example.com` and declare `ARG VITE_API_URL` in the Dockerfile build stage before `RUN npm run build`. Save and deploy again. Clear the field and save to remove the arguments.
+
+Both GitHub App and manual GitHub builds snapshot these values when queued. Runtime Environment values are separate. Never put credentials here. Source editors can read the values and builds may expose them in logs, image history or client bundles.

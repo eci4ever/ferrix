@@ -17,6 +17,8 @@ pub(super) struct Source {
     pub branch: String,
     pub dockerfile: String,
     pub context: String,
+    #[serde(default)]
+    pub build_args: String,
     pub token: Option<String>,
     #[serde(default)]
     pub connection_id: Option<Uuid>,
@@ -51,6 +53,7 @@ struct Edit {
     dockerfile: String,
     #[serde(default = "default_context")]
     context: String,
+    build_args: Option<String>,
     #[serde(default)]
     token: Option<String>,
     #[serde(default)]
@@ -238,7 +241,7 @@ async fn get_source(
     if let Some(row) = row {
         let source: Source = open(&state, app, "source", &row.config_cipher)?;
         Ok(Json(
-            json!({"github_app_manage":crate::auth::permissions::manager(&id),"connection_id":source.connection_id,"mode":if row.enabled{"github"}else{"image"},"repository":source.repository,"branch":source.branch,"dockerfile":source.dockerfile,"context":source.context,"token_saved":source.token.is_some(),"auto_deploy":row.auto_deploy,"webhook_configured":source.connection_id.is_some() || row.webhook_cipher.is_some(),"webhook_url":source.connection_id.map(|c|format!("{}/api/v1/webhooks/github-app/{c}",state.auth.origin)).unwrap_or(url),"pending":row.pending_delivery.is_some(),"pending_commit":row.pending_sha,"last_received_at":row.last_received_at,"last_message":row.last_message}),
+            json!({"github_app_manage":crate::auth::permissions::manager(&id),"connection_id":source.connection_id,"mode":if row.enabled{"github"}else{"image"},"repository":source.repository,"branch":source.branch,"dockerfile":source.dockerfile,"context":source.context,"build_args":source.build_args,"token_saved":source.token.is_some(),"auto_deploy":row.auto_deploy,"webhook_configured":source.connection_id.is_some() || row.webhook_cipher.is_some(),"webhook_url":source.connection_id.map(|c|format!("{}/api/v1/webhooks/github-app/{c}",state.auth.origin)).unwrap_or(url),"pending":row.pending_delivery.is_some(),"pending_commit":row.pending_sha,"last_received_at":row.last_received_at,"last_message":row.last_message}),
         ))
     } else {
         Ok(Json(
@@ -246,6 +249,51 @@ async fn get_source(
         ))
     }
 }
+fn parse_build_args(text: &str) -> Result<std::collections::HashMap<String, String>, &'static str> {
+    if text.len() > 4096 || text.contains('\0') || text.lines().any(|line| line.contains('\r')) {
+        return Err("Build Arguments must be plain text up to 4096 bytes.");
+    }
+    let mut args = std::collections::HashMap::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let (name, value) = line
+            .split_once('=')
+            .ok_or("Use one KEY=value per line in Build Arguments.")?;
+        if name.is_empty()
+            || !name
+                .bytes()
+                .enumerate()
+                .all(|(i, c)| c == b'_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()))
+        {
+            return Err(
+                "Invalid build argument name. Use letters, digits and underscores, starting with a letter or underscore.",
+            );
+        }
+        if args.insert(name.to_owned(), value.to_owned()).is_some() {
+            return Err("Use each build argument name only once.");
+        }
+    }
+    Ok(args)
+}
+
+#[test]
+fn build_arguments_are_explicit_and_literal() {
+    let args = parse_build_args("A_1= x=y \r\n\nEMPTY=").unwrap();
+    assert_eq!(args["A_1"], " x=y ");
+    assert_eq!(args["EMPTY"], "");
+    assert!(parse_build_args("").unwrap().is_empty());
+    for bad in [
+        "NAME",
+        "=value",
+        "1A=x",
+        "A-B=x",
+        "X=1\nX=2",
+        "A=\0",
+        &"x".repeat(4097),
+    ] {
+        assert!(parse_build_args(bad).is_err());
+    }
+}
+
 async fn save(
     State(state): State<AppState>,
     id: Identity,
@@ -340,6 +388,14 @@ async fn save_with_api(
         .as_deref()
         .map(|c| open::<Source>(&state, app, "source", c))
         .transpose()?;
+    let build_args = edit.build_args.unwrap_or_else(|| {
+        previous
+            .as_ref()
+            .filter(|s| s.repository == repo)
+            .map(|s| s.build_args.clone())
+            .unwrap_or_default()
+    });
+    parse_build_args(&build_args).map_err(invalid)?;
     if edit.clear_token && edit.token.as_ref().is_some_and(|t| !t.is_empty()) {
         return Err(invalid("Choose a new token or clear the saved token."));
     }
@@ -372,6 +428,7 @@ async fn save_with_api(
         branch: branch.clone(),
         dockerfile,
         context,
+        build_args,
         token,
     };
     let cipher = seal(&state, app, "source", &source)?;
