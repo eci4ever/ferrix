@@ -1,6 +1,6 @@
 import { TableText, type TableTextOptions } from '@/components/table-text'
 import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem } from '@/components/ui/pagination'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { Fragment, useEffect, useId, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTable, tableFeatures, rowSortingFeature, rowPaginationFeature, columnFilteringFeature, globalFilteringFeature, columnVisibilityFeature, createSortedRowModel, createPaginatedRowModel, createFilteredRowModel, filterFn_includesString, sortFn_text, sortFn_basic } from '@tanstack/react-table'
 import type { ColumnDef, SortingState, PaginationState } from '@tanstack/react-table'
@@ -22,7 +22,7 @@ type ClientTable = {
   onPaginationChange: (pagination: PaginationState) => void
 }
 
-export function DataTable<T extends { id: string }>({ data, columns, label, caption, initialSorting = [], server, loading = false, searchable = true, paginated = true, toolbar, client }: { data: T[]; columns: DataColumn<T>[]; label: string; caption?: string; initialSorting?: SortingState; server?: ServerTable; loading?: boolean; searchable?: boolean; paginated?: boolean; toolbar?: ReactNode; client?: ClientTable }) {
+export function DataTable<T extends { id: string }>({ data, columns, label, caption, initialSorting = [], server, loading = false, searchable = true, paginated = true, toolbar, client, expandedRow }: { data: T[]; columns: DataColumn<T>[]; label: string; caption?: string; initialSorting?: SortingState; server?: ServerTable; loading?: boolean; searchable?: boolean; paginated?: boolean; toolbar?: ReactNode; client?: ClientTable; expandedRow?: { id: string; content: (row: T) => ReactNode } }) {
   const sizeId = useId()
   const [sorting, setSorting] = useState<SortingState>(initialSorting)
   const [localSearch, setGlobalFilter] = useState('')
@@ -72,7 +72,12 @@ export function DataTable<T extends { id: string }>({ data, columns, label, capt
       <div>
         <Table containerProps={{ role: 'region', 'aria-label': `Scroll ${label}`, tabIndex: 0 }} aria-label={label} className="min-w-[32rem] text-sm">{caption ? <TableCaption className="px-4 pb-3 text-left">{caption}</TableCaption> : null}
           <TableHeader className="bg-muted/40">{table.getHeaderGroups().map(group => <TableRow key={group.id} className="hover:bg-transparent">{group.headers.map(header => <TableHead key={header.id} className="h-11 px-4 text-xs font-medium" aria-sort={header.column.getCanSort() ? header.column.getIsSorted() === 'asc' ? 'ascending' : header.column.getIsSorted() === 'desc' ? 'descending' : 'none' : undefined}>{header.isPlaceholder ? null : header.column.getCanSort() ? <Button variant="ghost" size="sm" className="-ml-2 h-8 gap-2" disabled={loading} onClick={() => { header.column.toggleSorting(); table.setPageIndex(0) }}><table.FlexRender header={header} />{header.column.getIsSorted() === 'asc' ? <ArrowUp aria-hidden="true" /> : header.column.getIsSorted() === 'desc' ? <ArrowDown aria-hidden="true" /> : <ArrowUpDown aria-hidden="true" className="text-muted-foreground" />}</Button> : <table.FlexRender header={header} />}</TableHead>)}</TableRow>)}</TableHeader>
-          <TableBody>{loading ? <TableRow><TableCell colSpan={visibleCount} className="p-4"><span role="status" className="sr-only">Loading {label.toLowerCase()}…</span><div aria-hidden="true" className="flex flex-col gap-4">{[0, 1, 2].map(index => <Skeleton key={index} className="h-5 w-full" />)}</div></TableCell></TableRow> : table.getRowModel().rows.length ? table.getRowModel().rows.map(row => <TableRow key={row.id}>{row.getVisibleCells().map(cell => <TableCell key={cell.id} className="px-4 py-3">{renderCell(cell.column.id, row.original)}</TableCell>)}</TableRow>) : <TableRow><TableCell colSpan={visibleCount} className="h-40 text-center"><p className="font-medium">{search ? 'No matching results.' : 'No records yet.'}</p><p className="mt-1 text-xs text-muted-foreground">{search ? 'Try another search or clear the current filter.' : 'New records will appear here when available.'}</p>{search ? <Button variant="outline" size="sm" className="mt-3" onClick={() => changeSearch('')}>Clear search</Button> : null}</TableCell></TableRow>}</TableBody>
+          <TableBody>{loading ? <TableRow><TableCell colSpan={visibleCount} className="p-4"><span role="status" className="sr-only">Loading {label.toLowerCase()}…</span><div aria-hidden="true" className="flex flex-col gap-4">{[0, 1, 2].map(index => <Skeleton key={index} className="h-5 w-full" />)}</div></TableCell></TableRow> : table.getRowModel().rows.length ? table.getRowModel().rows.map(row => <Fragment key={row.id}>
+            <TableRow>{row.getVisibleCells().map(cell => <TableCell key={cell.id} className="px-4 py-3">{renderCell(cell.column.id, row.original)}</TableCell>)}</TableRow>
+            {expandedRow?.id === row.id ? <TableRow><TableCell colSpan={visibleCount} className="whitespace-normal p-4">
+              <div className="w-0 min-w-full">{expandedRow.content(row.original)}</div>
+            </TableCell></TableRow> : null}
+          </Fragment>) : <TableRow><TableCell colSpan={visibleCount} className="h-40 text-center"><p className="font-medium">{search ? 'No matching results.' : 'No records yet.'}</p><p className="mt-1 text-xs text-muted-foreground">{search ? 'Try another search or clear the current filter.' : 'New records will appear here when available.'}</p>{search ? <Button variant="outline" size="sm" className="mt-3" onClick={() => changeSearch('')}>Clear search</Button> : null}</TableCell></TableRow>}</TableBody>
         </Table>
       </div>
     </div>

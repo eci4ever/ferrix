@@ -3119,7 +3119,7 @@ async fn check_platform_org_detail(app: &axum::Router, pool: &sqlx::PgPool) {
     );
     assert_eq!(
         get(app, &format!("{base}/policy"), admin).await.1,
-        json!({"member_limit":3,"invitation_limit":1})
+        json!({"member_limit":3,"invitation_limit":1,"scan_policy":"recommended"})
     );
     let read = get(app, &base, admin).await;
     assert_eq!(read.0, StatusCode::OK);
