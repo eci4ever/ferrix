@@ -452,6 +452,23 @@ async fn cleanup(state: &AppState, conn: &mut PgConnection) -> Result<(), String
     }
     Ok(())
 }
+pub(super) async fn authorized(conn: &mut PgConnection, job: &Job) -> Result<bool, String> {
+    sqlx::query_scalar("SELECT EXISTS(
+        SELECT 1 FROM deployments d LEFT JOIN auth_users u ON u.id=d.requested_by
+        LEFT JOIN auth_members m ON m.user_id=u.id AND m.organization_id=$2
+        WHERE d.id=$1 AND CASE
+          WHEN d.scan_override_of IS NOT NULL THEN
+            NOT auth_user_banned(u.banned,u.ban_expires_at) AND
+            CASE WHEN d.platform_scan_organization_id IS NOT NULL
+              THEN d.platform_scan_organization_id=$2 AND u.system_role='admin'
+              ELSE m.role IN ('owner','admin') END
+          ELSE d.requested_by IS NULL OR (NOT auth_user_banned(u.banned,u.ban_expires_at) AND
+            ((d.service_kind='application' AND ferrix_service_permission(u.id,$2,d.application_id) IN ('manager','developer'))
+             OR (d.service_kind='database' AND m.role IN ('owner','admin'))))
+        END)")
+        .bind(job.id).bind(job.organization_id).fetch_one(conn).await.map_err(|_|"Could not verify deployment authorization.".into())
+}
+
 async fn cycle(
     state: &AppState,
     conn: &mut PgConnection,
@@ -473,8 +490,7 @@ async fn cycle(
     let job=sqlx::query_as::<_,Job>("WITH next AS (SELECT id FROM deployments WHERE status='queued' AND NOT EXISTS(SELECT 1 FROM container_job_runs c WHERE c.application_id=deployments.application_id AND c.status='running') ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1), claimed AS (UPDATE deployments d SET status='running',started_at=now() FROM next WHERE d.id=next.id RETURNING d.*) SELECT d.id,d.application_id,d.image,d.pinned_image_id,d.registry_id,d.source_cipher,d.source_upload_id,d.start_stopped,d.container_port,COALESCE(d.resolved_env_cipher,d.env_cipher) AS env_cipher,d.service_kind,d.service_cipher,p.organization_id,p.id AS project_id,e.id AS environment_id FROM claimed d JOIN applications a ON a.id=d.application_id JOIN environments e ON e.id=a.environment_id JOIN projects p ON p.id=e.project_id")
         .fetch_optional(&mut *conn).await.map_err(|_|"Could not claim queued deployment.")?;
     if let Some(job) = job {
-        let authorized:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM deployments d LEFT JOIN auth_users u ON u.id=d.requested_by LEFT JOIN auth_members m ON m.user_id=u.id AND m.organization_id=$2 WHERE d.id=$1 AND (d.requested_by IS NULL OR (NOT auth_user_banned(u.banned,u.ban_expires_at) AND ((d.service_kind='application' AND ferrix_service_permission(u.id,$2,d.application_id) IN ('manager','developer')) OR (d.service_kind='database' AND m.role IN ('owner','admin'))))))")
-            .bind(job.id).bind(job.organization_id).fetch_one(&mut *conn).await.map_err(|_|"Could not verify deployment authorization.")?;
+        let authorized = authorized(conn, &job).await?;
         let result = if authorized {
             tokio::select! {
                 result=tokio::time::timeout(Duration::from_secs(1200),execute(state,conn,&job))=>result.unwrap_or_else(|_|Err("Deployment timed out. Deployments have a twenty-minute limit including image scanning and readiness. The previous deployment is preserved.".into())),

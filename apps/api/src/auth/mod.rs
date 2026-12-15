@@ -273,6 +273,9 @@ pub(crate) async fn audit_git_provider(
 pub(crate) async fn authorize_scan_override(
     conn: &mut sqlx::PgConnection,
     id: &Identity,
+    platform: bool,
 ) -> Result<(), ApiError> {
-    management::authorize(conn, id, "manager").await.map(|_| ())
+    management::authorize(conn, id, if platform { "platform" } else { "manager" })
+        .await
+        .map(|_| ())
 }

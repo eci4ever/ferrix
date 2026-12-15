@@ -1,3 +1,4 @@
+import { PlatformBlockedDeployments } from './platform-blocked-deployments'
 import { OrganizationScanPolicy } from './scan-policy'
 import { WorkspaceQueryPage, useScopedWorkspaceQuery } from './workspace-queries'
 import { TableText } from '@/components/table-text'
@@ -73,7 +74,8 @@ function PlatformOrganizationDetailContent({ organizationId, identity, refreshVe
           <p className="text-sm text-muted-foreground">Created {new Date(detail.organization.created_at).toLocaleString()}. Changes require recent identity verification in Security.</p>
           <Button className="self-start" disabled={busy}>{busy ? 'Saving…' : 'Save organization'}</Button>
         </form>
-      </CardContent></Card><OrganizationPolicy path={`${base}/policy`} canEdit={true} refreshVersion={refreshVersion + version} /><OrganizationScanPolicy key={base} base={base} /></TabsContent>
+      </CardContent></Card><OrganizationPolicy path={`${base}/policy`} canEdit={true} refreshVersion={refreshVersion + version} /><OrganizationScanPolicy key={base} base={base} />
+      <PlatformBlockedDeployments key={organizationId} base={base} organization={detail.organization.name} /></TabsContent>
       <TabsContent value="members"><PagedTable<Member> queryCache pagedUrl={url} label="Organization members" path={`${base}/members`} roles refreshVersion={refreshVersion + version} columns={[
         { id: 'name', label: 'Member', value: member => `${member.name} ${member.email}`, cell: member => <div><TableText text={member.name} label="member name" /><div className="text-xs text-muted-foreground"><TableText text={member.email} label="member email" /></div></div> },
         { id: 'role', label: 'Role', value: member => member.role }, { id: 'status', label: 'Status', cell: member => <Badge variant="outline">{member.banned ? 'Banned' : 'Active'}</Badge> },

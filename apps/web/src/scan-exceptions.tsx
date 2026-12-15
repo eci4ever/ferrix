@@ -74,7 +74,7 @@ export function ScanAllowlist({ base }: { base: string }) {
   </Card>
 }
 
-export function DeployAnyway({ path, imageId }: { path: string; imageId: string }) {
+export function DeployAnyway({ path, imageId, onQueued }: { path: string; imageId: string; onQueued?: () => void }) {
   const change = useChange(path + '/override')
   const [open, setOpen] = useState(false)
   function approve(event: FormEvent<HTMLFormElement>) {
@@ -83,7 +83,7 @@ export function DeployAnyway({ path, imageId }: { path: string; imageId: string 
     const data = new FormData(form)
     const credentials = { password: data.get('password'), code: data.get('code') }
     for (const input of form.querySelectorAll<HTMLInputElement>('input[type=password]')) input.value = ''
-    void change.submit({ image_id: imageId, reason: data.get('reason'), acknowledge: data.has('acknowledge'), credentials }, 'Deployment queued for a new scan.', () => setOpen(false))
+    void change.submit({ image_id: imageId, reason: data.get('reason'), acknowledge: data.has('acknowledge'), credentials }, 'Deployment queued for a new scan.', () => { setOpen(false); onQueued?.() })
   }
   if (change.message) return change.feedback
   if (!open) return <Button variant="outline" className="self-start" onClick={() => setOpen(true)}>Deploy anyway</Button>
