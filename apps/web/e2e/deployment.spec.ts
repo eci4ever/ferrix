@@ -121,6 +121,7 @@ test('Create Service offers only Application and Database', async ({ page, reque
   await page.getByRole('button', { name: 'Connection details', exact: true }).click()
   await expect(page.getByLabel('Connection URL', { exact: true })).toHaveAttribute('type', 'password')
   await expect(page.getByLabel('Connection URL', { exact: true })).toHaveValue(/^postgresql:\/\//)
+  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Configuration', exact: true }).click()
   await expect(page.getByLabel('Username', { exact: true })).toHaveAttribute('readonly', '')
   await expect(page.getByText('Active deployment: 0.75 CPU cores · 768 MiB', { exact: true })).toBeVisible()
