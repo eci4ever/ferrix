@@ -102,3 +102,33 @@ test('Platform admin saves a policy only for the selected organization', async (
   await expect(select).toHaveValue('strict')
   expect(writes).toEqual([{path:'/auth/admin/organizations/target/scan-policy',body:{scan_policy:'strict'}}])
 })
+
+test('platform retry reviews the target scan and never switches organization', async ({page}) => {
+  const { writes } = await fixture(page)
+  const list = '/auth/admin/organizations/target/blocked-deployments'
+  const scan = list + '/app/failed/scan'
+  let reads = 0
+  await page.route('**/api/v1' + list + '**', route => {
+    if (route.request().method() === 'POST') return route.fallback()
+    if (route.request().url().endsWith('/scan')) {
+      reads++
+      return route.fulfill({json:{status:'blocked',can_override:true,summary:{scanner:'Trivy',image_id:'sha256:target',counts:{HIGH:1},total:1,shown:1,fixable_high_critical:1,unfixed_high_critical:0},findings:[{id:'CVE-2026-1234',blocking:true,severity:'HIGH',package:'lib',installed:'1',fixed:'2'}]}})
+    }
+    return route.fulfill({json:{items:writes.length ? [] : [{id:'failed',service_id:'app',service:'API',project:'Lab',environment:'Production',created_at:'2026-12-15T00:00:00Z'}]}})
+  })
+  await page.goto('/platform/organizations/target')
+  await page.getByRole('button',{name:'Show report'}).click()
+  await expect(page.getByText('CVE-2026-1234').first()).toBeVisible()
+  const before = reads
+  await page.getByRole('button',{name:'Refresh workspace'}).click()
+  await expect.poll(() => reads).toBeGreaterThan(before)
+  await page.getByRole('button',{name:'Deploy anyway'}).click()
+  await page.locator("form").filter({hasText:"Approve once"}).getByLabel(/Reason \(recorded/).fill('Approved for lab')
+  await page.getByLabel('Current password').fill('fixture')
+  await page.getByRole('checkbox',{name:/accept the risk/}).click()
+  await page.getByRole('button',{name:'Approve once'}).click()
+  await expect(page.getByText('Platform retry queued for Target lab / API.')).toBeVisible()
+  await expect(page.getByText('No blocked deployments.')).toBeVisible()
+  expect(writes.map(write => write.path)).toEqual([scan + '/override'])
+  expect(writes[0].body).toMatchObject({image_id:'sha256:target',acknowledge:true,reason:'Approved for lab'})
+})

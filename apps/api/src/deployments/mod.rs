@@ -60,6 +60,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
             crate::auth::sessions::identify,
         ));
     reads
+        .merge(scan_override::platform_routes(state.clone()))
         .merge(services::routes(state.clone()))
         .merge(managed_databases::routes(state.clone()))
         .merge(php_templates::routes(state.clone()))
