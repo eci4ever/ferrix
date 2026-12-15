@@ -228,6 +228,15 @@ The worker reads the organization policy once when a scan starts, including on r
 
 In Deployments, choose Show report under Image scan. Review the image ID, policy, blocking count, CVE, package and versions. Reports display up to 200 findings, prioritizing blocking entries when truncated. The decision uses all findings. Older reports use Recommended.
 
+### Scan exceptions
+
+Prefer rebuilding with updated packages. Only fixable MEDIUM or HIGH blockers can be excepted. Fixable CRITICAL findings and scanner failures always block activation.
+
+- **CVE allowlist.** In the same Security panel, enter the exact image ID from the report (sha256 plus 64 hex digits), CVE, reason and future expiry in local time. Verify your identity before saving. A grant covers that image across the organization, including rollbacks, while active at scan evaluation. Revoke it in Security. Expiry and revocation leave running containers unchanged.
+- **Deploy anyway.** An organization owner or admin can open the latest blocked deployment report and approve one retry. Review every blocker, acknowledge the risk, give a reason and enter your password and MFA code if enabled. Incomplete reports, start operations and previous overrides are ineligible. The new deployment uses the pinned local image and original configuration. Trivy scans again and checks the approver's access and the 15-minute window. A new blocker needs its own approval. Rebuild if the local image is gone.
+
+Reports distinguish allowlisted findings from one-time approvals. Activity records adds, revocations and approvals. Keep secrets out of reasons.
+
 ### Example Bun and Vite build
 
 For an application that serves compiled web assets from `dist`, adapt these paths to your project. Use a supported, reviewed base image and update its digest regularly.

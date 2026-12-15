@@ -1,3 +1,4 @@
+import { ScanAllowlist } from './scan-exceptions'
 import { useState } from 'react'
 import { request } from '@/lib/api'
 import { useOrganizationPolicy } from './organization-policy'
@@ -36,7 +37,7 @@ export function OrganizationScanPolicy({ base }: { base: string }) {
     } finally { setSaving(false) }
   }
 
-  return <Card>
+  return <><Card>
     <CardHeader>
       <CardTitle>Scan Policy</CardTitle>
       <CardDescription>Trivy checks every new deployment and rollback in this organization. Scanner errors always block activation.</CardDescription>
@@ -61,4 +62,5 @@ export function OrganizationScanPolicy({ base }: { base: string }) {
       <DocumentationLink topic="deployment">Image scan guide</DocumentationLink>
     </CardContent>
   </Card>
+  {current && !query.error && <ScanAllowlist key={base} base={base} />}</>
 }

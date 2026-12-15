@@ -1,3 +1,4 @@
+import { DeployAnyway } from './scan-exceptions'
 import { useEffect, useState } from 'react'
 import { useScopedWorkspaceQuery } from './workspace-queries'
 import { scanPolicies, scanMetadata, type ScanDetails as Details, type ScanSummary } from '@/lib/scan-metadata'
@@ -13,7 +14,7 @@ type ReportProps = { serviceId: string; deploymentId: string; status?: string; s
 export function DeploymentScan({ expanded, onExpand, ...props }: ReportProps & { expanded: boolean; onExpand: () => void }) {
   const { status = 'not_scanned', summary } = props
   const [open, setOpen] = useState(false)
-  const statusLabel = status === 'passed' && summary?.inventory_detected === false ? 'Limited scan' : labels[status] ?? status
+  const statusLabel = status === 'passed' && summary?.inventory_detected === false ? 'Limited scan' : status === 'passed' && summary?.exception_count ? 'Passed with exceptions' : labels[status] ?? status
   const count = summary?.blocking_count ?? summary?.fixable_high_critical
   return <div className="flex flex-wrap items-center gap-1">
     <Dialog open={open} onOpenChange={setOpen}>
@@ -56,9 +57,11 @@ export function ScanReport({ serviceId, deploymentId, status = 'not_scanned', su
       {shown ? <>
         <p className="text-sm font-medium">{policy.name} · {shown.blocking_count ?? shown.fixable_high_critical} blocking findings · Fixable {policy.threshold}</p>
         <p className="text-sm">{shown.fixable_high_critical} fixable HIGH/CRITICAL · {shown.unfixed_high_critical} HIGH/CRITICAL without published fixes · {shown.total} findings total.</p><p className="break-all text-xs text-muted-foreground">{shown.scanner} · {shown.image_id}</p><p className="text-sm text-muted-foreground">A passed scan is not a guarantee of zero vulnerabilities. Results reflect the scanner database at scan time. Showing {shown.shown} of {shown.total}, with blocking findings prioritized when truncated.</p></> : <p className="text-sm text-muted-foreground">{details.status==='not_scanned'?'This historical deployment has no scan result. New deploys and rollbacks are scanned.':details.status==='error'?'No scan result is available. Fix the scanner issue, then start a new deployment.':'Results appear when scanning finishes.'}</p>}
+      {shown?.exception_count ? <Badge variant="outline" className="self-start">{shown.exception_count} findings allowed by exception</Badge> : null}
+      {details.can_override && details.status === 'blocked' && details.summary && <DeployAnyway key={path + details.summary.image_id} path={path} imageId={details.summary.image_id} />}
       {details.finished_at ? <p className="text-xs text-muted-foreground">Scanned {new Date(details.finished_at).toLocaleString()}</p> : null}
       {details.findings?.length ? <DataTable label="Image vulnerabilities" data={details.findings.map((finding,index)=>({...finding,vulnerability_id:finding.id,id:String(index)}))} columns={[
-        {id:'severity',label:'Severity',value:row=>row.severity,cell:row=>row.blocking ? <Badge variant="destructive">{row.severity} · Blocking</Badge> : row.severity},
+        {id:'severity',label:'Severity',value:row=>row.severity,cell:row=>row.blocking ? <Badge variant="destructive">{row.severity} · Blocking</Badge> : row.exception ? <Badge variant="outline">{row.severity} · {row.exception === 'override' ? 'Approved once' : 'Allowlisted'}</Badge> : row.severity},
         {id:'vulnerability',label:'Vulnerability',value:row=>row.vulnerability_id},
         {id:'package',label:'Package',value:row=>row.package},
         {id:'installed',label:'Installed',value:row=>row.installed},

@@ -1,4 +1,4 @@
-//! Reviewable organization-wide rules. No service or deployment overrides.
+//! Reviewable organization-wide rules. Exception checks are applied separately to individual findings.
 use super::*;
 use axum::{
     Json,

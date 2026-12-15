@@ -117,6 +117,10 @@ pub(super) fn routes(state: AppState) -> Router<AppState> {
                 .route("/services/{id}/clone", post(transfer::clone_service))
                 .route("/services/{id}/deploy", post(deploy))
                 .route("/services/{id}/rollback", post(rollback))
+                .route(
+                    "/services/{id}/deployments/{deployment_id}/scan/override",
+                    post(super::scan_override::queue),
+                )
                 .route("/services/{id}/control", post(control::change))
                 .route(
                     "/services/{id}/environment",

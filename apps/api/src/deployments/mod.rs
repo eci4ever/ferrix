@@ -8,6 +8,7 @@ mod readiness;
 #[cfg(test)]
 mod readiness_tests;
 mod registries;
+mod scan_override;
 pub use image_scan::{DockerImageScanner, ImageScanner, ScanRequest};
 pub(crate) mod project_bundles;
 mod quotas;

@@ -181,6 +181,7 @@ including rollback, before creating a candidate or stopping the active instance.
 Trivy scans operating-system and supported language packages. The default Recommended policy blocks fixable HIGH and CRITICAL findings. Strict also blocks fixable MEDIUM findings. Critical Only blocks fixable CRITICAL findings. Scanner failures always block activation. The
 previous instance remains active. Update the base image/packages and redeploy.
 Findings without an available fix remain visible but do not block deployment.
+Review [scan exceptions](deployments.md#scan-exceptions) in Activity. Time-limited grants and single retries cannot waive fixable CRITICAL findings or scanner failures.
 Deployment History shows scan status and opens a bounded findings report. Older
 history is marked Not scanned. A Limited scan means package inventory was absent;
 it is not a guarantee that the image is free of vulnerabilities.

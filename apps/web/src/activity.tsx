@@ -12,7 +12,7 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Badge } from '@/components/ui/badge'
 
 type Option = { id: string; name: string }
-type Event = { id: string; user_id: string | null; user_name: string; organization_id: string | null; organization_name: string; action: string; target_id: string | null; outcome: string; created_at: string; service_id?: string; service_name?: string; project_id?: string; project_name?: string; environment_name?: string; deployment_id?: string; trigger_kind?: string; trigger_sender?: string; api_key_name?: string; source_repository?: string; source_branch?: string; git_commit?: string; image?: string; source_archive_sha256?: string; rollback_of?: string }
+type Event = { scan_exception?: { image_id: string; reason: string; source?: string; cve?: string; expires_at?: string } | null; id: string; user_id: string | null; user_name: string; organization_id: string | null; organization_name: string; action: string; target_id: string | null; outcome: string; created_at: string; service_id?: string; service_name?: string; project_id?: string; project_name?: string; environment_name?: string; deployment_id?: string; trigger_kind?: string; trigger_sender?: string; api_key_name?: string; source_repository?: string; source_branch?: string; git_commit?: string; image?: string; source_archive_sha256?: string; rollback_of?: string }
 type Result = { items: Event[]; total: number; users: Option[]; organizations: Option[]; projects?: Option[]; services?: Option[]; actions?: string[] }
 type ActivityProps = { identity: Identity; refreshVersion: number; organizationId?: string; urlState?: ActivitySearch; onUrlChange?: (patch: ActivitySearch) => void }
 export function ActivityPage(props: ActivityProps) {
@@ -63,7 +63,11 @@ function ActivityContent({ identity, organizationId, urlState, onUrlChange }: Ac
       { id: 'time', label: 'Time', cell: item => <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time> },
       { id: 'user', label: 'User', cell: item => item.user_name },
       { id: 'organization', label: 'Organization', cell: item => item.organization_name },
-      { id: 'action', label: 'Action', cell: item => <span className="whitespace-normal break-words">{item.action}</span> },
+      { id: 'action', label: 'Action', cell: item => <span className="whitespace-normal break-words">{item.action}{item.scan_exception && <span className="block break-all text-xs text-muted-foreground">
+        {item.scan_exception.cve ?? item.scan_exception.source} · {item.scan_exception.reason}
+        <br />{item.scan_exception.image_id}
+        {item.scan_exception.expires_at && <><br />Expires {new Date(item.scan_exception.expires_at).toLocaleString()}</>}
+      </span>}</span> },
       { id: 'service', label: 'Service / Project', cell: item => item.service_name ? <div className="space-y-1"><TableText text={item.service_name} label="service name">{item.organization_id === identity.organization_id && item.project_id && item.service_id ? <Link className="font-medium underline" to="/projects/$projectId/services/$serviceId" params={{ projectId: item.project_id, serviceId: item.service_id }}>{item.service_name}</Link> : item.service_name}</TableText><div className="text-xs text-muted-foreground"><TableText text={`${item.project_name ?? ''} · ${item.environment_name ?? ''}`} label="project and environment" /></div></div> : '—' },
       { id: 'trigger', label: 'Trigger', cell: item => item.deployment_id ? `${item.rollback_of ? 'Rollback · ' : ''}${item.trigger_kind === 'webhook' ? `GitHub push · ${item.trigger_sender ?? 'Unknown sender'}` : item.api_key_name ? `API key · ${item.api_key_name}` : `Manual · ${item.user_name}`}` : '—' },
       { id: 'version', label: 'Version', cell: item => item.git_commit ? <div><TableText text={`${item.source_repository ?? ''} · ${item.source_branch ?? ''}`} label="repository and branch" /><TableText text={item.git_commit} label="commit SHA" short={12} /></div> : item.source_archive_sha256 ? <TableText text={item.source_archive_sha256} label="source SHA-256" short={12} /> : item.image ?? '—' },
