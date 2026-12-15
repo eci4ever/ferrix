@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 const detail='/projects/project/services/service'
 async function setup(page:Page){
- const state={user:'alice',org:'a',role:'owner',signedIn:true,revision:0,fail:'',code:503}
+ const state={user:'alice',org:'a',active:'previous',role:'owner',signedIn:true,revision:0,fail:'',code:503}
  const requests:string[]=[],reads:string[]=[],writes:string[]=[],gates=new Map<string,Promise<void>>()
  await page.route('**/api/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname.replace('/api/v1',''),method=route.request().method(),marker=`${state.user}-${state.org}-${state.revision}`
@@ -14,7 +14,7 @@ async function setup(page:Page){
   }
   reads.push(path);requests.push(route.request().url())
   if(path==='/auth/session'&&!state.signedIn)return route.fulfill({status:401,json:{error:'Signed out'}})
-  const service={id:'service',name:'App '+marker,kind:'application',project_id:'project',environment_id:'env',image:'nginx:alpine',created_at:'2026-12-10T00:00:00Z'}
+  const service={active_deployment_id:state.active,id:'service',name:'App '+marker,kind:'application',project_id:'project',environment_id:'env',image:'nginx:alpine',created_at:'2026-12-10T00:00:00Z'}
   const data:Record<string,unknown>={
    '/auth/session':{user_id:state.user,session_id:state.user+'-session',name:state.user,email:state.user+'@example.invalid',organization_id:state.org,organization_name:'Organization '+state.org,role:state.role,system_role:'user'},
    '/auth/setup':{setup_required:false},'/auth/organizations':['a','b'].map(id=>({id,name:'Organization '+id,role:state.role})),
@@ -73,4 +73,18 @@ test('late scan response cannot populate a different organization',async({page})
  const f=await setup(page);await page.goto(detail+'?tab=deployments');const release=f.delay(scan)
  try{await page.getByRole('button',{name:'Image scan: Blocked',exact:true}).click();await expect(page.getByText('Loading scan…',{exact:true})).toBeVisible();await page.keyboard.press('Escape');await page.getByRole('button',{name:'Switch organization',exact:true}).click();await page.getByRole('menuitem',{name:'Organization b',exact:true}).click();await expect(page.getByRole('heading',{name:'App alice-b-0',exact:true})).toBeVisible()}finally{release()}
  await openScan(page);await expect(page.getByText('CVE-alice-b-0',{exact:true})).toBeVisible();await expect(page.getByText('CVE-alice-a-0',{exact:true})).toHaveCount(0)
+})
+
+test('a new active deployment during polling preserves the open scan and search', async ({page}) => {
+  const f = await setup(page)
+  await page.goto(detail+'?tab=deployments')
+  await openScan(page)
+  const search = page.getByRole('textbox',{name:'Search Image vulnerabilities'})
+  await search.fill('CVE-')
+  const poll = page.waitForResponse(r => r.url().endsWith('/api/v1/services/service'))
+  f.state.active = 'replacement'
+  await poll
+  await page.waitForResponse(r => r.url().endsWith('/api/v1/services/service'))
+  await expect(search).toHaveValue('CVE-', {timeout:3000})
+  await expect(page.getByText('CVE-alice-a-0',{exact:true})).toBeVisible()
 })

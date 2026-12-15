@@ -11,7 +11,7 @@ import { useState } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldGroup, FieldLabel, FieldDescription } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
+import { RuntimeTextarea, parseCommand } from './runtime-textarea'
 
 type Configuration = ContainerSecurity & { readiness?:Readiness; memory_mib?: number; cpus?: number; storage_volume?: string | null; worker_mode?: boolean; command?: string[]; storage?: { target: string; read_only: boolean } | null; name: string; image: string; container_port: number; environment: string }
 
@@ -39,17 +39,15 @@ export function ConfigurationFields({ initial, disabled, source, runtimeLocked =
     <ResourceFields initial={initial} disabled={disabled || runtimeLocked} />
     <ReadinessFields initial={initial?.readiness} worker={worker} disabled={disabled} locked={runtimeLocked} />
     <ContainerSecurityFields initial={initial} disabled={disabled} locked={runtimeLocked} />
-    <Field><FieldLabel htmlFor="application-command">Command arguments</FieldLabel><Textarea id="application-command" name="command" defaultValue={JSON.stringify(initial?.command ?? [])} rows={3} disabled={disabled || runtimeLocked} spellCheck={false} /><FieldDescription>JSON array replacing CMD, e.g. ["gateway", "run"]. Use [] for the default; keep secrets in Environment.</FieldDescription></Field>
+    <Field><FieldLabel htmlFor="application-command">Command arguments</FieldLabel><RuntimeTextarea id="application-command" name="command" defaultValue={JSON.stringify(initial?.command ?? [])} rows={3} disabled={disabled || runtimeLocked} spellCheck={false} /><FieldDescription>JSON only. Replace CMD with an array, e.g. ["gateway", "run"]. Use [] for the default; keep secrets in Environment.</FieldDescription></Field>
     <Field><FieldLabel htmlFor="application-storage"><Checkbox id="application-storage" name="storage_enabled" checked={storage} onCheckedChange={value => setStorage(value === true)} disabled={disabled || runtimeLocked} />Persistent storage</FieldLabel><FieldDescription>A service-owned named volume survives restart, redeploy and rollback. Storage must be chosen before the first deploy; its mount path cannot change afterwards.</FieldDescription></Field>
     {storage ? <>{initial?.storage_volume ? <Field><FieldLabel htmlFor="application-volume">Volume name</FieldLabel><Input id="application-volume" value={initial.storage_volume} readOnly /><FieldDescription>Use this service-owned volume for offline backup/import. It is retained by default when the service is deleted.</FieldDescription></Field> : null}<Field><FieldLabel htmlFor="application-mount">Data directory</FieldLabel><Input id="application-mount" name="storage_target" defaultValue={initial?.storage?.target ?? '/opt/data'} required maxLength={255} disabled={disabled || runtimeLocked} /><FieldDescription>Container path only. Host paths and existing volume names cannot be selected.</FieldDescription></Field><Field><FieldLabel htmlFor="application-read-only"><Checkbox id="application-read-only" name="storage_read_only" defaultChecked={initial?.storage?.read_only ?? false} disabled={disabled || runtimeLocked} />Read-only storage</FieldLabel><FieldDescription>Stateful services and workers stop the old instance before starting a replacement. Failed deployments restore the previous instance after candidate cleanup. Rollback does not restore data.</FieldDescription></Field></> : null}
     </FieldGroup></AccordionContent></AccordionItem></Accordion>
-    <Field><FieldLabel htmlFor="application-environment">Environment variables</FieldLabel><Textarea id="application-environment" name="environment" rows={5} maxLength={16384} defaultValue={initial?.environment ?? ''} placeholder={'KEY=value\nANOTHER_KEY=value'} spellCheck={false} disabled={disabled} /><FieldDescription>One KEY=value per line. Values are encrypted. Use <code>{'${{project.KEY}}'}</code> or <code>{'${{environment.KEY}}'}</code> to reference shared runtime values. Shared references are resolved when you queue a deployment; shell expressions stay literal.</FieldDescription></Field>
+    <Field><FieldLabel htmlFor="application-environment">Environment variables</FieldLabel><RuntimeTextarea id="application-environment" name="environment" rows={5} maxLength={16384} defaultValue={initial?.environment ?? ''} placeholder={'KEY=value\nANOTHER_KEY=value'} spellCheck={false} disabled={disabled} /><FieldDescription>Runtime only. Enter one KEY=value per line. Values are encrypted. Use <code>{'${{project.KEY}}'}</code> or <code>{'${{environment.KEY}}'}</code> to reference shared runtime values. Shared references are resolved when you queue a deployment; shell expressions stay literal.</FieldDescription></Field>
   </FieldGroup>
 }
 export function configurationFrom(form: HTMLFormElement): Configuration {
   const data = new FormData(form)
-  let command: unknown
-  try { command = JSON.parse(String(data.get('command') ?? '[]')) } catch { throw new Error('Command arguments must be a JSON array of strings.') }
-  if (!Array.isArray(command) || command.some(value => typeof value !== 'string')) throw new Error('Command arguments must be a JSON array of strings.')
+  const command = parseCommand(String(data.get('command') ?? '[]'))
   return { readiness:readinessFrom(data), ...securityFrom(data), memory_mib: Number(data.get('memory_mib') ?? 512), cpus: Number(data.get('cpus') ?? 1), worker_mode: data.get('worker_mode') === 'on', command, storage: data.get('storage_enabled') === 'on' ? { target: String(data.get('storage_target') ?? ''), read_only: data.get('storage_read_only') === 'on' } : null, name: String(data.get('name') ?? ''), image: String(data.get('image') ?? ''), container_port: Number(data.get('container_port') ?? 80), environment: String(data.get('environment') ?? '') }
 }

@@ -264,3 +264,128 @@ test('running deployments keep fast history polling on Configuration', async ({ 
   const before = reads
   await expect.poll(() => reads, { timeout: 7000 }).toBeGreaterThan(before)
 })
+
+test('cancel delete releases the entire page even with interrupted exit animations', async ({page}) => {
+  const {writes} = await setup(page)
+  await page.goto('/projects/project')
+  await page.addStyleTag({content: '[data-state="closed"][data-slot^="dialog-"] { animation-play-state: paused !important }'})
+  const remove = page.getByRole('button', {name:'Delete alice-a-0 service'})
+  for (const escape of [false, true]) {
+    await remove.click()
+    const dialog = page.getByRole('dialog')
+    if (escape) await page.keyboard.press('Escape')
+    else await dialog.getByRole('button', {name:'Cancel'}).click()
+    await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(0, {timeout:2000})
+    await expect(remove).toBeFocused()
+  }
+  await page.getByRole('button',{name:'Create Service'}).click()
+  await expect(page.getByRole('menuitem',{name:'Database'})).toBeVisible()
+  expect(writes).toEqual([])
+})
+
+test('failed database creation keeps the draft and surfaces the error at the submit button', async ({page}) => {
+  await setup(page)
+  await page.setViewportSize({width:390,height:650})
+  let attempts=0
+  await page.route('**/environments/*/services', route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    attempts++
+    if (attempts === 2) return route.fulfill({status:204})
+    return route.fulfill({status:409,json:{error:'Database quota exceeded'}})
+  })
+  await page.goto('/projects/project')
+  await page.getByRole('button',{name:'Create Service'}).click()
+  await page.getByRole('menuitem',{name:'Database'}).click()
+  const dialog=page.getByRole('dialog')
+  const name=dialog.getByLabel('Service name',{exact:true})
+  await name.fill('qa')
+  await dialog.getByRole('button',{name:'Create Database'}).click()
+  await expect(dialog.getByText('Database quota exceeded')).toBeInViewport({timeout:3000})
+  await expect(name).toHaveValue('qa')
+  expect(attempts).toBe(1)
+  await name.press('Enter')
+  await expect(dialog.getByText(/Creation could not be confirmed/)).toBeInViewport()
+  await expect(name).toHaveValue('qa')
+  expect(attempts).toBe(2)
+})
+
+test('invalid command expands Advanced, focuses the field and keeps environment separate', async ({page}) => {
+  const {writes}=await setup(page)
+  await page.goto('/projects/project')
+  await page.getByRole('button',{name:'Create Service'}).click()
+  await page.getByRole('menuitem',{name:'Application',exact:true}).click()
+  const dialog=page.getByRole('dialog')
+  await dialog.getByLabel('Application name').fill('qa')
+  const advanced=dialog.getByRole('button',{name:'Advanced runtime settings'})
+  await advanced.click()
+  const command=dialog.getByLabel('Command arguments',{exact:true})
+  await command.fill('URL=test')
+  await advanced.click()
+  await dialog.getByRole('button',{name:'Create Application'}).click()
+  await expect(command).toBeFocused({timeout:3000})
+  await expect(command).toHaveAttribute('aria-invalid','true')
+  await expect(dialog.getByText('Command arguments must be a JSON array of strings.')).toBeInViewport()
+  expect(writes).toEqual([])
+  await command.fill('[]')
+  await expect(command).not.toHaveAttribute('aria-invalid','true')
+  const environment = dialog.getByLabel('Environment variables', {exact:true})
+  await environment.fill('INVALID')
+  await dialog.getByRole('button',{name:'Create Application'}).click()
+  await expect(environment).toBeFocused()
+  await expect(environment).toHaveAttribute('aria-invalid','true')
+  await environment.fill('KEY=value')
+  await expect(environment).not.toHaveAttribute('aria-invalid','true')
+  expect(writes).toEqual([])
+})
+
+test('connection details stay in view across runtime polling and clear on close', async ({page}) => {
+  await setup(page)
+  await page.route('**/api/v1/services/service', route => route.fulfill({json:{
+    id:'service', project_id:'project', environment_id:prod, kind:'database', database_engine:'postgres',
+    name:'QA database', image:'postgres', deployed:true, created_at:'2026-12-09T00:00:00Z'
+  }}))
+  await page.route('**/services/service/configuration', route => route.fulfill({json:{connection_uri:'postgresql://fixture'}}))
+  await page.setViewportSize({width:390,height:650})
+  await page.goto('/projects/project/services/service')
+  const trigger = page.getByRole('button',{name:'Connection details'})
+  await trigger.press('Enter')
+  const url=page.getByLabel('Connection URL',{exact:true})
+  await expect(url).toBeInViewport({timeout:3000})
+  await page.waitForResponse(r=>r.url().endsWith('/services/service/runtime'))
+  await expect(url).toHaveAttribute('type','password')
+  await page.keyboard.press('Escape')
+  await expect(url).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+})
+
+test('database creation waits for acknowledgement and reveals the service under active filters', async ({page}) => {
+  await setup(page)
+  const service = {id:'database', kind:'database', database_engine:'postgres', name:'PostgreSQL QA',
+    environment_id:prod, project_id:'project', image:'postgres', created_at:'2026-12-09T00:00:00Z'}
+  let created = false
+  let attempts = 0
+  let release!: () => void
+  const pending = new Promise<void>(done => { release = done })
+  await page.route('**/environments/*/services', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({json:created ? [service] : []})
+    attempts++
+    await pending
+    created = true
+    await route.fulfill({status:201,json:service})
+  })
+  await page.goto('/projects/project?q=unrelated&type=application')
+  await expect(page.getByLabel('Filter services')).toHaveValue('unrelated')
+  await page.getByRole('button',{name:'Create Service'}).click()
+  await page.getByRole('menuitem',{name:'Database'}).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Service name',{exact:true}).fill(service.name)
+  try {
+    await dialog.getByRole('button',{name:'Create Database'}).click()
+    await expect(dialog.getByRole('button',{name:'Creating…'})).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeVisible()
+  } finally { release() }
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('link',{name:service.name,exact:true})).toBeVisible()
+  expect(attempts).toBe(1)
+})
