@@ -22,7 +22,7 @@ async function setup(page:Page){
    '/projects/project/environments':{project_name:'Project',environments:[{id:'env',name:'production'}]},
    '/services/service':service,'/services/service/access':{permission:'developer',can_develop:true},'/services/service/runtime':{state:'not_deployed'},'/services/service/deployments':[{id:'deploy',image:'nginx:alpine',status:'failed',logs:'',created_at:'2026-12-10T00:00:00Z',scan_status:'blocked'}],
   }
-  const value=path==='/services/service/deployments/deploy/scan'?{status:'blocked',summary:{scanner:'Trivy',image_id:'image-'+marker,counts:{HIGH:1},total:1,shown:1,fixable_high_critical:1,unfixed_high_critical:0},findings:[{id:'CVE-'+marker,severity:'HIGH',package:'lib',installed:'1',fixed:'2',secret_key:'PRIVATE-never-cached'}],error:null,started_at:null,finished_at:null}:data[path]??{}
+  const value=path==='/services/service/deployments/deploy/scan'?{can_override:state.role==='owner',status:'blocked',summary:{scanner:'Trivy',image_id:'image-'+marker,counts:{HIGH:1},total:1,shown:1,fixable_high_critical:1,unfixed_high_critical:0},findings:[{id:'CVE-'+marker,severity:'HIGH',package:'lib',installed:'1',fixed:'2',secret_key:'PRIVATE-never-cached'}],error:null,started_at:null,finished_at:null}:data[path]??{}
   if(gates.has(path))await gates.get(path)
   if(state.fail===path)return route.fulfill({status:state.code,json:{error:'Telemetry read unavailable'}}).catch(()=>{})
   return route.fulfill({json:value}).catch(()=>{})
@@ -107,4 +107,24 @@ test('inline report loads on demand, refreshes and hides findings on denial', as
   await expect(report).not.toContainText('CVE-alice')
   await page.getByRole('button',{name:'Hide report'}).click()
   await expect(report).toHaveCount(0)
+})
+
+test('approval draft disappears when scan authorization changes', async ({ page }) => {
+  const f = await setup(page)
+  await page.goto(detail+'?tab=deployments')
+  await page.getByRole('button',{name:'Show report'}).click()
+  const retry = page.getByRole('button',{name:'Deploy anyway'})
+  await retry.click()
+  const password = page.getByLabel('Current password')
+  await password.fill('temporary draft')
+  f.state.role = 'member'
+  const reload = page.getByRole('button',{name:'Refresh scan'})
+  await reload.click()
+  await expect(password).toHaveCount(0)
+  await expect(retry).toHaveCount(0)
+  f.state.role = 'owner'
+  await reload.click()
+  await retry.click()
+  await expect(password).toHaveValue('')
+  expect(f.writes).toEqual([])
 })

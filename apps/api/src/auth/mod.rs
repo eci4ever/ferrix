@@ -9,6 +9,7 @@ mod organizations;
 pub(crate) mod permissions;
 mod platform_organization;
 pub(crate) mod platform_settings;
+mod scan_allowlist;
 pub(crate) mod scan_policy;
 mod security;
 pub(crate) mod sessions;
@@ -28,6 +29,14 @@ use sha2::{Digest, Sha256};
 
 pub fn routes(state: AppState) -> Router<AppState> {
     Router::new()
+        .route(
+            "/organizations/scan-allowlist",
+            get(scan_allowlist::list).post(scan_allowlist::change),
+        )
+        .route(
+            "/admin/organizations/{id}/scan-allowlist",
+            get(scan_allowlist::platform_list).post(scan_allowlist::platform_change),
+        )
         .route("/organizations/scan-policy", post(scan_policy::update))
         .route(
             "/admin/organizations/{id}/scan-policy",
@@ -259,4 +268,11 @@ pub(crate) async fn audit_git_provider(
     target: uuid::Uuid,
 ) -> Result<(), ApiError> {
     log_target(tx, id.user_id, id.organization_id, action, target).await
+}
+
+pub(crate) async fn authorize_scan_override(
+    conn: &mut sqlx::PgConnection,
+    id: &Identity,
+) -> Result<(), ApiError> {
+    management::authorize(conn, id, "manager").await.map(|_| ())
 }

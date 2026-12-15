@@ -71,6 +71,7 @@ fn text(value: &Value, key: &str) -> String {
         .collect()
 }
 fn report(
+    exceptions: &scan_override::Exceptions,
     policy: ScanPolicy,
     value: Value,
     image: &str,
@@ -134,6 +135,7 @@ fn report(
     });
     let mut counts = BTreeMap::<String, usize>::new();
     let mut findings = Vec::new();
+    let mut excepted = 0usize;
     let mut blocking = 0usize;
     let mut fixable = 0usize;
     let mut unfixed_high = 0usize;
@@ -155,7 +157,27 @@ fn report(
             if total > 10000 {
                 return Err("Scanner finding count exceeds its safety limit.".into());
             }
-            let blocks = !fixed.is_empty() && policy.blocks_fixed(severity);
+            let mut finding = json!({"severity":severity,"package":text(issue,"PkgName"),"id":text(issue,"VulnerabilityID"),"installed":text(issue,"InstalledVersion"),"fixed":fixed});
+            let mut blocks = !fixed.is_empty() && policy.blocks_fixed(severity);
+            // Never approve a match based on a shortened or sanitized identity.
+            if blocks
+                && [
+                    ("id", "VulnerabilityID"),
+                    ("package", "PkgName"),
+                    ("installed", "InstalledVersion"),
+                    ("fixed", "FixedVersion"),
+                ]
+                .iter()
+                .any(|(field, raw)| finding[*field] != issue[*raw] || finding[*field] == "")
+            {
+                finding["incomplete"] = json!(true);
+            }
+            if blocks && let Some(reason) = exceptions.exception(&finding) {
+                blocks = false;
+                excepted += 1;
+                finding["exception"] = json!(reason);
+            }
+            finding["blocking"] = json!(blocks);
             if blocks {
                 blocking += 1;
             }
@@ -166,7 +188,7 @@ fn report(
                     fixable += 1;
                 }
             }
-            findings.push(json!({"blocking":blocks,"severity":severity,"package":text(issue,"PkgName"),"id":text(issue,"VulnerabilityID"),"installed":text(issue,"InstalledVersion"),"fixed":fixed}));
+            findings.push(finding);
         }
     }
     findings.sort_by_key(|v| match v["severity"].as_str() {
@@ -181,7 +203,7 @@ fn report(
         findings.sort_by_key(|v| v["blocking"] != true);
         findings.truncate(200);
     }
-    let summary = json!({"scan_policy":policy,"blocking_count":blocking,"image_id":image,"scanner":"Trivy 0.77.0","inventory_detected":inventory_detected,"config_id":value["Metadata"]["ImageID"],"counts":counts,"total":total,"fixable_high_critical":fixable,"unfixed_high_critical":unfixed_high,"shown":findings.len()});
+    let summary = json!({"exception_count":excepted,"override_of":exceptions.source(),"scan_policy":policy,"blocking_count":blocking,"image_id":image,"scanner":"Trivy 0.77.0","inventory_detected":inventory_detected,"config_id":value["Metadata"]["ImageID"],"counts":counts,"total":total,"fixable_high_critical":fixable,"unfixed_high_critical":unfixed_high,"shown":findings.len()});
     Ok((summary, json!(findings), blocking > 0))
 }
 async fn command(state: &AppState, container: &str, args: Vec<&str>) -> Result<(), String> {
@@ -562,8 +584,7 @@ pub(super) async fn scan(
     )
     .await
     .map_err(|_| failure())
-    .and_then(|r| r)
-    .and_then(|v| report(policy, v, image, Some(inspected)));
+    .and_then(|r| r);
     // On ordinary errors, clean up immediately. Worker recovery handles cancellation/crash.
     let cleanup = tokio::time::timeout(
         Duration::from_secs(15),
@@ -573,8 +594,15 @@ pub(super) async fn scan(
     if !matches!(cleanup, Ok(Ok(()))) {
         return Err("Scanner cleanup is pending. Retry after Docker recovery; previous deployment is preserved.".into());
     }
+    let result = match result {
+        Ok(value) => scan_override::resolve(conn, job, image)
+            .await
+            .and_then(|exceptions| report(&exceptions, policy, value, image, Some(inspected))),
+        Err(error) => Err(error),
+    };
     match result {
         Ok((summary, findings, blocked)) => {
+            let excepted = summary["exception_count"].as_u64().unwrap_or(0);
             sqlx::query("UPDATE deployments SET scan_status=$2,scan_summary=$3,scan_report=$4,scan_finished_at=now(),scan_error=NULL WHERE id=$1 AND status='running'").bind(job.id).bind(if blocked{"blocked"}else{"passed"}).bind(summary).bind(findings).execute(&mut *conn).await.map_err(|_|failure())?;
             if blocked {
                 Err(format!(
@@ -586,7 +614,7 @@ pub(super) async fn scan(
                     conn,
                     job.id,
                     &format!(
-                        "Image scan passed: no fixable {} findings.",
+                        "Image scan passed: no remaining fixable {} blockers. Exceptions applied: {excepted}.",
                         policy.threshold()
                     ),
                 )
@@ -727,7 +755,16 @@ pub(super) async fn details(
     Path((service, deployment)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>, ApiError> {
     app_access(&state, &id, service).await?;
-    let value:Value=sqlx::query_scalar("SELECT jsonb_build_object('status',scan_status,'summary',scan_summary,'findings',scan_report,'error',scan_error,'started_at',scan_started_at,'finished_at',scan_finished_at) FROM deployments WHERE id=$1 AND application_id=$2").bind(deployment).bind(service).fetch_optional(&state.pool).await?.ok_or_else(missing)?;
+    let mut value:Value=sqlx::query_scalar("SELECT jsonb_build_object('status',scan_status,'summary',scan_summary,'findings',scan_report,'error',scan_error,'started_at',scan_started_at,'finished_at',scan_finished_at) FROM deployments WHERE id=$1 AND application_id=$2").bind(deployment).bind(service).fetch_optional(&state.pool).await?.ok_or_else(missing)?;
+    if crate::auth::permissions::manager(&id)
+        && value["status"] == "blocked"
+        && scan_override::eligible_report(&value)
+    {
+        value["can_override"] = json!(
+            scan_override::available(&mut *state.pool.acquire().await?, service, deployment)
+                .await?
+        );
+    }
     Ok(Json(value))
 }
 #[cfg(test)]
@@ -748,6 +785,7 @@ mod tests {
         };
         let mut value = json!({"SchemaVersion":2,"ArtifactType":"container_image","Metadata":{"ImageID":format!("sha256:{}","a".repeat(64)),"DiffIDs":["sha256:layer"],"ImageConfig":{"architecture":"arm64","os":"linux","config":{}}},"Results":[]});
         let (summary, _, blocked) = report(
+            &Default::default(),
             ScanPolicy::Recommended,
             value.clone(),
             "sha256:index",
@@ -759,6 +797,7 @@ mod tests {
         value["Metadata"]["ImageConfig"]["config"]["User"] = json!("1000");
         assert!(
             report(
+                &Default::default(),
                 ScanPolicy::Recommended,
                 value.clone(),
                 "sha256:index",
@@ -768,14 +807,29 @@ mod tests {
         );
         value["Metadata"]["ImageConfig"]["config"] = json!({});
         value["Metadata"]["DiffIDs"] = json!(["sha256:other"]);
-        assert!(report(ScanPolicy::Recommended, value, "sha256:index", Some(&image)).is_err());
+        assert!(
+            report(
+                &Default::default(),
+                ScanPolicy::Recommended,
+                value,
+                "sha256:index",
+                Some(&image)
+            )
+            .is_err()
+        );
     }
     #[test]
     fn sanitizes_and_bounds_reports_without_losing_blocking_counts() {
         let issues: Vec<_> = (0..250).map(|index| json!({"Severity":if index==249 {"CRITICAL"} else {"LOW"},"FixedVersion":"2","PkgName":format!("{}\n", "x".repeat(300)),"VulnerabilityID":format!("CVE-{index}")})).collect();
         let value = json!({"SchemaVersion":2,"ArtifactType":"container_image","Metadata":{"ImageID":"sha256:test"},"Results":[{"Vulnerabilities":issues}]});
-        let (summary, findings, blocked) =
-            report(ScanPolicy::Recommended, value, "sha256:test", None).unwrap();
+        let (summary, findings, blocked) = report(
+            &Default::default(),
+            ScanPolicy::Recommended,
+            value,
+            "sha256:test",
+            None,
+        )
+        .unwrap();
         assert!(blocked);
         assert_eq!(summary["total"], 250);
         assert_eq!(summary["shown"], 200);
@@ -784,15 +838,22 @@ mod tests {
         assert!(!findings[0]["package"].as_str().unwrap().contains('\n'));
         let unfixed = json!({"SchemaVersion":2,"ArtifactType":"container_image","Metadata":{"ImageID":"sha256:test"},"Results":[{"Vulnerabilities":[{"Severity":"CRITICAL","FixedVersion":""}]}]});
         assert!(
-            !report(ScanPolicy::Recommended, unfixed, "sha256:test", None)
-                .unwrap()
-                .2
+            !report(
+                &Default::default(),
+                ScanPolicy::Recommended,
+                unfixed,
+                "sha256:test",
+                None
+            )
+            .unwrap()
+            .2
         );
     }
     #[test]
     fn validates_identity_and_blocks_only_fixable_severe_findings() {
         let fixture = json!({"SchemaVersion":2,"ArtifactType":"container_image","Metadata":{"ImageID":"sha256:test"},"Results":[{"Vulnerabilities":[{"Severity":"HIGH","FixedVersion":"2","VulnerabilityID":"CVE-test","PkgName":"pkg"},{"Severity":"CRITICAL"},{"Severity":"LOW","FixedVersion":"3"}]}]});
         let (summary, findings, blocked) = report(
+            &Default::default(),
             ScanPolicy::Recommended,
             fixture.clone(),
             "sha256:test",
@@ -803,8 +864,26 @@ mod tests {
         assert_eq!(summary["fixable_high_critical"], 1);
         assert_eq!(summary["unfixed_high_critical"], 1);
         assert_eq!(findings[0]["severity"], "CRITICAL");
-        assert!(report(ScanPolicy::Recommended, fixture, "sha256:other", None).is_err());
-        assert!(report(ScanPolicy::Recommended, json!({}), "sha256:test", None).is_err());
+        assert!(
+            report(
+                &Default::default(),
+                ScanPolicy::Recommended,
+                fixture,
+                "sha256:other",
+                None
+            )
+            .is_err()
+        );
+        assert!(
+            report(
+                &Default::default(),
+                ScanPolicy::Recommended,
+                json!({}),
+                "sha256:test",
+                None
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -820,8 +899,14 @@ mod tests {
             (ScanPolicy::Recommended, 2),
             (ScanPolicy::CriticalOnly, 1),
         ] {
-            let (summary, _, blocked) =
-                report(policy, fixture.clone(), "sha256:test", None).unwrap();
+            let (summary, _, blocked) = report(
+                &Default::default(),
+                policy,
+                fixture.clone(),
+                "sha256:test",
+                None,
+            )
+            .unwrap();
             assert!(blocked);
             assert_eq!(summary["blocking_count"], count);
             assert_eq!(summary["scan_policy"], json!(policy));
@@ -830,7 +915,9 @@ mod tests {
             high["Results"][0]["Vulnerabilities"] =
                 json!([{"Severity":"HIGH","FixedVersion":"2"},{"Severity":"CRITICAL"}]);
             assert_eq!(
-                report(policy, high, "sha256:test", None).unwrap().2,
+                report(&Default::default(), policy, high, "sha256:test", None)
+                    .unwrap()
+                    .2,
                 policy != ScanPolicy::CriticalOnly
             );
         }

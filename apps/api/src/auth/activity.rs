@@ -60,7 +60,7 @@ pub(super) async fn list(
     let result: Value=sqlx::query_scalar(r#"WITH visible AS (
       SELECT aa.id,aa.actor_id AS user_id,COALESCE(aa.actor_name,'Deleted or unknown user') AS user_name,
       aa.organization_ref AS organization_id,COALESCE(aa.organization_name,'Deleted or unknown organization') AS organization_name,
-      aa.action,aa.outcome,aa.target_id,aa.created_at,
+      aa.action,aa.outcome,aa.target_id,aa.created_at,CASE WHEN $3 OR $7 THEN aa.scan_exception END AS scan_exception,
       a.id AS service_id,a.name AS service_name,p.id AS project_id,p.name AS project_name,e.name AS environment_name,
       d.id AS deployment_id,d.trigger_kind,d.trigger_sender,d.requested_by_key_name AS api_key_name,
       d.source_repository,d.source_branch,d.git_commit,d.image,d.source_archive_sha256,d.rollback_of

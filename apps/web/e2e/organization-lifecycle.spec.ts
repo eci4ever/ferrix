@@ -112,14 +112,17 @@ for (const role of ['owner','admin','member']) test(`Scan Policy controls for ${
   if (role === 'member') {
     await expect(page.getByRole('tab', { name: 'General' })).toBeVisible()
     await expect(page.getByRole('tab', { name: 'Security' })).toHaveCount(0)
+    await expect(page.getByLabel('CVE ID')).toHaveCount(0)
     await expect(select).toHaveCount(0)
     return
   }
   await expect(select).toHaveValue('recommended')
+  await page.getByLabel('CVE ID').fill('CVE-2026-1234')
   await select.selectOption('critical_only')
   await expect(page.getByText(/Critical Only allows/)).toBeVisible()
   await page.getByRole('button', {name:'Refresh workspace'}).click()
   await expect(page.getByRole('button', {name:'Refresh workspace'})).toBeEnabled()
+  await expect(page.getByLabel('CVE ID')).toHaveValue('CVE-2026-1234')
   await expect(select).toHaveValue('critical_only')
   await select.selectOption('strict')
   await page.getByRole('button',{name:'Save scan policy'}).click()
