@@ -349,7 +349,28 @@ async fn route(State(state): State<AppState>, headers: HeaderMap) -> Result<Resp
     let upstream;
     let kind = if let Some(Resource::Application(id)) = resolve_resource(&state, &host).await? {
         let row:Option<(String,i32)>=sqlx::query_as("SELECT a.active_container_id,d.container_port FROM applications a JOIN deployments d ON d.id=a.active_deployment_id AND d.application_id=a.id WHERE a.id=$1 AND a.service_kind='application' AND a.traffic_enabled AND a.active_container_id IS NOT NULL AND NOT d.worker_mode").bind(id).fetch_optional(&state.pool).await?;
-        let (container, port) = row.ok_or_else(missing)?;
+        let Some((container, port)) = row else {
+            if let Some(label) = state.gateway.automatic_label(&host) {
+                let pending: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM applications WHERE id=$1
+                     AND (automatic_domain_label=$2 OR $3) AND service_kind='application'
+                     AND traffic_enabled AND NOT worker_mode AND active_deployment_id IS NULL
+                     AND active_container_id IS NULL)",
+                )
+                .bind(id)
+                .bind(label)
+                .bind(state.gateway.resource(&host).is_some())
+                .fetch_one(&state.pool)
+                .await?;
+                if pending {
+                    return Ok((StatusCode::NOT_FOUND, [
+                        (header::CACHE_CONTROL,"no-store"),
+                        (header::CONTENT_SECURITY_POLICY,"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"),
+                    ], axum::response::Html(include_str!("undeployed.html"))).into_response());
+                }
+            }
+            return Err(missing());
+        };
         let info = crate::deployments::inspect_gateway_container(&state, id, &container).await?;
         if info.state.and_then(|s| s.running) != Some(true) {
             return Err(unavailable());
@@ -527,4 +548,50 @@ mod live_settings_tests {
         config.network = "other/network".into();
         assert!(config.build().is_err());
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires FERRIX_TEST_DATABASE_URL"]
+async fn pending_automatic_domain_returns_html_only_for_known_services() {
+    let f = crate::deployments::test_support::Fixture::new().await;
+    let mut state = f.state.clone();
+    state.gateway = GatewayConfig::private_fixture().into();
+    let label: String =
+        sqlx::query_scalar("SELECT automatic_domain_label FROM applications WHERE id=$1")
+            .bind(f.service)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    for (host, pending) in [
+        (format!("{label}.home.arpa"), true),
+        (format!("app-{}.home.arpa", f.service.simple()), true),
+        ("unknown.home.arpa".to_string(), false),
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, host.parse().unwrap());
+        let response = route(State(state.clone()), headers)
+            .await
+            .unwrap_or_else(IntoResponse::into_response);
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("text/html"),
+            pending
+        );
+        if pending {
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            let body = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            assert!(
+                std::str::from_utf8(&body)
+                    .unwrap()
+                    .contains("This service is not deployed yet.")
+            );
+        }
+    }
+    f.finish().await;
 }

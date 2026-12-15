@@ -19,7 +19,7 @@ async function setup(page:Page){
   }
   if(path==='/auth/session'&&!state.signedIn)return route.fulfill({status:401,json:{error:'Signed out'}})
   reads.push(path+u.search)
-  const source={mode:state.mode,repository:state.repository,branch:state.branch,context:'.',dockerfile:'Dockerfile',token_saved:state.tokenSaved,connection_id:state.connection,github_app_manage:state.manager,auto_deploy:false,webhook_configured:state.webhook,webhook_url:'https://ferrix.example/api/v1/webhooks/github/service',pending:false,last_received_at:null,last_message:marker,...(state.mode==='upload'?{upload_id:'upload',sha256:'digest',preview:{files:['private-source.php'],excluded:['.env'],file_count:1,expanded_bytes:200,truncated:false}}:{})}
+  const source={mode:state.mode,repository:state.repository,branch:state.branch,context:'.',dockerfile:'Dockerfile',build_args:'VITE_BRANCH='+state.branch,token_saved:state.tokenSaved,connection_id:state.connection,github_app_manage:state.manager,auto_deploy:false,webhook_configured:state.webhook,webhook_url:'https://ferrix.example/api/v1/webhooks/github/service',pending:false,last_received_at:null,last_message:marker,...(state.mode==='upload'?{upload_id:'upload',sha256:'digest',preview:{files:['private-source.php'],excluded:['.env'],file_count:1,expanded_bytes:200,truncated:false}}:{})}
   const data:Record<string,unknown>={
    '/auth/session':{user_id:state.user,session_id:state.user+'-session',name:state.user,organization_id:state.org,organization_name:`Organization ${state.org}`,role:state.role,system_role:'user'},
    '/auth/setup':{setup_required:false},'/auth/organizations':['a','b'].map(id=>({id,name:`Organization ${id}`,role:state.role})),
@@ -47,12 +47,16 @@ test('Source Refresh updates pristine metadata, awaits reads and preserves manua
  await expect(page.getByLabel('Branch',{exact:true})).toHaveValue('main')
  f.state.branch='server-branch';await page.getByRole('button',{name:'Refresh workspace',exact:true}).click()
  await expect(page.getByLabel('Branch',{exact:true})).toHaveValue('server-branch')
+ const args=page.getByLabel('Build Arguments',{exact:true})
+ await expect(args).toHaveValue('VITE_BRANCH=server-branch')
+ await args.fill('VITE_BRANCH=draft')
  await page.getByLabel('Branch',{exact:true}).fill('local-draft')
  await page.getByRole('checkbox',{name:'Replace saved GitHub token',exact:true}).check()
  await page.getByLabel('GitHub token (optional for public repositories)',{exact:true}).fill('PRIVATE-local-token')
  const release=f.delay('/services/service/source');f.state.branch='another-server-branch'
  await page.getByRole('button',{name:'Refresh workspace',exact:true}).click();await expect(page.getByRole('button',{name:'Refresh workspace',exact:true})).toBeDisabled();release()
  await expect(page.getByRole('button',{name:'Refresh workspace',exact:true})).toBeEnabled()
+ await expect(args).toHaveValue('VITE_BRANCH=draft')
  await expect(page.getByLabel('Branch',{exact:true})).toHaveValue('local-draft')
  await expect(page.getByLabel('GitHub token (optional for public repositories)',{exact:true})).toHaveValue('PRIVATE-local-token')
  expect(f.writes).toHaveLength(0)

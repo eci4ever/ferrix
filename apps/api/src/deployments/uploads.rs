@@ -357,6 +357,7 @@ pub(super) async fn build_image(
         branch: String::new(),
         context,
         dockerfile,
+        build_args: String::new(),
         token: None,
     };
     github::build::build_prepared(state, conn, job, &source, &sha, prepared.archive).await

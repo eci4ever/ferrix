@@ -103,7 +103,7 @@ async fn github_app_onboarding_tokens_and_session_bound_state() {
   let saved=f.request("GET",&format!("/api/v1/services/{}/source",f.service),Value::Null).await.body;
   assert_eq!(saved["connection_id"],conn.to_string());assert_eq!(saved["token_saved"],false);assert_eq!(saved["webhook_configured"],true);
   assert!(!saved.to_string().contains("temporary-installation-token"));
-  let source=Source{repository:"owner/repository".into(),branch:"main".into(),context:".".into(),dockerfile:"Dockerfile".into(),token:None,connection_id:Some(conn)};
+  let source=Source{build_args:String::new(),repository:"owner/repository".into(),branch:"main".into(),context:".".into(),dockerfile:"Dockerfile".into(),token:None,connection_id:Some(conn)};
   let transient=authorize_source_with_api(&f.state,f.service,source.clone(),&api).await.unwrap();assert_eq!(transient.token.as_deref(),Some("temporary-installation-token"));assert!(source.token.is_none());
   assert!(token(&api,&f.state,&row,Some("other/repository")).await.is_err());
   let request=requests.lock().unwrap().iter().find(|(_,p,b)|p.ends_with("access_tokens") && b["repositories"].is_array()).cloned().unwrap();
@@ -142,7 +142,7 @@ async fn github_app_webhook_signature_installation_replay_and_queue() {
     let result=AssertUnwindSafe(async {
   let conn=Uuid::new_v4();let credentials=Credentials{app_id:15,private_key:KEY.into(),webhook_secret:SECRET.into()};
   sqlx::query("INSERT INTO github_app_connections(id,organization_id,app_id,slug,installation_id,credentials_cipher) VALUES($1,$2,15,'ferrix-fixture',42,$3)").bind(conn).bind(f.org).bind(seal(&f.state,conn,"app-credentials",&credentials).unwrap()).execute(&f.state.pool).await.unwrap();
-  let source=Source{repository:"owner/repository".into(),branch:"main".into(),context:".".into(),dockerfile:"Dockerfile".into(),token:None,connection_id:Some(conn)};
+  let source=Source{build_args:String::new(),repository:"owner/repository".into(),branch:"main".into(),context:".".into(),dockerfile:"Dockerfile".into(),token:None,connection_id:Some(conn)};
   sqlx::query("INSERT INTO application_git_sources(application_id,repository,branch,config_cipher,revision,auto_deploy,configured_by,connection_id) VALUES($1,'owner/repository','main',$2,$3,true,$4,$5)").bind(f.service).bind(seal(&f.state,f.service,"source",&source).unwrap()).bind(Uuid::new_v4()).bind(f.user).bind(conn).execute(&f.state.pool).await.unwrap();
   let path=format!("/api/v1/webhooks/github-app/{conn}");let delivery=Uuid::new_v4();
   let mut body=json!({"installation":{"id":42},"ref":"refs/heads/main","after":"a".repeat(40),"repository":{"full_name":"owner/repository"},"sender":{"login":"fixture"}});

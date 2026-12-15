@@ -417,6 +417,7 @@ pub(in crate::deployments) async fn build_prepared(
     ]);
     let options = BuildImageOptionsBuilder::default()
         .dockerfile(&source.dockerfile)
+        .buildargs(&parse_build_args(&source.build_args)?)
         .t(&tag)
         .rm(true)
         .forcerm(true)
@@ -513,6 +514,7 @@ mod tests {
             branch: "main".into(),
             dockerfile: "Dockerfile".into(),
             context: ".".into(),
+            build_args: String::new(),
             token: Some("ghp_not_in_build_context".into()),
         }
     }
@@ -559,11 +561,12 @@ mod tests {
     async fn dockerfile_build_respects_ignore_and_activates_an_immutable_image() {
         let f = Fixture::new().await;
         let result=AssertUnwindSafe(async{
-   let config=json!({"mode":"github","repository":"owner/repository","branch":"main","dockerfile":"Dockerfile","context":".","auto_deploy":false});assert_eq!(f.request("POST",&format!("/api/v1/services/{}/source",f.service),config).await.status,StatusCode::NO_CONTENT);
+   let config=json!({"mode":"github","repository":"owner/repository","branch":"main","dockerfile":"Dockerfile","context":".","build_args":"VITE_API_URL=https://example.com/?a=b","auto_deploy":false});assert_eq!(f.request("POST",&format!("/api/v1/services/{}/source",f.service),config).await.status,StatusCode::NO_CONTENT);
    let queued=f.request("POST",&format!("/api/v1/services/{}/deploy",f.service),json!({})).await;let id=Uuid::parse_str(queued.body["id"].as_str().unwrap()).unwrap();sqlx::query("UPDATE deployments SET status='running',git_commit=repeat('a',40) WHERE id=$1").bind(id).execute(&f.state.pool).await.unwrap();
    let mut job:worker::Job=sqlx::query_as("SELECT d.id,d.application_id,d.image,d.pinned_image_id,d.source_cipher,d.container_port,d.env_cipher,d.service_kind,d.service_cipher,p.organization_id,p.id AS project_id,e.id AS environment_id FROM deployments d JOIN applications a ON a.id=d.application_id JOIN environments e ON e.id=a.environment_id JOIN projects p ON p.id=e.project_id WHERE d.id=$1").bind(id).fetch_one(&f.state.pool).await.unwrap();
-   let archive=context_archive(&source(),fixture(&[("Dockerfile","FROM nginx:alpine\nCOPY . /usr/share/nginx/html/\nRUN test ! -e /usr/share/nginx/html/private.txt\n"),("index.html","Ferrix GitHub build fixture"),("private.txt","must-not-enter-image"),(".dockerignore","private.txt\n")])).unwrap();
-   let mut conn=f.state.pool.acquire().await.unwrap();let result=tokio::time::timeout(Duration::from_secs(180),build_prepared(&f.state,&mut conn,&job,&source(),&"a".repeat(40),archive)).await.unwrap();if result.is_err(){let logs:String=sqlx::query_scalar("SELECT logs FROM deployments WHERE id=$1").bind(id).fetch_one(&f.state.pool).await.unwrap();panic!("BuildKit fixture failed: {logs}")};let image=result.unwrap();job.pinned_image_id=image.id;worker::execute(&f.state,&mut conn,&job).await.unwrap();
+   let saved:Source=open(&f.state,f.service,"source",job.source_cipher.as_deref().unwrap()).unwrap();
+   let archive=context_archive(&saved,fixture(&[("Dockerfile","FROM nginx:alpine\nARG VITE_API_URL\nRUN test \"$VITE_API_URL\" = https://example.com/?a=b\nCOPY . /usr/share/nginx/html/\nRUN test ! -e /usr/share/nginx/html/private.txt\n"),("index.html","Ferrix GitHub build fixture"),("private.txt","must-not-enter-image"),(".dockerignore","private.txt\n")])).unwrap();
+   let mut conn=f.state.pool.acquire().await.unwrap();let result=tokio::time::timeout(Duration::from_secs(180),build_prepared(&f.state,&mut conn,&job,&saved,&"a".repeat(40),archive)).await.unwrap();if result.is_err(){let logs:String=sqlx::query_scalar("SELECT logs FROM deployments WHERE id=$1").bind(id).fetch_one(&f.state.pool).await.unwrap();panic!("BuildKit fixture failed: {logs}")};let image=result.unwrap();job.pinned_image_id=image.id;worker::execute(&f.state,&mut conn,&job).await.unwrap();
    let row:(Option<Uuid>,Option<i32>)=sqlx::query_as("SELECT active_deployment_id,host_port FROM applications WHERE id=$1").bind(f.service).fetch_one(&f.state.pool).await.unwrap();assert_eq!(row.0,Some(id));let text=reqwest::get(format!("http://127.0.0.1:{}",row.1.unwrap())).await.unwrap().text().await.unwrap();assert!(text.contains("Ferrix GitHub build fixture"));
    assert!(!f.request("GET",&format!("/api/v1/services/{}/deployments",f.service),Value::Null).await.body.to_string().contains("ghp_not_in_build_context"));
    let rollback=f.request("POST",&format!("/api/v1/services/{}/rollback",f.service),json!({"deployment_id":id})).await;assert_eq!(rollback.status,StatusCode::ACCEPTED);let rollback_id=Uuid::parse_str(rollback.body["id"].as_str().unwrap()).unwrap();
