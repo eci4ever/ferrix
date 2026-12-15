@@ -9,6 +9,7 @@ mod organizations;
 pub(crate) mod permissions;
 mod platform_organization;
 pub(crate) mod platform_settings;
+pub(crate) mod scan_policy;
 mod security;
 pub(crate) mod sessions;
 mod social;
@@ -27,6 +28,11 @@ use sha2::{Digest, Sha256};
 
 pub fn routes(state: AppState) -> Router<AppState> {
     Router::new()
+        .route("/organizations/scan-policy", post(scan_policy::update))
+        .route(
+            "/admin/organizations/{id}/scan-policy",
+            post(scan_policy::platform_update),
+        )
         .route("/ingress", get(platform_settings::ingress::get))
         .route("/platform-settings", get(platform_settings::get))
         .route(

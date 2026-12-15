@@ -213,3 +213,42 @@ Applications can also [build uploaded ZIP/tar source archives](source-uploads.md
 In Source, select GitHub repository and Use my Dockerfile. Enter public Build Arguments as one literal `KEY=value` per line (4096 bytes total). For example, set `VITE_API_URL=https://api.example.com` and declare `ARG VITE_API_URL` in the Dockerfile build stage before `RUN npm run build`. Save and deploy again. Clear the field and save to remove the arguments.
 
 Both GitHub App and manual GitHub builds snapshot these values when queued. Runtime Environment values are separate. Never put credentials here. Source editors can read the values and builds may expose them in logs, image history or client bundles.
+
+## Organization scan policy
+
+Owners and organization admins choose Organization → Overview → Security. Platform admins can also open the target organization in Platform → Organizations. Saving requires identity verification within the last 15 minutes. Activity records the actor, target organization and policy transition.
+
+| Policy | Fixable severities that block activation |
+| --- | --- |
+| Strict | MEDIUM, HIGH, CRITICAL |
+| Recommended (default) | HIGH, CRITICAL |
+| Critical Only | CRITICAL |
+
+The worker reads the organization policy once when a scan starts, including on rollback. Existing containers and past decisions are unchanged. Scanner errors always stop deployment. Findings without fixes remain visible. A successful scan does not prove an image is free of vulnerabilities.
+
+In Deployments, choose Show report under Image scan. Review the image ID, policy, blocking count, CVE, package and versions. Reports display up to 200 findings, prioritizing blocking entries when truncated. The decision uses all findings. Older reports use Recommended.
+
+### Example Bun and Vite build
+
+For an application that serves compiled web assets from `dist`, adapt these paths to your project. Use a supported, reviewed base image and update its digest regularly.
+
+```dockerfile
+FROM oven/bun:1-alpine AS build
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY . .
+RUN bun run build
+
+FROM oven/bun:1-alpine
+RUN apk upgrade --no-cache
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
+COPY --from=build /app/dist ./dist
+COPY server.ts ./
+USER bun
+CMD ["bun", "server.ts"]
+```
+
+Exclude secrets and local dependencies with `.dockerignore`. Upgrade vulnerable application packages in the lockfile separately. Rebuild and review the next report.

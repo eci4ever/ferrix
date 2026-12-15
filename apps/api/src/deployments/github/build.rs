@@ -572,7 +572,13 @@ mod tests {
    let rollback=f.request("POST",&format!("/api/v1/services/{}/rollback",f.service),json!({"deployment_id":id})).await;assert_eq!(rollback.status,StatusCode::ACCEPTED);let rollback_id=Uuid::parse_str(rollback.body["id"].as_str().unwrap()).unwrap();
    let metadata:(String,String,bool)=sqlx::query_as("SELECT git_commit,source_repository,source_cipher IS NULL FROM deployments WHERE id=$1").bind(rollback_id).fetch_one(&f.state.pool).await.unwrap();assert_eq!(metadata,("a".repeat(40),"owner/repository".into(),true));
    sqlx::query("UPDATE deployments SET status='running' WHERE id=$1").bind(rollback_id).execute(&f.state.pool).await.unwrap();
+   let policy=f.request("POST","/api/v1/auth/organizations/scan-policy",json!({"scan_policy":"strict"})).await;
+   assert_eq!(policy.status,StatusCode::NO_CONTENT);
    let rollback_job=worker::Job{id:rollback_id,source_cipher:None,..job};worker::execute(&f.state,&mut conn,&rollback_job).await.unwrap();
+   for (revision,expected) in [(id,"recommended"),(rollback_id,"strict")] {
+       let scan=f.request("GET",&format!("/api/v1/services/{}/deployments/{revision}/scan",f.service),Value::Null).await;
+       assert_eq!(scan.body["summary"]["scan_policy"],expected);
+   }
    assert_eq!(sqlx::query_scalar::<_,Option<Uuid>>("SELECT active_deployment_id FROM applications WHERE id=$1").bind(f.service).fetch_one(&f.state.pool).await.unwrap(),Some(rollback_id));
    drop(conn);
   }).catch_unwind().await;

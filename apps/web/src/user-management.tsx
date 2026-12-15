@@ -1,3 +1,4 @@
+import { OrganizationScanPolicy } from './scan-policy'
 import { WorkspaceQueryPage, useWorkspaceCache, useScopedWorkspaceQuery, useDebouncedWorkspaceQuery } from './workspace-queries'
 import { TableText } from '@/components/table-text'
 import { ContainerRegistries } from './container-registries'
@@ -137,7 +138,7 @@ function TeamContent({ identity, refresh, refreshVersion, url, view = 'all' }: {
   const defaultTab = view === 'team' ? 'members' : view === 'invitations' ? 'invitations' : 'general'
   const [localTab, setLocalTab] = useState(defaultTab)
   const requestedTab = url ? url.state.tab ?? defaultTab : localTab
-  const tab = !manager && requestedTab === 'invitations' ? 'members' : !manager && requestedTab === 'registries' ? 'general' : requestedTab
+  const tab = !manager && requestedTab === 'invitations' ? 'members' : !manager && ['registries', 'security'].includes(requestedTab) ? 'general' : requestedTab
   const setTab = url?.onTabChange ?? setLocalTab
   const [version, setVersion] = useState(0)
   const profileQuery = useScopedWorkspaceQuery<OrgProfile>(['organization-profile'], '/auth/organizations/current')
@@ -172,6 +173,7 @@ function TeamContent({ identity, refresh, refreshVersion, url, view = 'all' }: {
           {view !== 'team' && view !== 'invitations' ? <TabsTrigger value="general" className="min-h-9 px-3">General</TabsTrigger> : null}
           {view !== 'settings' && view !== 'invitations' ? <TabsTrigger value="members" className="min-h-9 px-3">Members</TabsTrigger> : null}
           {manager && view !== 'settings' ? <TabsTrigger value="invitations" className="min-h-9 px-3">Invitations</TabsTrigger> : null}
+          {manager && view !== 'team' && view !== 'invitations' ? <TabsTrigger value="security" className="min-h-9 px-3">Security</TabsTrigger> : null}
           {manager && view !== 'team' && view !== 'invitations' ? <TabsTrigger value="registries" className="min-h-9 px-3">Registries</TabsTrigger> : null}
           {view !== 'team' && view !== 'invitations' ? <TabsTrigger value="access" className="min-h-9 px-3">Access</TabsTrigger> : null}
         </TabsList>
@@ -186,6 +188,7 @@ function TeamContent({ identity, refresh, refreshVersion, url, view = 'all' }: {
     </Section>
     {manager ? <OrganizationPolicy path="/auth/organizations/policy" canEdit={identity.role === 'owner'} refreshVersion={refreshVersion + version} /> : null}
       </TabsContent>
+      {manager ? <TabsContent value="security"><OrganizationScanPolicy base="/auth/organizations" /></TabsContent> : null}
       {manager ? <TabsContent value="registries"><ContainerRegistries /></TabsContent> : null}
       <TabsContent value="members" className={tab === 'members' ? 'min-w-0' : 'hidden'}>
     <Section title="Members" description="Manage membership and organization roles. Platform roles are managed in Users."><PagedTable<Member> queryCache pagedUrl={url} label="Members" path="/auth/members/search" roles refreshVersion={refreshVersion + version} columns={[

@@ -14,7 +14,7 @@ major version. Test initialization, restart and backup/restore compatibility
 and take an independent backup before replacing an active image.
 
 The selected image passes through the normal immutable-image Trivy scan before
-activation. Fixable HIGH/CRITICAL findings or scanner errors still block the
+activation. Findings blocked by the organization scan policy and scanner errors stop the
 deployment. Credentials, volume ownership and network isolation are unchanged.
 Missing local images fail clearly; they are not silently replaced by the default.
 Existing deployments and rollback retain their original image/config snapshots.

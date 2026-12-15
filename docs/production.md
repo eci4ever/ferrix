@@ -178,8 +178,7 @@ Future digest update PRs also require reviewing infrastructure rollout and backu
 
 Ferrix scans the immutable image for each Application or Database deployment,
 including rollback, before creating a candidate or stopping the active instance.
-Trivy scans operating-system and supported language packages. Fixable HIGH or
-CRITICAL findings block activation; scanner failures also block activation. The
+Trivy scans operating-system and supported language packages. The default Recommended policy blocks fixable HIGH and CRITICAL findings. Strict also blocks fixable MEDIUM findings. Critical Only blocks fixable CRITICAL findings. Scanner failures always block activation. The
 previous instance remains active. Update the base image/packages and redeploy.
 Findings without an available fix remain visible but do not block deployment.
 Deployment History shows scan status and opens a bounded findings report. Older

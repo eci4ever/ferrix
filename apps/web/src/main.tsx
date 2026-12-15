@@ -369,7 +369,7 @@ function OrganizationView({ view = 'all', url }: { view?: 'all' | 'settings' | '
   const refreshVersion = useContext(WorkspaceRefresh)
   return account.data ? <TeamPage key={`${account.data.organization_id}:${view}`} view={view} url={url} identity={account.data} refreshVersion={refreshVersion} refresh={() => router.invalidate({ sync: true })} /> : null
 }
-const teamSearch = (input: Record<string, unknown>) => organizationSearch(input, ['general', 'members', 'invitations', 'access', 'registries'])
+const teamSearch = (input: Record<string, unknown>) => organizationSearch(input, ['general', 'members', 'invitations', 'access', 'registries', 'security'])
 const memberSearch = (input: Record<string, unknown>) => organizationSearch(input, ['members', 'invitations'])
 const teamRoute = createRoute({
   getParentRoute: () => rootRoute, path: '/organization', validateSearch: teamSearch,
@@ -401,7 +401,7 @@ const organizationInvitationsRoute = createRoute({
     return <Navigate to="/organization/members" search={search} replace />
   },
 })
-const organizationSettingsSearch = (input: Record<string, unknown>) => organizationSearch(input, ['general', 'access', 'registries'])
+const organizationSettingsSearch = (input: Record<string, unknown>) => organizationSearch(input, ['general', 'access', 'registries', 'security'])
 const organizationSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/organization/settings', validateSearch: organizationSettingsSearch, component: function OrganizationSettings() {
   const state = organizationSettingsRoute.useSearch()
   const navigate = organizationSettingsRoute.useNavigate()

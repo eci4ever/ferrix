@@ -88,3 +88,23 @@ test('a new active deployment during polling preserves the open scan and search'
   await expect(search).toHaveValue('CVE-', {timeout:3000})
   await expect(page.getByText('CVE-alice-a-0',{exact:true})).toBeVisible()
 })
+
+test('inline report loads on demand, refreshes and hides findings on denial', async ({page}) => {
+  const f=await setup(page)
+  await page.goto(detail+'?tab=deployments')
+  await page.getByRole('button',{name:'Show report'}).click()
+  const report=page.getByRole('region',{name:'Inline scan report'})
+  await expect(report).toContainText('CVE-alice-a-0')
+  await expect(report).toContainText('Recommended')
+  await expect(report).toContainText('nginx:alpine')
+  f.state.revision++
+  await refresh(page)
+  await expect(report).toContainText('CVE-alice-a-1')
+  f.state.fail=scan
+  f.state.code=403
+  await report.getByRole('button',{name:'Refresh scan'}).click()
+  await expect(report).toContainText('Unable to load scan')
+  await expect(report).not.toContainText('CVE-alice')
+  await page.getByRole('button',{name:'Hide report'}).click()
+  await expect(report).toHaveCount(0)
+})

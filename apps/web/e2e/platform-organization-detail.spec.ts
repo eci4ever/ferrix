@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 async function fixture(page: Page, system = 'admin', role = 'member') {
-  let name = 'Target lab'
+  let name = 'Target lab', scanPolicy = 'recommended'
   let members = [{ id: 'owner', name: 'Org owner', email: 'owner@example.com', role: 'owner', banned: false }, { id: 'member', name: 'Org member', email: 'member@example.com', role: 'member', banned: false }]
   let invitations: { id: string; email: string; role: string; expires_at: string; status?: string }[] = []
   const writes: { path: string; body: Record<string, string> }[] = [], activity: URLSearchParams[] = []
@@ -8,6 +8,7 @@ async function fixture(page: Page, system = 'admin', role = 'member') {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api/v1', '')
     if (path.startsWith('/auth/admin/organizations/target') && route.request().method() === 'POST') {
       const body = route.request().postDataJSON(); writes.push({ path, body })
+      if (path.endsWith('/scan-policy')) scanPolicy = body.scan_policy
       if (path.endsWith('/members/owner/remove')) return route.fulfill({ status: 422, json: { error: 'An organization must retain at least one owner.' } })
       if (path === '/auth/admin/organizations/target') name = body.name
       if (path.endsWith('/members/member/role')) members = members.map(member => member.id === 'member' ? { ...member, role: body.role } : member)
@@ -19,13 +20,14 @@ async function fixture(page: Page, system = 'admin', role = 'member') {
     }
     if (path === '/auth/activity') { activity.push(url.searchParams); return route.fulfill({ json: { items: [], total: 0, users: [], organizations: [] } }) }
     const bodies: Record<string, unknown> = {
+      '/notifications': { notifications: [], unread: 0 }, '/platform/disk-alert': { alert: { level: 'normal' } },
       '/auth/session': { user_id: 'platform', name: 'Platform admin', email: 'platform@example.com', system_role: system, role, organization_id: 'active', organization_name: 'Active lab' },
       '/auth/profile': { avatar: 'initials' }, '/auth/setup': { setup_required: false }, '/auth/organizations': [{ id: 'active', name: 'Active lab', role }],
       '/status': { database: true, docker: true, version: 'test' }, '/server-time': { unix_ms: Date.now(), timezone: 'UTC', utc_offset: 'UTC+00:00' },
       '/auth/admin/organizations': [{ id: 'target', name, logo_url: null, is_default: false, member_count: members.length, project_count: 0 }],
       '/auth/admin/organizations/target/members': { items: members, total: members.length },
       '/auth/admin/organizations/target/invitations': { items: invitations, total: invitations.length },
-      '/auth/admin/organizations/target/policy': { member_limit: null, invitation_limit: null },
+      '/auth/admin/organizations/target/policy': { member_limit: null, invitation_limit: null, scan_policy: scanPolicy },
       '/auth/admin/organizations/target': { organization: { id: 'target', name, logo_url: null, is_default: false, project_count: 0, created_at: '2026-11-27T00:00:00Z' }, members, invitations },
     }
     return route.fulfill({ json: bodies[path.replace(/\/search$/, '')] ?? {} })
@@ -88,4 +90,15 @@ for (const role of ['owner', 'admin', 'member']) test(`Organization ${role} cann
   await expect(page.getByRole('tab')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Save organization', exact: true })).toHaveCount(0)
   expect(writes).toEqual([])
+})
+
+test('Platform admin saves a policy only for the selected organization', async ({page}) => {
+  const { writes } = await fixture(page)
+  await page.goto('/platform/organizations/target')
+  const select = page.getByLabel('Block fixable vulnerabilities', { exact: true })
+  await select.selectOption('strict')
+  await page.getByRole('button', {name:'Save scan policy'}).click()
+  await expect(page.getByText('Scan policy saved.')).toBeVisible()
+  await expect(select).toHaveValue('strict')
+  expect(writes).toEqual([{path:'/auth/admin/organizations/target/scan-policy',body:{scan_policy:'strict'}}])
 })

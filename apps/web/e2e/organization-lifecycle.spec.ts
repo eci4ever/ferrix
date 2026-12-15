@@ -2,12 +2,19 @@ import { test, expect, type Page } from '@playwright/test'
 async function workspace(page: Page, role = 'owner') {
   const queries: { path: string; q: URLSearchParams }[] = [], policies: unknown[] = []
   const members = Array.from({ length: 28 }, (_, n) => ({ id: `m${n}`, name: `Member ${n}`, email: `member${n}@example.com`, role: n === 0 ? 'owner' : 'member' }))
+  let scanPolicy = 'recommended'
   let limit: number | null = null
   await page.route('**/api/v1/**', route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api/v1', '')
+    if (path === '/auth/organizations/scan-policy' && route.request().method() === 'POST') {
+      const body = route.request().postDataJSON()
+      scanPolicy = body.scan_policy
+      policies.push(body)
+      return route.fulfill({ status: 204 })
+    }
     if (path.endsWith('/policy')) {
       if (route.request().method() === 'POST') { const body = route.request().postDataJSON(); policies.push(body); limit = body.member_limit; return route.fulfill({ status: 204 }) }
-      return route.fulfill({ json: { member_limit: limit, invitation_limit: null } })
+      return route.fulfill({ json: { member_limit: limit, invitation_limit: null, scan_policy: scanPolicy } })
     }
     if (path === '/auth/members/search' || path === '/auth/invitations/search') {
       queries.push({ path, q: url.searchParams })
@@ -19,6 +26,7 @@ async function workspace(page: Page, role = 'owner') {
     }
     const user = { id: '22222222-2222-4222-8222-222222222222', name: 'Target user', email: 'target@example.com', system_role: 'user', banned: false }
     const bodies: Record<string, unknown> = {
+      '/notifications': { notifications: [], unread: 0 }, '/platform/disk-alert': { alert: { level: 'normal' } },
       '/auth/session': { user_id: 'owner', name: 'Owner', email: 'owner@example.com', system_role: 'admin', role, organization_id: 'org', organization_name: 'Lab' },
       '/auth/setup': { setup_required: false }, '/auth/profile': {}, '/auth/organizations': [],
       '/auth/organizations/current': { id: 'org', name: 'Lab', is_default: false, logo_url: null },
@@ -95,4 +103,27 @@ test('Ownership transfer can find a member beyond the first page', async ({ page
   await expect(page.getByLabel('New owner', { exact: true }).getByRole('option', { name: 'Member 27 (member27@example.com)', exact: true })).toHaveCount(1)
   await page.getByLabel('New owner', { exact: true }).selectOption('m27')
   await expect(page.getByRole('button', { name: 'Transfer ownership', exact: true })).toBeEnabled()
+})
+
+for (const role of ['owner','admin','member']) test(`Scan Policy controls for ${role}`, async ({ page }) => {
+  const { policies } = await workspace(page, role)
+  await page.goto('/organization/settings?tab=security')
+  const select = page.getByLabel('Block fixable vulnerabilities', { exact: true })
+  if (role === 'member') {
+    await expect(page.getByRole('tab', { name: 'General' })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Security' })).toHaveCount(0)
+    await expect(select).toHaveCount(0)
+    return
+  }
+  await expect(select).toHaveValue('recommended')
+  await select.selectOption('critical_only')
+  await expect(page.getByText(/Critical Only allows/)).toBeVisible()
+  await page.getByRole('button', {name:'Refresh workspace'}).click()
+  await expect(page.getByRole('button', {name:'Refresh workspace'})).toBeEnabled()
+  await expect(select).toHaveValue('critical_only')
+  await select.selectOption('strict')
+  await page.getByRole('button',{name:'Save scan policy'}).click()
+  await expect(page.getByText('Scan policy saved.')).toBeVisible()
+  await expect(select).toHaveValue('strict')
+  expect(policies).toEqual([{scan_policy:'strict'}])
 })

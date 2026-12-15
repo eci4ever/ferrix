@@ -137,7 +137,7 @@ pub(super) struct Limits {
     invitation_limit: Option<i32>,
 }
 async fn limits(state: &AppState, org: Uuid) -> Result<Json<Value>, ApiError> {
-    let data:Option<Value>=sqlx::query_scalar("SELECT json_build_object('member_limit',member_limit,'invitation_limit',invitation_limit)::jsonb FROM auth_organizations WHERE id=$1").bind(org).fetch_optional(&state.pool).await?;
+    let data:Option<Value>=sqlx::query_scalar("SELECT json_build_object('member_limit',member_limit,'invitation_limit',invitation_limit,'scan_policy',scan_policy)::jsonb FROM auth_organizations WHERE id=$1").bind(org).fetch_optional(&state.pool).await?;
     Ok(Json(data.ok_or(ApiError(
         StatusCode::NOT_FOUND,
         "Organization not found.",

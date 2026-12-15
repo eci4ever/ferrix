@@ -185,7 +185,7 @@ error/timestamps. Reports are subject to the same service access checks.
 Application and Database configuration support `stop_grace_seconds` (1–60),
 `non_root_user` (null or a positive numeric UID, optionally UID:GID), and
 `read_only_rootfs` (boolean). These settings take effect on deploy and are retained
-in deployment snapshots. A fixable HIGH/CRITICAL scan finding or scanner error
+in deployment snapshots. A finding blocked by the organization scan policy or scanner error
 blocks deployment, including deployments initiated by API keys.
 
 Application configuration also accepts `readiness`:
