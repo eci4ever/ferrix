@@ -57,6 +57,7 @@ const ApiKeysPage = lazy(() => import('./api-keys').then(module => ({ default: m
 const LandingPage = lazy(() => import('./landing').then(module => ({ default: module.LandingPage })))
 const ProjectServices = lazy(() => import('./project-services').then(module => ({ default: module.ProjectServices })))
 const ServiceWorkspace = lazy(() => import('./project-services').then(module => ({ default: module.ServiceWorkspace })))
+const SecurityCenter = lazy(() => import('./security-center'))
 const MonitoringPage = lazy(() => import('./monitoring').then(module => ({ default: module.MonitoringPage })))
 const PlatformOrganizations = lazy(() => import('./platform-organizations').then(module => ({ default: module.PlatformOrganizations })))
 const PlatformOverview = lazy(() => import('./platform-overview').then(module => ({ default: module.PlatformOverview })))
@@ -71,7 +72,7 @@ function ErrorNotice({ message }: { message: string }) {
 const WorkspaceRefresh = createContext(0)
 const WorkspaceReload = createContext<() => Promise<void>>(async () => {})
 
-const pageNames: Record<string, string> = { '/documentation': 'Documentation', '/ai': 'AI', '/activity': 'Activity', '/dashboard': 'Home', '/monitoring': 'Monitoring', '/projects': 'Projects', '/containers': 'Docker', '/profile': 'Profile', '/security': 'Security', '/api-keys': 'API keys', '/organization': 'Organization', '/admin': 'Users', '/platform/settings': 'Platform Settings', '/platform/overview': 'Platform Overview', '/organization/members': 'Members', '/organization/invitations': 'Invitations', '/organization/settings': 'General', '/platform/organizations': 'Organizations' }
+const pageNames: Record<string, string> = { '/documentation': 'Documentation', '/ai': 'AI', '/activity': 'Activity', '/dashboard': 'Home', '/security-center': 'Security Center', '/monitoring': 'Monitoring', '/projects': 'Projects', '/containers': 'Docker', '/profile': 'Profile', '/security': 'Security', '/api-keys': 'API keys', '/organization': 'Organization', '/admin': 'Users', '/platform/settings': 'Platform Settings', '/platform/overview': 'Platform Overview', '/organization/members': 'Members', '/organization/invitations': 'Invitations', '/organization/settings': 'General', '/platform/organizations': 'Organizations' }
 
 function Shell() {
   const { status, account, setup, organizations } = rootRoute.useLoaderData()
@@ -326,6 +327,19 @@ const serviceRoute = createRoute({
     return <ServiceWorkspace key={`${account.data?.organization_id}:${serviceId}`} projectId={projectId} serviceId={serviceId} deploymentId={deployment} canManage={account.data?.role === 'owner' || account.data?.role === 'admin'} refreshVersion={refreshVersion} tab={tab ?? 'general'} setTab={setTab} />
   },
 })
+const centerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/security-center',
+  validateSearch: (input: Record<string, unknown>): { tab?: string } => typeof input.tab === 'string' ? { tab: input.tab } : {},
+  component: function Center() {
+    const { account } = rootRoute.useLoaderData()
+    const navigate = centerRoute.useNavigate()
+    const { tab } = centerRoute.useSearch()
+    const role = account.data?.role
+    return <WorkspaceQueryPage><SecurityCenter tab={tab} manager={role === 'owner' || role === 'admin'}
+      onChange={value => void navigate({ replace: true, resetScroll: false, search: { tab: value } })} /></WorkspaceQueryPage>
+  },
+})
 const monitoringRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/monitoring',
@@ -520,7 +534,7 @@ const aiRoute = createRoute({ getParentRoute: () => rootRoute, path: '/ai', vali
 } })
 const documentationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/documentation', validateSearch: (search: Record<string, unknown>) => ({ topic: typeof search.topic === 'string' ? search.topic.slice(0, 64) : undefined }), component: function Documentation() { const { topic } = documentationRoute.useSearch(); const navigate = documentationRoute.useNavigate(); return <DocumentationPage topic={topic} onTopicChange={topic => { void navigate({ search: { topic }, resetScroll: false }) }} /> } })
 
-const router = createRouter({ routeTree: rootRoute.addChildren([documentationRoute, aiRoute, platformOverviewRoute, platformOrganizationDetailRoute, activityRoute, landingRoute, loginRoute, signupRoute, homeRoute, projectsRoute, projectRoute, applicationRoute, serviceRoute, monitoringRoute, containersRoute, profileRoute, securityRoute, teamRoute, organizationMembersRoute, organizationInvitationsRoute, organizationSettingsRoute, platformSettingsRoute, platformOrganizationsRoute, apiKeysRoute, adminRoute]), defaultPendingComponent: Pending, defaultPendingMs: 150, defaultPendingMinMs: 200 })
+const router = createRouter({ routeTree: rootRoute.addChildren([documentationRoute, aiRoute, platformOverviewRoute, platformOrganizationDetailRoute, activityRoute, landingRoute, loginRoute, signupRoute, homeRoute, projectsRoute, projectRoute, applicationRoute, serviceRoute, centerRoute, monitoringRoute, containersRoute, profileRoute, securityRoute, teamRoute, organizationMembersRoute, organizationInvitationsRoute, organizationSettingsRoute, platformSettingsRoute, platformOrganizationsRoute, apiKeysRoute, adminRoute]), defaultPendingComponent: Pending, defaultPendingMs: 150, defaultPendingMinMs: 200 })
 declare module '@tanstack/react-router' { interface Register { router: typeof router } }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><Suspense fallback={<Pending />}><RouterProvider router={router} /></Suspense><Toaster /></StrictMode>)
