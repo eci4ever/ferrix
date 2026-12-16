@@ -1,5 +1,5 @@
 # Build with --platform linux/amd64 and a named target. Keep immutable base revisions.
-FROM golang:1.27.3-alpine@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18 AS gosu
+FROM golang:1.27.5-alpine@sha256:cf40e1b34de12ac6ed54971f02603801f1ae6071e4cf469d34af8b5f7ac5be3b AS gosu
 RUN apk add --no-cache git
 WORKDIR /src
 RUN git clone https://github.com/tianon/gosu.git . \
@@ -10,7 +10,7 @@ FROM postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077
 RUN apk upgrade --no-cache
 COPY --from=gosu --chmod=0755 /out/gosu /usr/local/bin/gosu
 RUN gosu postgres true && postgres --version
-LABEL io.ferrix.database.patch="2026-12-07" io.ferrix.database.major="17"
+LABEL io.ferrix.database.patch="2026-12-16" io.ferrix.database.major="17"
 
 FROM mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476 AS mariadb
 RUN apt-get -o APT::Update::Error-Mode=any update \
@@ -19,13 +19,13 @@ RUN apt-get -o APT::Update::Error-Mode=any update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=gosu --chmod=0755 /out/gosu /usr/local/bin/gosu
 RUN gosu mysql true && mariadbd --version
-LABEL io.ferrix.database.patch="2026-12-14" io.ferrix.database.major="11.4"
+LABEL io.ferrix.database.patch="2026-12-16" io.ferrix.database.major="11.4"
 
 FROM redis:8-alpine@sha256:87c61606a75b9881ae72965b6c1e3a6d676294877cad108035812c34b06b7434 AS redis
 RUN apk upgrade --no-cache && redis-server --version
-LABEL io.ferrix.database.patch="2026-12-07" io.ferrix.database.major="8"
+LABEL io.ferrix.database.patch="2026-12-16" io.ferrix.database.major="8"
 
-FROM golang:1.27.3-alpine@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18 AS mongo-tools
+FROM golang:1.27.5-alpine@sha256:cf40e1b34de12ac6ed54971f02603801f1ae6071e4cf469d34af8b5f7ac5be3b AS mongo-tools
 RUN apk add --no-cache git bash
 ENV GOMAXPROCS=2 CGO_ENABLED=0 GOFLAGS="-mod=mod -p=2"
 WORKDIR /src
@@ -50,4 +50,4 @@ RUN rm -rf /opt/js-yaml && mkdir -p /opt/js-yaml \
  && ln -sf /opt/js-yaml/dist/js-yaml.js /js-yaml.js \
  && gosu mongodb true && mongod --version && mongodump --version \
  && grep -q '"version": "3.15.2"' /opt/js-yaml/package.json
-LABEL io.ferrix.database.patch="2026-12-14" io.ferrix.database.major="8"
+LABEL io.ferrix.database.patch="2026-12-16" io.ferrix.database.major="8"
