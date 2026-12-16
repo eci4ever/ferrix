@@ -136,7 +136,15 @@ pub(in crate::deployments) async fn configure(
                 "--wiredTigerCacheSizeGB".into(),
                 "0.25".into(),
             ]);
-            ("/data/db",vec!["CMD-SHELL".into(),"mongosh --quiet --host 127.0.0.1 --username \"$MONGO_INITDB_ROOT_USERNAME\" --password \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval 'quit(db.adminCommand({ping:1}).ok ? 0 : 1)'".into()])
+            // The entrypoint starts a temporary --fork server to create the root user.
+            // An authenticated ping can succeed just before that server shuts down.
+            (
+                "/data/db",
+                vec![
+                    "CMD-SHELL".into(),
+                    r#"mongosh --quiet --host 127.0.0.1 --username "$MONGO_INITDB_ROOT_USERNAME" --password "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval 'quit(db.adminCommand({ping:1}).ok && !db.adminCommand({getCmdLineOpts:1}).argv.includes("--fork") ? 0 : 1)'"#.into(),
+                ],
+            )
         }
         DatabaseEngine::Mariadb => {
             env.extend([

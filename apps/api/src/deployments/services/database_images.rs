@@ -5,16 +5,16 @@ impl DatabaseEngine {
     pub(super) fn patched_image(self) -> &'static str {
         match self {
             Self::Postgres => {
-                "ghcr.io/eci4ever/ferrix-database-postgres@sha256:f47d67e58092ca568e4fc8503bd315f10125c5b1934054e34c1f06481ae8ce98"
+                "ghcr.io/eci4ever/ferrix-database-postgres@sha256:c81c57e8527d61f32c5000b743088770a594c69c267e9c8e4c638d051c8bffac"
             }
             Self::Mariadb => {
-                "ghcr.io/eci4ever/ferrix-database-mariadb@sha256:3d91e62e8d163e7fd84f9f770d520b203f56ae7c08d4d56bf80e10f1205229fd"
+                "ghcr.io/eci4ever/ferrix-database-mariadb@sha256:9b9b78498352c61a18f44500b6be5f9ce8edc59241ee56ee9fea70d6b0396d48"
             }
             Self::Mongodb => {
-                "ghcr.io/eci4ever/ferrix-database-mongodb@sha256:3e91d03277c8234472043a55c3a76667d5d4187fff824f6de9a03e2f3c5d9b34"
+                "ghcr.io/eci4ever/ferrix-database-mongodb@sha256:7373368d9aa95f15676660e5e22e38646d99198ab78606ac7d4b6705627036ba"
             }
             Self::Redis => {
-                "ghcr.io/eci4ever/ferrix-database-redis@sha256:340d1fe7eb71c5e1b7eb3bb87d88cc532ac3e5c87fee9a3caaa66b1442db546f"
+                "ghcr.io/eci4ever/ferrix-database-redis@sha256:ad6e0edcc2b671d0e820d31a18b0199a117bedc037c31682ad2e00374b50ad1a"
             }
         }
     }

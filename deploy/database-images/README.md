@@ -4,17 +4,17 @@ These amd64 images preserve the official entrypoint and data directory. They upd
 
 | Target | Database line | Patches |
 | --- | --- | --- |
-| `postgres` | PostgreSQL 17 | Alpine packages and gosu rebuilt with Go 1.27.3 |
-| `mariadb` | MariaDB 11.4 | Ubuntu packages and gosu rebuilt with Go 1.27.3 |
+| `postgres` | PostgreSQL 17 | Alpine packages and gosu rebuilt with Go 1.27.5 |
+| `mariadb` | MariaDB 11.4 | Ubuntu packages and gosu rebuilt with Go 1.27.5 |
 | `redis` | Redis 8 | Alpine packages |
-| `mongodb` | MongoDB 8 | Ubuntu packages, gosu, MongoDB tools 100.20.1 with x/net 0.62.0, js-yaml 3.15.2 |
+| `mongodb` | MongoDB 8 | Ubuntu packages, gosu and MongoDB tools 100.20.1 rebuilt with Go 1.27.5, x/net 0.64.0, js-yaml 3.15.2 |
 
 Build from the repository root:
 
 ```sh
 docker build --platform linux/amd64 --target postgres \
   -f deploy/database-images/Dockerfile \
-  -t ferrix-patched/postgres:20261207 .
+  -t ferrix-patched/postgres:20261216 .
 ```
 
 Repeat for the other targets when required. Base images and source revisions are pinned; distribution package updates still resolve from their repositories at build time. Record the resulting immutable image IDs and rescan every build. A passing scan on one date is not a permanent security guarantee.
@@ -22,7 +22,7 @@ Repeat for the other targets when required. Base images and source revisions are
 Run isolated compatibility tests on the Docker host:
 
 ```sh
-python3 scripts/tests/database-images.py --engines postgres,mariadb,redis,mongodb
+python3 scripts/tests/database-images.py --engines postgres,mariadb,redis,mongodb --tag 20261216
 ```
 
 The test creates temporary containers and volumes with unique names, publishes no ports, and checks initialization, persisted restart, backup and independent restore. It removes only its own fixtures. It does not mount production data.
@@ -76,6 +76,32 @@ packages must be public before selecting their digests as Ferrix defaults; verif
 an anonymous pull from a Docker configuration without credentials.
 
 Publication does not update running database containers or the Ferrix release.
+
+### December 16 refresh
+
+The [first build](https://github.com/eci4ever/ferrix/actions/runs/49769900147)
+published PostgreSQL, MariaDB and Redis from `a9ac1ca32745`. Trivy blocked
+MongoDB because its tools still used x/net 0.62.0. The
+[MongoDB-only rebuild](https://github.com/eci4ever/ferrix/actions/runs/49770910497)
+uses x/net 0.64.0 from `b382773f00f3`. Both Go build stages use Go 1.27.5.
+Engine major versions, storage paths and the vulnerability gate stay the same.
+Use `targets=mongodb` to repeat the MongoDB checks on a new revision.
+
+After updating the default digests, use the current clone's development
+PostgreSQL and Docker settings. Run each test separately from the repository
+root so other short-lived test containers do not affect the cleanup checks.
+
+```sh
+python3 scripts/tests/database-defaults-live.py
+python3 scripts/tests/backup-s3.py
+```
+
+The first test creates a disposable workspace and deploys all four engines.
+It checks that the saved reference, scan result and running container resolve
+to the same image ID with no exceptions. The second uses temporary RustFS
+storage to verify PostgreSQL and MariaDB backups, reject checksum mismatches
+and restore from S3. Leave `FERRIX_TEST_POSTGRES_IMAGE_ID` and
+`FERRIX_TEST_MARIADB_IMAGE_ID` unset to exercise the defaults.
 
 ### Ubuntu image refresh
 
