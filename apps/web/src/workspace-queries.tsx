@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { createContext, useContext, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { QueryClientProvider, useQuery } from '@tanstack/react-query'
@@ -44,6 +45,11 @@ export function useScopedWorkspaceQuery<T>(key: readonly string[], path: string 
     queryKey: [...cache.key, ...key],
     queryFn: ({ signal }) => cache.read(signal, async signal => {
       if (delayMs) await waitForQuery(signal, delayMs)
+      else if (import.meta.env.DEV) {
+        // Let Strict Mode cancel the first subscription before starting network I/O.
+        await Promise.resolve()
+        signal.throwIfAborted()
+      }
       const data = await request<T>(typeof path === 'function' ? path() : path, { signal })
       return sanitize ? sanitize(data) : data
     }),
