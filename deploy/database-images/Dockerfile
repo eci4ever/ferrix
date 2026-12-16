@@ -31,7 +31,7 @@ ENV GOMAXPROCS=2 CGO_ENABLED=0 GOFLAGS="-mod=mod -p=2"
 WORKDIR /src
 RUN git clone https://github.com/mongodb/mongo-tools.git . \
  && git checkout 99fd6bc7140e31e0287a9b4ef7e03194d834c7f0
-RUN go mod edit -require=golang.org/x/net@v0.62.0 \
+RUN go mod edit -require=golang.org/x/net@v0.64.0 \
  && go mod download \
  && go run release/release.go get-version >/dev/null
 RUN ./make build -pkgs=bsondump,mongodump,mongoexport,mongofiles,mongoimport,mongorestore,mongostat,mongotop
