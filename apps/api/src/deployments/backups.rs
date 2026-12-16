@@ -3,6 +3,7 @@ mod logical_policy;
 mod policy;
 mod remote;
 mod summary;
+mod verification;
 use super::*;
 use bollard::{
     models::{
@@ -18,6 +19,7 @@ use services::{DatabaseConfig, DatabaseEngine};
 use sqlx::PgConnection;
 use std::{collections::HashMap, time::Duration};
 use tokio::sync::watch;
+pub(super) use verification::cycle as verify_next;
 
 pub(super) fn routes(state: AppState) -> Router<AppState> {
     Router::new()
@@ -31,6 +33,7 @@ pub(super) fn routes(state: AppState) -> Router<AppState> {
         ))
         .merge(
             Router::new()
+                .route("/backup-verification/{id}", post(verification::queue))
                 .route("/services/{id}/backups", post(create))
                 .route("/services/{id}/backups/{backup_id}/restore", post(restore))
                 .route_layer(axum::middleware::from_fn_with_state(

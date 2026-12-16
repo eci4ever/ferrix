@@ -653,6 +653,67 @@ pub(super) async fn bundle_write(
     result
 }
 
+pub(super) async fn verify(
+    state: &AppState,
+    job: &Job,
+    size: i64,
+    checksum: &str,
+) -> Result<bool, String> {
+    let mut hash = Sha256::new();
+    let mut remaining = size;
+    let mut consume = |bytes: &[u8]| {
+        remaining -= bytes.len() as i64;
+        if remaining < 0 {
+            return false;
+        }
+        hash.update(bytes);
+        true
+    };
+    if let Some(cipher) = &job.s3_cipher {
+        let destination =
+            open(state, job.application_id, cipher).map_err(|_| "Unavailable destination")?;
+        let key = job.s3_key.as_ref().ok_or("Missing object key")?;
+        let mut response = destination
+            .bucket()?
+            .get_object_stream(key)
+            .await
+            .map_err(|_| "S3 read failed")?;
+        while let Some(chunk) = response.bytes.next().await {
+            if !consume(&chunk.map_err(|_| "Interrupted transfer")?) {
+                return Ok(false);
+            }
+        }
+    } else {
+        let helper = transfer(state, job, job.application_id, false).await?;
+        let (exec, mut stream) = exec(
+            state,
+            &helper,
+            vec!["cat".into(), format!("/backups/{}.dump", job.id.simple())],
+        )
+        .await?;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| "Interrupted transfer")?;
+            if !matches!(chunk, bollard::container::LogOutput::StdOut { .. }) {
+                return Err("Backup read failed".into());
+            }
+            if !consume(&chunk.into_bytes()) {
+                return Ok(false);
+            }
+        }
+        if state
+            .docker
+            .inspect_exec(&exec)
+            .await
+            .map_err(|_| "Cannot inspect transfer")?
+            .exit_code
+            != Some(0)
+        {
+            return Err("Backup read failed".into());
+        }
+    }
+    Ok(remaining == 0 && hex::encode(hash.finalize()) == checksum)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

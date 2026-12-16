@@ -513,6 +513,10 @@ async fn cycle(
         Ok(true)
     } else {
         cleanup(state, conn).await?;
+        // Start at most one integrity check after giving ready deployments first choice.
+        if super::backups::verify_next(state, conn, shutdown).await? {
+            return Ok(true);
+        }
         if rescan_turn {
             return Ok(false);
         }
