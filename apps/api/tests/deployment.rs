@@ -181,6 +181,29 @@ async fn wait_database_job(app: &Router, cookie: &str, service: Uuid, job: &Valu
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
 }
+async fn verify_backup(app: &Router, cookie: &str, id: &str, expected: &str) {
+    let path = "/api/v1/backup-verification";
+    assert_eq!(
+        call(app, &format!("{path}/{id}"), cookie, Some(json!({})))
+            .await
+            .0,
+        StatusCode::ACCEPTED
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let data = call(app, &format!("{path}?q={id}"), cookie, None).await.1;
+        let item = &data["items"][0];
+        assert_eq!(item["id"], id, "{data}");
+        assert!(item.get("s3_cipher").is_none());
+        if item["status"] != "running" && item["status"] != "queued" {
+            assert_eq!(item["status"], expected, "{data}");
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(350)).await;
+    }
+}
+
 async fn backup_roundtrip(
     app: &Router,
     state: &AppState,
@@ -257,6 +280,7 @@ async fn backup_roundtrip(
     );
     let backed_up = wait_database_job(app, cookie, service, &backup).await;
     assert_eq!(backed_up["status"], "succeeded", "{backed_up}");
+    verify_backup(app, cookie, backup["id"].as_str().unwrap(), "verified").await;
     assert!(backed_up["size_bytes"].as_i64().unwrap() > 0);
     if remote.is_some() {
         assert_eq!(backed_up["storage"], "s3");
@@ -371,6 +395,7 @@ async fn backup_roundtrip(
             .execute(&state.pool)
             .await
             .unwrap();
+        verify_backup(app, cookie, backup["id"].as_str().unwrap(), "mismatch").await;
         let (code, rejected, _) = call(
             app,
             &restore_url,

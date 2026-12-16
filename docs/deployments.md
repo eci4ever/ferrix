@@ -280,3 +280,21 @@ CMD ["bun", "server.ts"]
 ```
 
 Exclude secrets and local dependencies with `.dockerignore`. Upgrade vulnerable application packages in the lockfile separately. Rebuild and review the next report.
+
+## Workspace reports
+
+Deployment Center includes failed and blocked attempts. The Active link identifies the current deployment even when its replacement failed. Filter by status and creation time or search for a service, image, deployment ID, commit or trigger. Cards count the entire filtered result, including other pages.
+
+Resource Analytics ranks services by average CPU cores or working memory in MiB. The one-hour, 24-hour and seven-day windows use retained service samples, excluding errors and deployment markers. A dash means the metric is missing. Peaks reflect sampled values. Totals add service averages, so services with different lifetimes may contribute to the same total.
+
+Both reports use the current organization's service permissions. Refresh workspace preserves search and filters. Deployment and backup tables refresh every ten seconds and resource usage every minute while open.
+
+## Backup Verification
+
+Organization owners and admins can select Verify for a successful, retained service backup. Verify identity within 15 minutes of submitting the request. The worker rechecks membership before reading the archive. Local files are read through a read-only Docker mount. S3 checks stream the original object using the saved destination and can incur transfer charges. Verification shares the deployment worker and may delay other work for up to ten minutes per check.
+
+- **Verified** means both byte length and SHA-256 matched the saved manifest at the time shown.
+- **Mismatch** indicates different contents or length. Preserve other backups and investigate before relying on this copy.
+- **Error** means verification could not complete. Check access, retained storage and worker health, then try again.
+
+The page shows the most recent check per backup. Verification never restores data, restarts a service or changes retention. Continue separate restore drills to test recovery. Platform snapshots and project bundles are outside this check.

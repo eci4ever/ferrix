@@ -1,5 +1,6 @@
 mod application_runtime;
 mod backups;
+mod centers;
 mod container_jobs;
 mod container_security;
 mod github;
@@ -51,6 +52,9 @@ use uuid::Uuid;
 pub fn routes(state: AppState) -> Router<AppState> {
     let reads = Router::new()
         .route("/security-center/rescans/{id}", get(rescans::details))
+        .route("/deployment-center", get(centers::deployments))
+        .route("/resource-analytics", get(centers::resources))
+        .route("/backup-verification", get(centers::backups))
         .route("/security-center", get(security_center::read))
         .route("/projects/{id}/environments", get(environments))
         .route("/environments/{id}/applications", get(applications))

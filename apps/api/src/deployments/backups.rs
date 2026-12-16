@@ -3,6 +3,7 @@ mod logical_policy;
 mod policy;
 mod remote;
 mod summary;
+mod verification;
 use super::*;
 use bollard::{
     models::{
@@ -31,6 +32,7 @@ pub(super) fn routes(state: AppState) -> Router<AppState> {
         ))
         .merge(
             Router::new()
+                .route("/backup-verification/{id}", post(verification::queue))
                 .route("/services/{id}/backups", post(create))
                 .route("/services/{id}/backups/{backup_id}/restore", post(restore))
                 .route_layer(axum::middleware::from_fn_with_state(
@@ -646,7 +648,10 @@ pub(super) async fn cycle(
     conn: &mut PgConnection,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Result<bool, String> {
-    cycle_for(state, conn, shutdown, None).await
+    if cycle_for(state, conn, shutdown, None).await? {
+        return Ok(true);
+    }
+    verification::cycle(state, conn, shutdown).await
 }
 pub(in crate::deployments) async fn cycle_for(
     state: &AppState,
