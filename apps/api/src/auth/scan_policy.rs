@@ -96,6 +96,58 @@ async fn save(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Schedule {
+    rescan_days: i16,
+}
+
+pub(super) async fn schedule(
+    State(state): State<AppState>,
+    id: Identity,
+    Json(input): Json<Schedule>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    management::authorize(&mut tx, &id, "manager").await?;
+    let days = input.rescan_days;
+    if !matches!(days, 0 | 1 | 7) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Choose off, daily or weekly.",
+        ));
+    }
+    let org = id.organization_id;
+    let changed = sqlx::query(
+        "UPDATE auth_organizations SET rescan_days=$2,
+         rescan_next_at=CASE WHEN $2::smallint>0 THEN now() END
+         WHERE id=$1 AND rescan_days<>$2",
+    )
+    .bind(org)
+    .bind(days)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if changed > 0 {
+        if days == 0 {
+            sqlx::query(
+                "DELETE FROM image_rescans WHERE organization_id=$1 AND scan_status='queued'",
+            )
+            .bind(org)
+            .execute(&mut *tx)
+            .await?;
+        }
+        log_target(
+            &mut tx,
+            id.user_id,
+            org,
+            &format!("organization.scan_schedule_changed.{days}d"),
+            org,
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

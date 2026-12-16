@@ -508,7 +508,7 @@ async fn cycle(
         Ok(true)
     } else {
         cleanup(state, conn).await?;
-        Ok(false)
+        super::rescans::cycle(state, conn, shutdown).await
     }
 }
 pub async fn run_worker(state: AppState, mut shutdown: watch::Receiver<bool>) {

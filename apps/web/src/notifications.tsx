@@ -15,7 +15,7 @@ import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from '@/components/u
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
-type Notification = { id: string; project_id: string; service_id: string | null; kind: string; title: string; message: string; created_at: string; read: boolean }
+type Notification = { id: string; project_id: string | null; service_id: string | null; kind: string; title: string; message: string; created_at: string; read: boolean }
 type Inbox = { notifications: Notification[]; unread: number }
 export function Notifications({manager=false}:{manager?:boolean}) {
   const [open, setOpen] = useState(false)
@@ -71,7 +71,8 @@ export function Notifications({manager=false}:{manager?:boolean}) {
           {!inbox && !error ? <Skeleton className="h-32" /> : visibleNotifications.length ? <ul className="flex flex-col gap-3" aria-label="Notifications">{visibleNotifications.map(item => <li key={item.id}><Card>
             <CardHeader><CardTitle className="flex flex-wrap items-center gap-2">{item.title}{!item.read ? <Badge variant="outline">Unread</Badge> : null}{item.kind.endsWith('_failed') || item.kind === 'resource_high' ? <Badge variant="destructive">Attention</Badge> : null}</CardTitle><CardDescription className="break-words">{item.message}</CardDescription></CardHeader>
             <CardContent className="flex flex-col gap-3"><time className="text-xs text-muted-foreground" dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time><div className="flex flex-wrap gap-2">
-              {item.service_id ? <Button variant="outline" size="sm" asChild><Link to="/projects/$projectId/services/$serviceId" params={{ projectId: item.project_id, serviceId: item.service_id }} onClick={() => { if (!item.read) void mark(item.id); setOpen(false) }}>View service</Link></Button> : null}
+              {item.kind === 'scan_exception_expiring' && <Button variant="outline" size="sm" asChild><Link to="/security-center" search={{ tab: 'exceptions' }} onClick={() => { if (!item.read) void mark(item.id); setOpen(false) }}>Review exceptions</Link></Button>}
+              {item.service_id && item.project_id ? <Button variant="outline" size="sm" asChild><Link to="/projects/$projectId/services/$serviceId" params={{ projectId: item.project_id, serviceId: item.service_id }} onClick={() => { if (!item.read) void mark(item.id); setOpen(false) }}>View service</Link></Button> : null}
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => void action(`/notifications/${item.id}/${item.read ? 'unread' : 'read'}`, item.read ? 'Marked as unread' : 'Marked as read')}>{item.read ? 'Mark as unread' : 'Mark as read'}</Button>
               <Button variant="ghost" size="sm" disabled={busy} aria-label={`Dismiss ${item.title}`} onClick={() => setConfirmation(item)}><X aria-hidden="true" />Dismiss</Button>
             </div></CardContent>

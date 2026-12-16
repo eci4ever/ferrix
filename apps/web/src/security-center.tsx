@@ -9,7 +9,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DocumentationLink } from '@/components/documentation-link'
 import { ScanReport } from './deployment-scan'
 import { scanPolicies, type ScanPolicy } from './lib/scan-metadata'
-import { useScopedWorkspaceQuery } from './workspace-queries'
+import { request } from '@/lib/api'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Field, FieldLabel } from '@/components/ui/field'
+import { useScopedWorkspaceQuery, useWorkspaceCache } from './workspace-queries'
 
 const tabs = {
   overview: 'Overview', vulnerabilities: 'Vulnerabilities', services: 'Services',
@@ -23,7 +26,7 @@ type Summary = {
 }
 type Row = {
   id: string; service_id: string; project: string; environment: string; service: string
-  image_id: string; status: string | null; scanned_at: string | null; critical: number; high: number
+  source: string; image_id: string; status: string | null; scanned_at: string | null; critical: number; high: number
   findings: number | null; inventory: boolean | null; policy: ScanPolicy | null; blocking: number | null
   approved: boolean; exceptions: number | null; cve: string; created_at: string; expires_at: string
   vulnerability: string; package: string; installed: string; fixed: string; severity: string; exception: string | null
@@ -33,7 +36,7 @@ const service: DataColumn<Row> = { id: 'service', label: 'Project / Environment 
 const image: DataColumn<Row> = { id: 'image', label: 'Image ID', value: r => r.image_id || '—' }
 const scanned: DataColumn<Row> = { id: 'scanned', label: 'Scanned', value: r => date(r.scanned_at) }
 const status: DataColumn<Row> = { id: 'status', label: 'Scan', cell: r =>
-  <Badge variant={['blocked', 'error'].includes(r.status ?? '') ? 'destructive' : 'outline'}>
+  <Badge variant={['blocked', 'error', 'attention'].includes(r.status ?? '') ? 'destructive' : 'outline'}>
     {r.status === 'passed' && r.inventory === false ? 'Limited scan' : r.status?.replace('_', ' ') ?? 'No active deployment'}
   </Badge> }
 const columns: Record<Listing, DataColumn<Row>[]> = {
@@ -48,13 +51,14 @@ const columns: Record<Listing, DataColumn<Row>[]> = {
     { id: 'installed', label: 'Installed', value: r => r.installed },
     { id: 'fixed', label: 'Fixed in', value: r => r.fixed || 'No published fix' },
     { id: 'exception', label: 'At scan time', value: r => r.exception === 'override' ? 'Approved once' : r.exception === 'allowlist' ? 'Allowlisted' : '—' }],
-  history: [scanned, service, status,
+  history: [scanned, service, status, { id: 'source', label: 'Source', value: r => r.source },
     { id: 'severity', label: 'Critical / High', value: r => r.findings == null ? '—' : (r.critical ?? 0) + ' / ' + (r.high ?? 0) },
     { id: 'policy', label: 'Policy', value: r => r.policy ? scanPolicies[r.policy]?.name : '—' },
     { id: 'blocking', label: 'Blocking', value: r => r.blocking ?? '—' },
     { id: 'exceptions', label: 'Exceptions', value: r => r.approved ? 'One-time retry' : r.exceptions ?? '—' }, image],
   exceptions: [{ id: 'cve', label: 'CVE', value: r => r.cve },
-    { id: 'expiry', label: 'Expires', value: r => date(r.expires_at) },
+    { id: 'expiry', label: 'Expires', cell: r => <div className="flex flex-wrap items-center gap-2">{date(r.expires_at)}
+      {Date.parse(r.expires_at) - Date.now() <= 7 * 86400000 && <Badge variant="outline">Expires soon</Badge>}</div> },
     { id: 'added', label: 'Added', value: r => date(r.created_at) }, image],
 }
 
@@ -65,7 +69,7 @@ export default function SecurityCenter({ tab, manager, onChange }: { tab?: strin
       {Object.entries(tabs).map(([key, label]) => <TabsTrigger key={key} value={key}>{label}</TabsTrigger>)}
     </TabsList></div>
     <TabsContent key={current} value={current} className="min-w-0">
-      {current === 'overview' ? <Overview manager={manager} /> : current === 'policies' ? <Policies /> :
+      {current === 'overview' ? <Overview manager={manager} /> : current === 'policies' ? <Policies manager={manager} /> :
         current === 'exceptions' && !manager ? <Alert><AlertTitle>Restricted access</AlertTitle><AlertDescription>Only organization owners and admins can view the CVE allowlist.</AlertDescription></Alert> :
           <ListingTable tab={current} />}
     </TabsContent>
@@ -110,17 +114,17 @@ function Overview({ manager }: { manager: boolean }) {
   </div>
 }
 
-function Policies() {
-  const query = useScopedWorkspaceQuery<{ policy: ScanPolicy }>(['security-center', 'policies'], '/security-center?tab=policies', true, 0, { staleTime: 0 })
+function Policies({ manager }: { manager: boolean }) {
+  const query = useScopedWorkspaceQuery<{ policy: ScanPolicy; rescan_days: number; next_at: string | null }>(['security-center', 'policies'], '/security-center?tab=policies', true, 0, { staleTime: 0 })
   if (query.error) return <Failure retry={() => void query.refetch()} />
   if (!query.data || !query.isFetchedAfterMount) return <p role="status">Loading policy…</p>
-  return <Card><CardHeader><CardTitle>Organization scan policy</CardTitle>
+  return <div className="grid gap-5"><Schedule manager={manager} current={query.data.rescan_days} next={query.data.next_at} refreshing={query.isFetching} /><Card><CardHeader><CardTitle>Organization scan policy</CardTitle>
     <CardDescription>Thresholds apply to findings with published fixes. Scanner failures always block activation.</CardDescription></CardHeader>
     <CardContent className="grid gap-4">{Object.entries(scanPolicies).map(([key, item]) =>
       <div key={key} className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
         <div><p className="font-medium">{item.name}</p><CardDescription>Blocks {item.threshold}</CardDescription></div>
         {query.data.policy === key && <Badge>Current policy</Badge>}
-      </div>)}</CardContent></Card>
+      </div>)}</CardContent></Card></div>
 }
 
 function ListingTable({ tab }: { tab: Listing }) {
@@ -148,10 +152,65 @@ function ListingTable({ tab }: { tab: Listing }) {
     <CardContent className="min-w-0">
       {query.error ? <Failure retry={() => void query.refetch()} /> :
         <DataTable label={tabs[tab]} columns={fields} data={data?.items ?? []} loading={!data}
-          expandedRow={expanded ? { id: expanded, content: row => <ScanReport key={row.id} serviceId={row.service_id} deploymentId={row.id} status={row.status ?? undefined} readOnly /> } : undefined}
+          expandedRow={expanded ? { id: expanded, content: row => <ScanReport key={row.id} serviceId={row.service_id} deploymentId={row.id} status={row.status ?? undefined} scheduled={row.source === 'Scheduled'} readOnly /> } : undefined}
           server={{ total: total ?? 0, pageIndex: page, pageSize: 10, search,
             onSearchChange: value => { setSearch(value.slice(0, 120)); setPage(0); setExpanded('') },
             onPageChange: next => { setPage(next); setExpanded('') } }} />}
+    </CardContent>
+  </Card>
+}
+
+const frequencies = new Map([[0, 'Off'], [1, 'Daily'], [7, 'Weekly']])
+
+function Schedule({ manager, current, next, refreshing }: {
+  manager: boolean; current: number; next: string | null; refreshing: boolean
+}) {
+  const cache = useWorkspaceCache()
+  const [draft, setDraft] = useState<number>()
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+
+  async function save() {
+    if (!manager || !cache.active || saving || refreshing || draft == null || draft === current) return
+    setSaving(true)
+    setError('')
+    try {
+      await request('/auth/organizations/scan-schedule', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rescan_days: draft }),
+      })
+      if (!cache.active) return
+      setDraft(undefined)
+      setSaved(true)
+      await cache.invalidate()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Refresh workspace to check the schedule.')
+    } finally { setSaving(false) }
+  }
+
+  return <Card>
+    <CardHeader><CardTitle>Scheduled Rescan</CardTitle>
+      <CardDescription>Check active images without restarting services. Review attention and errors in Scan History.</CardDescription>
+    </CardHeader>
+    <CardContent className="grid gap-3 text-sm">
+      <p>Current schedule · {frequencies.get(current)}{next && ' · Next batch ' + date(next)}</p>
+      {manager && <>
+        <div className="flex flex-wrap items-end gap-3">
+          <Field className="w-auto"><FieldLabel htmlFor="rescan-days">Rescan frequency</FieldLabel>
+            <NativeSelect id="rescan-days" value={draft ?? current} disabled={saving} onChange={event => {
+              setDraft(Number(event.target.value))
+              setSaved(false)
+              setError('')
+            }}>
+              {Array.from(frequencies, ([days, label]) => <NativeSelectOption key={days} value={days}>{label}</NativeSelectOption>)}
+            </NativeSelect>
+          </Field>
+          <Button disabled={saving || refreshing || draft == null || draft === current} onClick={() => void save()}>{saving ? 'Saving…' : 'Save schedule'}</Button>
+        </div>
+        {error ? <Alert variant="destructive"><AlertTitle>{error}</AlertTitle></Alert> : saved && <p role="status">Schedule saved.</p>}
+        <CardDescription>Changing frequency queues a first batch when the worker is free. Recent identity verification required.</CardDescription>
+        <p>Owners and admins receive a CVE expiry reminder in Notifications seven days before each exception expires.</p>
+      </>}
     </CardContent>
   </Card>
 }

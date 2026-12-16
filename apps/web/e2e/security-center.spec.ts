@@ -1,12 +1,13 @@
 import { expect, test, type Page } from '@playwright/test'
 
 async function fixture(page: Page) {
-  const state = { user: 'alice', org: 'a', role: 'owner', revision: 1, deny: false }
+  const state = { user: 'alice', org: 'a', role: 'owner', revision: 1, days: 0, deny: false }
   const reads: URL[] = [], writes: string[] = []
   await page.route('**/api/v1/**', async route => {
     const req = route.request(), url = new URL(req.url()), path = url.pathname.slice('/api/v1'.length)
     if (req.method() !== 'GET') {
       writes.push(path)
+      if (path === '/auth/organizations/scan-schedule') state.days = req.postDataJSON().rescan_days
       if (path === '/auth/organizations/switch') state.org = req.postDataJSON().organization_id
       return route.fulfill({ status: 204 })
     }
@@ -24,7 +25,7 @@ async function fixture(page: Page) {
       const tab = url.searchParams.get('tab'), index = url.searchParams.get('page')
       const row = { id:'deploy', service_id:'app', service:marker, project:'Lab', environment:'prod', status:'blocked', severity:'HIGH',
         vulnerability:'CVE-'+marker+'-'+index, package:'lib', image_id:'sha256:'+marker, cve:'CVE-'+marker }
-      data[path] = tab === 'policies' ? {policy:'strict'} : tab ? {items:[row],total:tab === 'vulnerabilities' ? 11 : 1} :
+      data[path] = tab === 'policies' ? {policy:'strict',rescan_days:state.days,next_at:null} : tab ? {items:[row],total:tab === 'vulnerabilities' ? 11 : 1} :
         {critical:revision,high:4,affected:2,services:3,scanned:2,exceptions:1,policy:'recommended',limited:0,truncated:1}
     }
     if (path.endsWith('/scan')) data[path] = {status:'blocked',can_override:true,summary:{scanner:'Trivy',image_id:marker,counts:{HIGH:1},total:1,shown:1,fixable_high_critical:1,unfixed_high_critical:0},
@@ -88,4 +89,21 @@ test('search and pagination refresh in place, organization and user changes clea
   await tab(page,'Exceptions')
   await expect(page.getByText('Restricted access')).toBeVisible()
   expect(reads.some(url=>url.searchParams.get('tab')==='exceptions')).toBe(false)
+})
+
+test('schedule preserves drafts on refresh and removes management after demotion', async ({page}) => {
+  const {state,writes} = await fixture(page)
+  await tab(page,'Policies')
+  const frequency = page.getByLabel('Rescan frequency')
+  await frequency.selectOption('7')
+  await refresh(page)
+  await expect(frequency).toHaveValue('7')
+  await page.getByRole('button',{name:'Save schedule'}).click()
+  await expect(page.getByText('Current schedule · Weekly')).toBeVisible()
+  expect(writes).toEqual(['/auth/organizations/scan-schedule'])
+  state.role='member'
+  await refresh(page)
+  await expect(page.getByText('Current schedule · Weekly')).toBeVisible()
+  await expect(frequency).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Save schedule'})).toHaveCount(0)
 })
