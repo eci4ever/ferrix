@@ -23,7 +23,7 @@ pub(crate) fn routes() -> Router<AppState> {
 #[derive(Serialize, FromRow)]
 struct Notification {
     id: Uuid,
-    project_id: Uuid,
+    project_id: Option<Uuid>,
     service_id: Option<Uuid>,
     kind: String,
     title: String,
@@ -41,9 +41,9 @@ async fn list(
     id: Identity,
     Query(filter): Query<InboxFilter>,
 ) -> Result<Json<Value>, ApiError> {
-    let rows:Vec<Notification>=sqlx::query_as("SELECT n.id,n.project_id,n.service_id,n.kind,n.title,n.message,n.created_at,EXISTS(SELECT 1 FROM notification_reads r WHERE r.notification_id=n.id AND r.user_id=$2) AS read FROM notifications n WHERE n.organization_id=$1 AND n.expires_at>now() AND NOT EXISTS(SELECT 1 FROM notification_dismissals d WHERE d.notification_id=n.id AND d.user_id=$2) AND ((n.service_id IS NOT NULL AND ferrix_service_permission($2,$1,n.service_id) IS NOT NULL) OR (n.service_id IS NULL AND ferrix_project_permission($2,$1,n.project_id) IS NOT NULL)) AND (NOT $3 OR NOT EXISTS(SELECT 1 FROM notification_reads r WHERE r.notification_id=n.id AND r.user_id=$2)) ORDER BY n.created_at DESC,n.id DESC LIMIT 100")
+    let rows:Vec<Notification>=sqlx::query_as("SELECT n.id,n.project_id,n.service_id,n.kind,n.title,n.message,n.created_at,EXISTS(SELECT 1 FROM notification_reads r WHERE r.notification_id=n.id AND r.user_id=$2) AS read FROM notifications n WHERE n.organization_id=$1 AND n.expires_at>now() AND NOT EXISTS(SELECT 1 FROM notification_dismissals d WHERE d.notification_id=n.id AND d.user_id=$2) AND ferrix_notification_visible($2,n) AND (NOT $3 OR NOT EXISTS(SELECT 1 FROM notification_reads r WHERE r.notification_id=n.id AND r.user_id=$2)) ORDER BY n.created_at DESC,n.id DESC LIMIT 100")
  .bind(id.organization_id).bind(id.user_id).bind(filter.unread).fetch_all(&state.pool).await?;
-    let unread:i64=sqlx::query_scalar("SELECT count(*) FROM notifications n WHERE n.organization_id=$1 AND n.expires_at>now() AND NOT EXISTS(SELECT 1 FROM notification_dismissals d WHERE d.notification_id=n.id AND d.user_id=$2) AND ((n.service_id IS NOT NULL AND ferrix_service_permission($2,$1,n.service_id) IS NOT NULL) OR (n.service_id IS NULL AND ferrix_project_permission($2,$1,n.project_id) IS NOT NULL)) AND NOT EXISTS(SELECT 1 FROM notification_reads r WHERE r.notification_id=n.id AND r.user_id=$2)").bind(id.organization_id).bind(id.user_id).fetch_one(&state.pool).await?;
+    let unread:i64=sqlx::query_scalar("SELECT count(*) FROM notifications n WHERE n.organization_id=$1 AND n.expires_at>now() AND NOT EXISTS(SELECT 1 FROM notification_dismissals d WHERE d.notification_id=n.id AND d.user_id=$2) AND ferrix_notification_visible($2,n) AND NOT EXISTS(SELECT 1 FROM notification_reads r WHERE r.notification_id=n.id AND r.user_id=$2)").bind(id.organization_id).bind(id.user_id).fetch_one(&state.pool).await?;
     Ok(Json(json!({"notifications":rows,"unread":unread})))
 }
 async fn read(
@@ -51,7 +51,7 @@ async fn read(
     id: Identity,
     Path(notification): Path<Uuid>,
 ) -> Result<axum::http::StatusCode, ApiError> {
-    let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM notifications n WHERE n.id=$1 AND n.organization_id=$2 AND n.expires_at>now() AND ((n.service_id IS NOT NULL AND ferrix_service_permission($3,$2,n.service_id) IS NOT NULL) OR (n.service_id IS NULL AND ferrix_project_permission($3,$2,n.project_id) IS NOT NULL)))").bind(notification).bind(id.organization_id).bind(id.user_id).fetch_one(&state.pool).await?;
+    let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM notifications n WHERE n.id=$1 AND n.organization_id=$2 AND n.expires_at>now() AND ferrix_notification_visible($3,n))").bind(notification).bind(id.organization_id).bind(id.user_id).fetch_one(&state.pool).await?;
     if !exists {
         return Err(ApiError(
             axum::http::StatusCode::NOT_FOUND,
@@ -66,7 +66,7 @@ async fn unread(
     id: Identity,
     Path(notification): Path<Uuid>,
 ) -> Result<axum::http::StatusCode, ApiError> {
-    let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM notifications n WHERE n.id=$1 AND n.organization_id=$2 AND n.expires_at>now() AND ((n.service_id IS NOT NULL AND ferrix_service_permission($3,$2,n.service_id) IS NOT NULL) OR (n.service_id IS NULL AND ferrix_project_permission($3,$2,n.project_id) IS NOT NULL)))").bind(notification).bind(id.organization_id).bind(id.user_id).fetch_one(&state.pool).await?;
+    let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM notifications n WHERE n.id=$1 AND n.organization_id=$2 AND n.expires_at>now() AND ferrix_notification_visible($3,n))").bind(notification).bind(id.organization_id).bind(id.user_id).fetch_one(&state.pool).await?;
     if !exists {
         return Err(ApiError(
             axum::http::StatusCode::NOT_FOUND,
@@ -84,7 +84,7 @@ async fn read_all(
     State(state): State<AppState>,
     id: Identity,
 ) -> Result<axum::http::StatusCode, ApiError> {
-    sqlx::query("INSERT INTO notification_reads(notification_id,user_id) SELECT n.id,$2 FROM notifications n WHERE n.organization_id=$1 AND n.expires_at>now() AND ((n.service_id IS NOT NULL AND ferrix_service_permission($2,$1,n.service_id) IS NOT NULL) OR (n.service_id IS NULL AND ferrix_project_permission($2,$1,n.project_id) IS NOT NULL)) ON CONFLICT DO NOTHING").bind(id.organization_id).bind(id.user_id).execute(&state.pool).await?;
+    sqlx::query("INSERT INTO notification_reads(notification_id,user_id) SELECT n.id,$2 FROM notifications n WHERE n.organization_id=$1 AND n.expires_at>now() AND ferrix_notification_visible($2,n) ON CONFLICT DO NOTHING").bind(id.organization_id).bind(id.user_id).execute(&state.pool).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 async fn dismiss(
@@ -92,7 +92,7 @@ async fn dismiss(
     id: Identity,
     Path(notification): Path<Uuid>,
 ) -> Result<axum::http::StatusCode, ApiError> {
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM notifications n WHERE n.id=$1 AND n.organization_id=$2 AND n.expires_at>now() AND ((n.service_id IS NOT NULL AND ferrix_service_permission($3,$2,n.service_id) IS NOT NULL) OR (n.service_id IS NULL AND ferrix_project_permission($3,$2,n.project_id) IS NOT NULL)))")
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM notifications n WHERE n.id=$1 AND n.organization_id=$2 AND n.expires_at>now() AND ferrix_notification_visible($3,n))")
         .bind(notification).bind(id.organization_id).bind(id.user_id).fetch_one(&state.pool).await?;
     if !exists {
         return Err(ApiError(
@@ -109,7 +109,7 @@ async fn dismiss_all(
     id: Identity,
 ) -> Result<axum::http::StatusCode, ApiError> {
     // One statement covers all currently authorized events, including those beyond the UI's 100-row limit.
-    sqlx::query("INSERT INTO notification_dismissals(notification_id,user_id) SELECT n.id,$2 FROM notifications n WHERE n.organization_id=$1 AND n.expires_at>now() AND ((n.service_id IS NOT NULL AND ferrix_service_permission($2,$1,n.service_id) IS NOT NULL) OR (n.service_id IS NULL AND ferrix_project_permission($2,$1,n.project_id) IS NOT NULL)) ON CONFLICT DO NOTHING")
+    sqlx::query("INSERT INTO notification_dismissals(notification_id,user_id) SELECT n.id,$2 FROM notifications n WHERE n.organization_id=$1 AND n.expires_at>now() AND ferrix_notification_visible($2,n) ON CONFLICT DO NOTHING")
         .bind(id.organization_id).bind(id.user_id).execute(&state.pool).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
@@ -227,8 +227,29 @@ pub(crate) async fn record(
     tx.commit().await?;
     Ok(())
 }
+pub(crate) async fn remind(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO notifications(id,organization_id,scan_grant_id,kind,title,message,expires_at)
+ SELECT gen_random_uuid(),g.organization_id,g.id,'scan_exception_expiring','CVE exception expiring',
+ g.cve || ' · ' || left(g.image_id,19) || ' expires ' || to_char(g.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI') || ' UTC',g.expires_at
+ FROM scan_allowlist g WHERE g.expires_at>now() AND g.expires_at<=now()+interval '168 hours'
+ AND NOT EXISTS(SELECT FROM notifications n WHERE n.scan_grant_id=g.id)
+ ON CONFLICT (scan_grant_id) DO NOTHING").execute(pool).await?;
+    Ok(())
+}
+
+async fn reminders(pool: sqlx::PgPool, mut stop: tokio::sync::watch::Receiver<bool>) {
+    let mut timer = tokio::time::interval(std::time::Duration::from_secs(60));
+    while !*stop.borrow() {
+        tokio::select! {
+        _=stop.changed()=>break,
+        _=timer.tick()=> if remind(&pool).await.is_err(){tracing::warn!("CVE reminder check failed");}
+        }
+    }
+}
+
 pub async fn run_worker(state: AppState, stop: tokio::sync::watch::Receiver<bool>) {
     tokio::join!(
+        reminders(state.pool.clone(), stop.clone()),
         crate::deployments::observability::history::run_worker(state.clone(), stop.clone()),
         crate::operations::run(state, stop)
     );

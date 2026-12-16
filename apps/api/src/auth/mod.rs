@@ -37,6 +37,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
             "/admin/organizations/{id}/scan-allowlist",
             get(scan_allowlist::platform_list).post(scan_allowlist::platform_change),
         )
+        .route("/organizations/scan-schedule", post(scan_policy::schedule))
         .route("/organizations/scan-policy", post(scan_policy::update))
         .route(
             "/admin/organizations/{id}/scan-policy",

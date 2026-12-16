@@ -70,7 +70,7 @@ fn text(value: &Value, key: &str) -> String {
         .take(180)
         .collect()
 }
-fn report(
+pub(super) fn report(
     exceptions: &scan_override::Exceptions,
     policy: ScanPolicy,
     value: Value,
@@ -555,6 +555,37 @@ async fn execute(
     .await?;
     output(state, helper).await
 }
+pub(super) async fn inspect(
+    state: &AppState,
+    id: Uuid,
+    application_id: Uuid,
+    image: &str,
+) -> Result<Value, String> {
+    let helper = format!("ferrix-scan-{}", id.simple());
+    let volume = work(id);
+    let request = ScanRequest {
+        id,
+        application_id,
+        image_id: image.to_owned(),
+    };
+    let result = tokio::time::timeout(
+        Duration::from_secs(300),
+        state.image_scanner.inspect(state, &request),
+    )
+    .await
+    .map_err(|_| failure())
+    .and_then(|r| r);
+    // On ordinary errors, clean up immediately. Worker recovery handles cancellation/crash.
+    let cleanup = tokio::time::timeout(
+        Duration::from_secs(15),
+        remove(state, &helper, &volume, id, application_id),
+    )
+    .await;
+    if !matches!(cleanup, Ok(Ok(()))) {
+        return Err("Scanner cleanup is pending. Retry after Docker recovery; previous deployment is preserved.".into());
+    }
+    result
+}
 pub(super) async fn scan(
     state: &AppState,
     conn: &mut PgConnection,
@@ -571,29 +602,7 @@ pub(super) async fn scan(
             .await
             .map_err(|_| failure())?;
     sqlx::query("UPDATE deployments SET scan_status='running',scan_started_at=now() WHERE id=$1 AND status='running'").bind(job.id).execute(&mut *conn).await.map_err(|_|failure())?;
-    let helper = format!("ferrix-scan-{}", job.id.simple());
-    let volume = work(job.id);
-    let request = ScanRequest {
-        id: job.id,
-        application_id: job.application_id,
-        image_id: image.to_owned(),
-    };
-    let result = tokio::time::timeout(
-        Duration::from_secs(300),
-        state.image_scanner.inspect(state, &request),
-    )
-    .await
-    .map_err(|_| failure())
-    .and_then(|r| r);
-    // On ordinary errors, clean up immediately. Worker recovery handles cancellation/crash.
-    let cleanup = tokio::time::timeout(
-        Duration::from_secs(15),
-        remove(state, &helper, &volume, job.id, job.application_id),
-    )
-    .await;
-    if !matches!(cleanup, Ok(Ok(()))) {
-        return Err("Scanner cleanup is pending. Retry after Docker recovery; previous deployment is preserved.".into());
-    }
+    let result = inspect(state, job.id, job.application_id, image).await;
     let result = match result {
         Ok(value) => scan_override::resolve(conn, job, image)
             .await

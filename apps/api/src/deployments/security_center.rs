@@ -28,11 +28,18 @@ WITH visible AS MATERIALIZED (
  SELECT a.id service_id,a.name service,p.name project,e.name environment,a.active_deployment_id
  FROM projects p JOIN environments e ON e.project_id=p.id JOIN applications a ON a.environment_id=e.id
  WHERE p.organization_id=$1 AND ferrix_service_permission($2,$1,a.id) IS NOT NULL
+), latest AS (
+ SELECT v.*,coalesce(r.scan_status,d.scan_status) scan_status,coalesce(r.scan_finished_at,d.scan_finished_at) scan_finished_at,
+ coalesce(r.scan_summary,d.scan_summary) scan_summary,coalesce(r.scan_report,d.scan_report) scan_report
+ FROM visible v LEFT JOIN deployments d ON d.id=v.active_deployment_id AND d.application_id=v.service_id
+ LEFT JOIN LATERAL (SELECT * FROM image_rescans WHERE deployment_id=d.id AND application_id=v.service_id
+ AND organization_id=$1 AND image_id=d.image_id AND scan_status IN ('passed','attention')
+ ORDER BY scan_finished_at DESC LIMIT 1) r ON true
 ), active AS (
- SELECT v.*,d.scan_status,d.scan_finished_at,d.scan_summary,d.scan_report,
+ SELECT d.*,
    COALESCE((d.scan_summary#>>'{counts,CRITICAL}')::int,0) critical,
    COALESCE((d.scan_summary#>>'{counts,HIGH}')::int,0) high
- FROM visible v LEFT JOIN deployments d ON d.id=v.active_deployment_id AND d.application_id=v.service_id
+ FROM latest d
 )";
 
 const OVERVIEW: &str = "
@@ -66,9 +73,15 @@ const HISTORY: &str = "
    d.scan_summary->'total' findings,d.scan_summary->'blocking_count' blocking,
    d.scan_summary#>'{counts,CRITICAL}' critical,d.scan_summary#>'{counts,HIGH}' high,
    d.scan_summary->'inventory_detected' inventory,
-   d.scan_summary->'exception_count' exceptions,d.scan_override_of IS NOT NULL AS approved
- FROM visible v JOIN deployments d ON d.application_id=v.service_id
- WHERE d.scan_status IN ('running','passed','blocked','error')";
+   d.scan_summary->'exception_count' exceptions,d.approved,d.source
+ FROM visible v JOIN (
+ SELECT id,application_id,scan_status,scan_finished_at,scan_started_at,created_at,scan_summary,
+ scan_override_of IS NOT NULL approved,'Deployment' source FROM deployments
+ WHERE scan_status IN ('running','passed','blocked','error')
+ UNION ALL
+ SELECT id,application_id,scan_status,scan_finished_at,scan_started_at,created_at,scan_summary,false,'Scheduled'
+ FROM image_rescans WHERE organization_id=$1
+ ) d ON d.application_id=v.service_id";
 
 const EXCEPTIONS: &str = "
  SELECT id,cve,image_id,created_at,expires_at FROM scan_allowlist
@@ -98,7 +111,7 @@ pub(super) async fn read(
             ));
         }
         Tab::Policies => {
-            return Ok(Json(sqlx::query_scalar("SELECT jsonb_build_object('policy',scan_policy) FROM auth_organizations WHERE id=$1")
+            return Ok(Json(sqlx::query_scalar("SELECT jsonb_build_object('policy',scan_policy,'rescan_days',rescan_days,'next_at',rescan_next_at) FROM auth_organizations WHERE id=$1")
             .bind(id.organization_id).fetch_one(&state.pool).await?));
         }
         Tab::Exceptions if !manager => {
@@ -116,7 +129,7 @@ pub(super) async fn read(
         Tab::History => (
             HISTORY,
             "scanned_at DESC,id",
-            "project,environment,service,status,policy,image_id,id",
+            "project,environment,service,status,policy,image_id,id,source",
         ),
         Tab::Vulnerabilities => (
             FINDINGS,

@@ -216,7 +216,7 @@ Both GitHub App and manual GitHub builds snapshot these values when queued. Runt
 
 ## Security Center
 
-Open Workspace → Security Center to review saved Trivy results for the current organization. The page is read-only. Refresh workspace reloads the current tab and any open scan report without invoking Trivy.
+Open Workspace → Security Center to review saved Trivy results for the current organization. Refresh workspace reloads the current tab and any open scan report without invoking Trivy.
 
 - **Overview** counts Critical and High findings per visible active deployment, including unfixed and excepted findings. Affected Services counts each service with either severity once. Two services using the same image count separately. Review coverage before interpreting a zero count because missing scans and limited inventories leave gaps.
 - **Vulnerabilities** searches the findings retained for active deployments. Reports keep up to 200 entries each. The cards still use the full totals.
@@ -224,6 +224,14 @@ Open Workspace → Security Center to review saved Trivy results for the current
 - **Exceptions** shows unexpired CVE grants across the organization. Only organization owners and admins can see this list and the Active Exceptions count. Revocation or expiry changes the list without rewriting historical decisions.
 - **Scan History** includes blocked attempts, errors and one-time retries. Open a report to review the decision at scan time. A one-time approval does not count as an active CVE grant.
 - **Policies** identifies the current organization threshold. Policy changes apply to future scans.
+
+### Scheduled Rescan and CVE expiry reminders
+
+Organization owners and admins with recent verification can change the schedule in Security Center → Policies. Off is the default. Daily and Weekly queue the first batch on the next available scan turn, then every 24 or 168 hours. Missed batches coalesce. Disabling clears queued scans and lets an in-progress scan finish. The worker takes one scan when idle or after five busy cycles under sustained deployment load. A new deployment may wait for the current scan.
+
+The worker scans each active deployment by local immutable image ID. A missing image or scanner error leaves the last usable report in place. Attention means the current policy would block this image after applying valid CVE grants. One-time approvals never carry over. Rescans never redeploy services or change deployment decisions. History retains ten recent attempts per service plus the latest usable result for its active deployment.
+
+Independent of scheduling, the notification worker checks every minute for grants expiring within seven days. Each grant generates one in-app reminder for organization owners and admins. Reminders disappear on expiry or revocation and never go to project webhooks.
 
 ## Organization scan policy
 

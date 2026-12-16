@@ -249,18 +249,27 @@ impl Exceptions {
     }
 }
 
+pub(super) async fn allowlist(
+    conn: &mut PgConnection,
+    org: Uuid,
+    image: &str,
+) -> Result<Exceptions, String> {
+    let error = "Could not verify scan exceptions.";
+    let allowed:Vec<String>=sqlx::query_scalar("SELECT cve FROM scan_allowlist WHERE organization_id=$1 AND image_id=$2 AND expires_at>clock_timestamp()")
+        .bind(org).bind(image).fetch_all(&mut *conn).await.map_err(|_|error)?;
+    let exceptions = Exceptions {
+        allowed: allowed.into_iter().collect(),
+        ..Default::default()
+    };
+    Ok(exceptions)
+}
 pub(super) async fn resolve(
     conn: &mut PgConnection,
     job: &worker::Job,
     image: &str,
 ) -> Result<Exceptions, String> {
     let error = "Could not verify scan exceptions.";
-    let allowed:Vec<String>=sqlx::query_scalar("SELECT cve FROM scan_allowlist WHERE organization_id=$1 AND image_id=$2 AND expires_at>clock_timestamp()")
-        .bind(job.organization_id).bind(image).fetch_all(&mut *conn).await.map_err(|_|error)?;
-    let mut exceptions = Exceptions {
-        allowed: allowed.into_iter().collect(),
-        ..Default::default()
-    };
+    let mut exceptions = allowlist(conn, job.organization_id, image).await?;
     let source: Option<Uuid> =
         sqlx::query_scalar("SELECT scan_override_of FROM deployments WHERE id=$1")
             .bind(job.id)
