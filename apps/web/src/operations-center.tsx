@@ -17,7 +17,7 @@ const views = {
   },
   'resource-analytics': {
     title: 'Service usage', cards: ['Measured services', 'Total avg CPU · cores', 'Total avg RAM · MiB', 'Samples'],
-    hint: 'Totals sum service averages over retained samples. Missing measurements are excluded.',
+    hint: 'Totals sum service averages over retained samples. Change compares the second half of the range with the first. A dash means insufficient data.',
     filters: ['cpu', 'memory'],
   },
   'backup-verification': {
@@ -30,7 +30,7 @@ type Row = {
   id: string; project_id: string; service_id: string; service: string; project: string; environment: string; status: string
   created_at: string; active_deployment_id: string | null; image: string; git_commit: string | null; trigger_kind: string
   scan_status: string; seconds: number | null; cpu: number | null; peak_cpu: number | null; memory: number | null
-  peak_memory: number | null; samples: number; latest: string | null; checked: string | null; engine: string
+  cpu_change: number | null; memory_change: number | null; peak_memory: number | null; samples: number; latest: string | null; checked: string | null; engine: string
   managed_database_name: string | null; size_bytes: number; storage: string
 }
 type Result = { total: number; summary: (number | null)[]; items: Row[] }
@@ -49,9 +49,12 @@ const deploymentColumns: DataColumn<Row>[] = [
   { id: 'scan', label: 'Scan', value: r => r.scan_status },
   { id: 'duration', label: 'Duration', value: r => r.seconds == null ? '—' : r.seconds + 's' },
 ]
+const change = (value: number | null) => value == null ? '—' : (value > 0 ? '+' : '') + value.toLocaleString()
 const resourceColumns: DataColumn<Row>[] = [
   service, { id:'cpu', label:'Avg cores', value:r=>r.cpu ?? '—' }, { id:'peak_cpu', label:'Peak cores', value:r=>r.peak_cpu ?? '—' },
+  { id:'cpu_change', label:'Change · cores', value:r=>change(r.cpu_change) },
   { id:'memory', label:'Avg MiB', value:r=>r.memory ?? '—' }, { id:'peak_memory', label:'Peak MiB', value:r=>r.peak_memory ?? '—' },
+  { id:'memory_change', label:'Change · MiB', value:r=>change(r.memory_change) },
   { id:'samples', label:'Samples', value:r=>r.samples }, { id:'latest', label:'Last sample', value:r=>date(r.latest) },
 ]
 

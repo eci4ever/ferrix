@@ -54,7 +54,10 @@ def scenario(origin):
             time.sleep(.5)
         raise AssertionError('Backup/restore timed out')
     for engine in ['postgres', 'mariadb']:
-        service = manager.request('POST', f'/environments/{environment}/services', {'kind': 'database', 'name': engine+' audit', 'engine': engine}, expected=201)['id']
+        config = {'kind': 'database', 'name': engine+' audit', 'engine': engine}
+        if image_id := os.environ.get(f'FERRIX_TEST_{engine.upper()}_IMAGE_ID'):
+            config['image_id'] = image_id
+        service = manager.request('POST', f'/environments/{environment}/services', config, expected=201)['id']
         base = f'/services/{service}/backups'
         manager.request('POST', base, {}, expected=422)
         container = wait_deploy(service, manager.request('POST', f'/services/{service}/deploy', {}, expected=202))
@@ -99,9 +102,23 @@ def scenario(origin):
         assert database_sql(restored['container_id'], engine, 'SELECT value FROM audit_data;')=='before'
         assert database_sql(container, engine, 'SELECT value FROM audit_data ORDER BY value;')=='after\nbefore'
         manager.request('POST', f'/services/{target}/backups/{backup["id"]}/restore', {'name': 'Wrong source'}, expected=404)
+        def verify(expected):
+            url = '/backup-verification/' + backup['id']
+            student.request('POST', url, {}, expected=403)
+            manager.request('POST', url, {}, expected=202)
+            for _ in range(150):
+                report = manager.request('GET', '/backup-verification?q=' + backup['id'])
+                status = report['items'][0]['status']
+                if status not in ('queued', 'running'):
+                    break
+                time.sleep(.5)
+            assert status == expected, status
+            print(engine, manifest['storage'], status, flush=True)
+        verify('verified')
         # Corrupt metadata only inside this disposable schema: the real worker must reject integrity mismatch.
         original = manifest['sha256']
         live.sql(f"UPDATE {live.SCHEMA}.database_jobs SET sha256=repeat('0',64) WHERE id='{backup['id']}'")
+        verify('mismatch')
         corrupt = manager.request('POST', base+f'/{backup["id"]}/restore', {'name': engine+' corrupt rejected'}, expected=202)
         failed = wait_job(service, corrupt, expected='failed')
         assert 'checksum' in failed['message'].lower() or 'integrity' in failed['message'].lower(), failed['message']

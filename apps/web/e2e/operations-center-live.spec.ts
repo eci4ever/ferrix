@@ -14,7 +14,8 @@ test('centers show the real deployment decision and available measurements and b
   }
   const project = await api('/projects', { name: 'Center checks' })
   const env = (await api('/projects/' + project.id + '/environments')).environments[0]
-  const service = await api('/environments/' + env.id + '/services', { kind:'database', engine:'postgres', name:'Center DB' })
+  const imageId = process.env.FERRIX_TEST_POSTGRES_IMAGE_ID
+  const service = await api('/environments/' + env.id + '/services', { kind:'database', engine:'postgres', image_id:imageId, name:'Center DB' })
   const path = '/services/' + service.id
   await api(path + '/deploy', {})
   const deployments = path + '/deployments'
@@ -27,6 +28,7 @@ test('centers show the real deployment decision and available measurements and b
   await page.getByLabel('Status',{exact:true}).selectOption(active.status)
   await refresh()
   await expect(page.getByRole('link',{name:new RegExp(active.id.slice(0,8))})).toHaveAttribute('href',new RegExp(active.id))
+  if (imageId) expect(active.status).toBe('succeeded')
   if (active.status === 'failed') {
     expect(active.scan_status).toBe('blocked')
     await expect(page.getByRole('cell',{name:'blocked',exact:true})).toBeVisible()

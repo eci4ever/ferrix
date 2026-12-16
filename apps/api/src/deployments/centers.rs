@@ -85,9 +85,11 @@ pub(super) async fn resources(
     list(state,id,f,Report{
  rows:"SELECT v.*,v.service_id id,m.*,CASE WHEN cpu IS NULL AND memory IS NULL THEN 'no data' ELSE 'measured' END status
  FROM visible v CROSS JOIN LATERAL (
- SELECT round(avg(cpu),3) cpu,round(max(cpu),3) peak_cpu,round(avg(memory)/1048576,1) memory,
+ SELECT round(avg(cpu) FILTER (WHERE recent) - avg(cpu) FILTER (WHERE NOT recent),3) cpu_change,
+ round((avg(memory) FILTER (WHERE recent) - avg(memory) FILTER (WHERE NOT recent))/1048576,1) memory_change,
+ round(avg(cpu),3) cpu,round(max(cpu),3) peak_cpu,round(avg(memory)/1048576,1) memory,
  round(max(memory)/1048576,1) peak_memory,count(*) samples,max(collected_at) latest
- FROM (SELECT (data->>'cpu_cores_used')::numeric cpu,(data->>'memory_used_bytes')::numeric memory,collected_at
+ FROM (SELECT collected_at>=now()-$5::int*interval '30 minutes' recent,(data->>'cpu_cores_used')::numeric cpu,(data->>'memory_used_bytes')::numeric memory,collected_at
  FROM telemetry_samples WHERE service_id=v.service_id AND NOT error AND NOT marker AND collected_at>=now()-$5::int*interval '1 hour') s
  WHERE cpu IS NOT NULL OR memory IS NOT NULL) m",
  cards:"count(*) FILTER(WHERE samples>0),sum(cpu),sum(memory),coalesce(sum(samples),0)",search:"status",order
@@ -150,6 +152,12 @@ mod tests {
         let data = f.request("GET", metrics, Value::Null).await.body;
         assert_eq!(data["items"][0]["cpu"], 0.5, "{data}");
         assert_eq!(data["items"][0]["memory"].as_f64(), Some(2.));
+        assert!(data["items"][0]["cpu_change"].is_null());
+        sqlx::query("INSERT INTO telemetry_samples(service_id,data,collected_at) VALUES ($1,$2,now()-interval '18 hours')")
+            .bind(f.service).bind(json!({"cpu_cores_used":0.25,"memory_used_bytes":3145728})).execute(pool).await.unwrap();
+        let trend = f.request("GET", metrics, Value::Null).await.body;
+        assert_eq!(trend["items"][0]["cpu_change"], 0.25);
+        assert_eq!(trend["items"][0]["memory_change"].as_f64(), Some(-1.));
         assert_eq!(f.request("GET", checks, Value::Null).await.body["total"], 0);
         sqlx::query("UPDATE auth_members SET role='member' WHERE user_id=$1")
             .bind(f.user)

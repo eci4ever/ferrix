@@ -19,6 +19,7 @@ use services::{DatabaseConfig, DatabaseEngine};
 use sqlx::PgConnection;
 use std::{collections::HashMap, time::Duration};
 use tokio::sync::watch;
+pub(super) use verification::cycle as verify_next;
 
 pub(super) fn routes(state: AppState) -> Router<AppState> {
     Router::new()
@@ -648,10 +649,7 @@ pub(super) async fn cycle(
     conn: &mut PgConnection,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Result<bool, String> {
-    if cycle_for(state, conn, shutdown, None).await? {
-        return Ok(true);
-    }
-    verification::cycle(state, conn, shutdown).await
+    cycle_for(state, conn, shutdown, None).await
 }
 pub(in crate::deployments) async fn cycle_for(
     state: &AppState,

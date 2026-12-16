@@ -35,7 +35,7 @@ struct Check {
     verification_status: String,
 }
 
-pub(super) async fn cycle(
+pub(in crate::deployments) async fn cycle(
     state: &AppState,
     conn: &mut PgConnection,
     shutdown: &mut watch::Receiver<bool>,
