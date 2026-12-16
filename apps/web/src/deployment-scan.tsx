@@ -38,7 +38,7 @@ export function DeploymentScan({ expanded, onExpand, ...props }: ReportProps & {
   </div>
 }
 
-export function ScanReport({ serviceId, deploymentId, status = 'not_scanned', summary, platformList, onQueued }: ReportProps & { platformList?: string; onQueued?: () => void }) {
+export function ScanReport({ serviceId, deploymentId, status = 'not_scanned', summary, platformList, onQueued, readOnly }: ReportProps & { readOnly?: boolean; platformList?: string; onQueued?: () => void }) {
   const path = platformList ? [platformList, serviceId, deploymentId, 'scan'].join('/') : `/services/${serviceId}/deployments/${deploymentId}/scan`
   const query=useScopedWorkspaceQuery<Details>(['deployment-scan',path,status],path,true,0,{staleTime:0,sanitize:scanMetadata})
   const [verified,setVerified]=useState('')
@@ -58,7 +58,7 @@ export function ScanReport({ serviceId, deploymentId, status = 'not_scanned', su
         <p className="text-sm font-medium">{policy.name} · {shown.blocking_count ?? shown.fixable_high_critical} blocking findings · Fixable {policy.threshold}</p>
         <p className="text-sm">{shown.fixable_high_critical} fixable HIGH/CRITICAL · {shown.unfixed_high_critical} HIGH/CRITICAL without published fixes · {shown.total} findings total.</p><p className="break-all text-xs text-muted-foreground">{shown.scanner} · {shown.image_id}</p><p className="text-sm text-muted-foreground">A passed scan is not a guarantee of zero vulnerabilities. Results reflect the scanner database at scan time. Showing {shown.shown} of {shown.total}, with blocking findings prioritized when truncated.</p></> : <p className="text-sm text-muted-foreground">{details.status==='not_scanned'?'This historical deployment has no scan result. New deploys and rollbacks are scanned.':details.status==='error'?'No scan result is available. Fix the scanner issue, then start a new deployment.':'Results appear when scanning finishes.'}</p>}
       {shown?.exception_count ? <Badge variant="outline" className="self-start">{shown.exception_count} findings allowed by exception</Badge> : null}
-      {details.can_override && details.status === 'blocked' && details.summary && <DeployAnyway key={path + details.summary.image_id} onQueued={onQueued} path={path} imageId={details.summary.image_id} />}
+      {!readOnly && details.can_override && details.status === 'blocked' && details.summary && <DeployAnyway key={path + details.summary.image_id} onQueued={onQueued} path={path} imageId={details.summary.image_id} />}
       {details.finished_at ? <p className="text-xs text-muted-foreground">Scanned {new Date(details.finished_at).toLocaleString()}</p> : null}
       {details.findings?.length ? <DataTable label="Image vulnerabilities" data={details.findings.map((finding,index)=>({...finding,vulnerability_id:finding.id,id:String(index)}))} columns={[
         {id:'severity',label:'Severity',value:row=>row.severity,cell:row=>row.blocking ? <Badge variant="destructive">{row.severity} · Blocking</Badge> : row.exception ? <Badge variant="outline">{row.severity} · {row.exception === 'override' ? 'Approved once' : 'Allowlisted'}</Badge> : row.severity},

@@ -9,6 +9,7 @@ mod readiness;
 mod readiness_tests;
 mod registries;
 mod scan_override;
+mod security_center;
 pub use image_scan::{DockerImageScanner, ImageScanner, ScanRequest};
 pub(crate) mod project_bundles;
 mod quotas;
@@ -48,6 +49,7 @@ use uuid::Uuid;
 
 pub fn routes(state: AppState) -> Router<AppState> {
     let reads = Router::new()
+        .route("/security-center", get(security_center::read))
         .route("/projects/{id}/environments", get(environments))
         .route("/environments/{id}/applications", get(applications))
         .route("/applications/{id}", get(application))

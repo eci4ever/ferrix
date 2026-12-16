@@ -214,6 +214,17 @@ In Source, select GitHub repository and Use my Dockerfile. Enter public Build Ar
 
 Both GitHub App and manual GitHub builds snapshot these values when queued. Runtime Environment values are separate. Never put credentials here. Source editors can read the values and builds may expose them in logs, image history or client bundles.
 
+## Security Center
+
+Open Workspace → Security Center to review saved Trivy results for the current organization. The page is read-only. Refresh workspace reloads the current tab and any open scan report without invoking Trivy.
+
+- **Overview** counts Critical and High findings per visible active deployment, including unfixed and excepted findings. Affected Services counts each service with either severity once. Two services using the same image count separately. Review coverage before interpreting a zero count because missing scans and limited inventories leave gaps.
+- **Vulnerabilities** searches the findings retained for active deployments. Reports keep up to 200 entries each. The cards still use the full totals.
+- **Services** shows the active scan status for each accessible service. A blocked replacement leaves the previous deployment and its counts in place.
+- **Exceptions** shows unexpired CVE grants across the organization. Only organization owners and admins can see this list and the Active Exceptions count. Revocation or expiry changes the list without rewriting historical decisions.
+- **Scan History** includes blocked attempts, errors and one-time retries. Open a report to review the decision at scan time. A one-time approval does not count as an active CVE grant.
+- **Policies** identifies the current organization threshold. Policy changes apply to future scans.
+
 ## Organization scan policy
 
 Owners and organization admins choose Organization → Overview → Security. Platform admins can also open the target organization in Platform → Organizations. Saving requires identity verification within the last 15 minutes. Activity records the actor, target organization and policy transition.
