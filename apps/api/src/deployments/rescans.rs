@@ -14,7 +14,9 @@ async fn enqueue(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
  JOIN environments e ON e.project_id=p.id JOIN applications a ON a.environment_id=e.id
  JOIN deployments d ON d.id=a.active_deployment_id AND d.application_id=a.id
  WHERE d.status='succeeded' AND d.image_id ~ '^sha256:[a-f0-9]{64}$'
- ON CONFLICT DO NOTHING",
+ ON CONFLICT (application_id) WHERE scan_finished_at IS NULL DO UPDATE
+ SET deployment_id=excluded.deployment_id,image_id=excluded.image_id,organization_id=excluded.organization_id
+ WHERE image_rescans.scan_status='queued'",
     )
     .execute(conn)
     .await?;
@@ -154,7 +156,23 @@ mod tests {
             StatusCode::NO_CONTENT
         );
         enqueue(&mut conn).await.unwrap();
+        // A new active deployment can supersede queued work before the next interval.
+        let replacement = Uuid::new_v4();
+        sqlx::query("INSERT INTO deployments(id,application_id,image,image_id,container_port,status,scan_status)
+            VALUES($1,$2,'replacement',$3,80,'succeeded','passed')").bind(replacement).bind(f.service).bind(&image).execute(pool).await.unwrap();
+        sqlx::query("UPDATE applications SET active_deployment_id=$1 WHERE id=$2")
+            .bind(replacement)
+            .bind(f.service)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE auth_organizations SET rescan_next_at=now() WHERE id=$1")
+            .bind(f.org)
+            .execute(pool)
+            .await
+            .unwrap();
         let job = claim(&mut conn).await.unwrap().unwrap();
+        assert_eq!(job.deployment_id, replacement);
         assert_eq!(job.image_id, image);
         sqlx::query("UPDATE image_rescans SET scan_status='attention',scan_finished_at=now(),scan_summary=$1,scan_report='[]' WHERE id=$2").bind(json!({"counts":{"HIGH":4}})).bind(job.id).execute(pool).await.unwrap();
         assert!(claim(&mut conn).await.unwrap().is_none());

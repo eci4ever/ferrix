@@ -473,6 +473,7 @@ async fn cycle(
     state: &AppState,
     conn: &mut PgConnection,
     shutdown: &mut watch::Receiver<bool>,
+    rescan_turn: bool,
 ) -> Result<bool, String> {
     // The exclusive session lock guarantees that no other live worker owns these running jobs.
     sqlx::query("UPDATE deployments SET scan_status=CASE WHEN scan_status IN ('pending','running') THEN 'error' ELSE scan_status END,scan_error=CASE WHEN scan_status IN ('pending','running') THEN 'Scan interrupted by worker restart.' ELSE scan_error END,status='failed',finished_at=now(),logs=logs || E'Deployment interrupted by worker restart. Redeploy to try again.\\n' WHERE status='running'")
@@ -482,6 +483,10 @@ async fn cycle(
     }
     cleanup(state, conn).await?;
     super::services::replacement::restore_pending(state, conn).await?;
+    // Bound waiting under sustained deployment load, without delaying recovery.
+    if rescan_turn && super::rescans::cycle(state, conn, shutdown).await? {
+        return Ok(true);
+    }
     if super::backups::cycle(state, conn, shutdown).await? {
         return Ok(true);
     }
@@ -508,10 +513,14 @@ async fn cycle(
         Ok(true)
     } else {
         cleanup(state, conn).await?;
+        if rescan_turn {
+            return Ok(false);
+        }
         super::rescans::cycle(state, conn, shutdown).await
     }
 }
 pub async fn run_worker(state: AppState, mut shutdown: watch::Receiver<bool>) {
+    let mut busy_cycles = 0;
     loop {
         if *shutdown.borrow() {
             return;
@@ -526,7 +535,9 @@ pub async fn run_worker(state: AppState, mut shutdown: watch::Receiver<bool>) {
             let locked:bool=sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtextextended(current_database() || ':' || current_schema() || ':ferrix-deploy',0))")
                 .fetch_one(&mut *conn).await.map_err(|_|"Could not acquire deployment worker lock.")?;
             if !locked {return Ok::<_,String>(false);}
-            let result=cycle(&state,&mut conn,&mut shutdown).await;
+            let rescan_turn = busy_cycles >= 5;
+            let result=cycle(&state,&mut conn,&mut shutdown,rescan_turn).await;
+            busy_cycles = if !rescan_turn && matches!(result, Ok(true)) { busy_cycles+1 } else { 0 };
             // Never return a locked session to the pool if unlock fails.
             if sqlx::query("SELECT pg_advisory_unlock(hashtextextended(current_database() || ':' || current_schema() || ':ferrix-deploy',0))").execute(&mut *conn).await.is_err() || result.is_err() {
                 let _=conn.close().await;

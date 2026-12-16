@@ -208,7 +208,7 @@ function Schedule({ manager, current, next, refreshing }: {
           <Button disabled={saving || refreshing || draft == null || draft === current} onClick={() => void save()}>{saving ? 'Saving…' : 'Save schedule'}</Button>
         </div>
         {error ? <Alert variant="destructive"><AlertTitle>{error}</AlertTitle></Alert> : saved && <p role="status">Schedule saved.</p>}
-        <CardDescription>Changing frequency queues a first batch when the worker is free. Recent identity verification required.</CardDescription>
+        <CardDescription>Daily or weekly starts a new batch. A running scan may delay deployment. Off cancels queued scans and lets the current scan finish. Recent identity verification required.</CardDescription>
         <p>Owners and admins receive a CVE expiry reminder in Notifications seven days before each exception expires.</p>
       </>}
     </CardContent>

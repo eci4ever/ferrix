@@ -227,7 +227,7 @@ Open Workspace → Security Center to review saved Trivy results for the current
 
 ### Scheduled Rescan and CVE expiry reminders
 
-Organization owners and admins with recent verification can change the schedule in Security Center → Policies. Off is the default. Daily and Weekly queue the first batch when the deployment worker is free, then every 24 or 168 hours. Missed batches coalesce. Disabling clears queued scans and lets an in-progress scan finish. A new deployment may wait for the current scan.
+Organization owners and admins with recent verification can change the schedule in Security Center → Policies. Off is the default. Daily and Weekly queue the first batch on the next available scan turn, then every 24 or 168 hours. Missed batches coalesce. Disabling clears queued scans and lets an in-progress scan finish. The worker takes one scan when idle or after five busy cycles under sustained deployment load. A new deployment may wait for the current scan.
 
 The worker scans each active deployment by local immutable image ID. A missing image or scanner error leaves the last usable report in place. Attention means the current policy would block this image after applying valid CVE grants. One-time approvals never carry over. Rescans never redeploy services or change deployment decisions. History retains ten recent attempts per service plus the latest usable result for its active deployment.
 
