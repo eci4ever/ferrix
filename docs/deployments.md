@@ -216,7 +216,7 @@ Both GitHub App and manual GitHub builds snapshot these values when queued. Runt
 
 ## Security Center
 
-Open Workspace → Security Center to review saved Trivy results for the current organization. Refresh workspace reloads the current tab and any open scan report without invoking Trivy.
+Open Operations → Security Center to review saved Trivy results for the current organization. Refresh workspace reloads the current tab and any open scan report without invoking Trivy.
 
 - **Overview** counts Critical and High findings per visible active deployment, including unfixed and excepted findings. Affected Services counts each service with either severity once. Two services using the same image count separately. Review coverage before interpreting a zero count because missing scans and limited inventories leave gaps.
 - **Vulnerabilities** searches the findings retained for active deployments. Reports keep up to 200 entries each. The cards still use the full totals.
