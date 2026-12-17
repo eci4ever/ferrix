@@ -2,9 +2,9 @@
 
 Prioritize reliability and validation before adding major features.
 
-- [ ] **Performance audit** (#366, in progress). Measure CPU, memory, database queries and polling. Start with telemetry history and operations pages. Storage worker and Capacity benchmarks added in #368. Profile sustained deployment and scan workloads next.
+- [ ] **Performance audit** (#366, in progress). Measure CPU, memory, database queries and polling. Start with telemetry history and operations pages. Storage worker and Capacity benchmarks added in #368. Deployment and Trivy benchmarks added in #370. Next profile larger builds over a longer soak test.
 - [ ] **Security audit**. Review tenant boundaries, permissions, credential storage, dependencies and deployment isolation.
 - [ ] **Disaster recovery**. Rehearse host loss and restore from independent backups. Record recovery time and data loss.
 - [ ] **UX and mobile**. Review navigation, long tables, dialogs, keyboard access and small screens.
-- [ ] **Load testing**. #368 covers 100 projects and 2,000 services. Next simulate concurrent users on a running server. Record latency, throughput and resource limits.
+- [ ] **Load testing**. #368 covers 100 projects and 2,000 services. #370 covers 64 concurrent HTTP sessions during deployment. Next combine high service counts with mixed traffic. Record latency, throughput and resource limits.
 - [ ] **Stable v1.0.0 release**. Validate upgrades, rollback procedures, documentation and release checks.

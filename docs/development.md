@@ -984,3 +984,37 @@ Worker timings include PostgreSQL round trips. Process CPU and RSS include
 fixture setup and cleanup, exclude the database server and Docker daemon,
 and do not measure live containers or Docker inventory collection.
 Ignore capacity timings in worker-only mode.
+
+### Deployment and Trivy load test
+
+Use your local Docker socket and `FERRIX_TEST_DATABASE_URL` as above.
+The opt-in test runs ten consecutive deployments of a pinned Ferrix Nginx
+image with the real Docker worker, Trivy and the default scan policy. It
+requires registry access, Trivy database downloads and a free loopback port.
+A policy block fails the test. Review the image and findings before retrying.
+
+```sh
+FERRIX_DEPLOY_LOAD=1 cargo test --locked -p ferrix-api --lib sustained_deployments_with_users -- --ignored --nocapture
+```
+
+The test creates 64 members and sessions in one disposable schema. Every
+500 ms (or after the previous wave finishes), each session reads Home over
+loopback HTTP. Each response must show one service and the current deployment
+count. Output includes the fixture service UUID, deployment durations and
+request p50/p95 in microseconds. The fixture owns its containers, network
+and scanner cache. Images can remain in the local Docker image store.
+
+For the report benchmark, run the test executable printed by Cargo directly.
+On macOS, compare several runs of the same build profile with `/usr/bin/time`.
+
+```sh
+FERRIX_SCAN_BENCH=1 /usr/bin/time -l "$TEST_BINARY" large_report_keeps_late_blockers --nocapture
+FERRIX_DEPLOY_LOAD=1 /usr/bin/time -l "$TEST_BINARY" sustained_deployments_with_users --ignored --nocapture
+```
+
+The first command measures ten JSON parses and policy evaluations with
+10,000 synthetic findings per report. The second includes both HTTP client
+and server, fixture setup and cleanup. Neither includes PostgreSQL or Docker
+CPU and RSS. Sample the helper separately with Docker stats, filtering by
+`io.ferrix.application=<fixture UUID>` and `io.ferrix.scan=helper`.
+Short scans may finish between samples. Report cache warmup separately.
