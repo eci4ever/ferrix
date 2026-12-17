@@ -1,5 +1,6 @@
 //! Atomic allocation accounting; all reservations include current, active and queued snapshots.
 use super::*;
+use futures_util::TryStreamExt;
 use std::collections::BTreeMap;
 type Totals = BTreeMap<(String, Uuid), Usage>;
 #[derive(Clone, Default, Serialize)]
@@ -55,6 +56,7 @@ struct Allocation {
     kind: String,
     cipher: Option<Vec<u8>>,
     storage: Option<i64>,
+    snapshots: Vec<(Option<Vec<u8>>, String, bool)>,
 }
 fn accumulate(map: &mut Totals, p: Uuid, o: Uuid, u: &Usage) {
     for key in [("project", p), ("organization", o), ("host", Uuid::nil())] {
@@ -70,9 +72,20 @@ fn database_limits(
     Ok((db.memory_mib(), (db.cpus() * 100.).round() as i64))
 }
 async fn usage(state: &AppState, conn: &mut sqlx::PgConnection) -> Result<Totals, ApiError> {
-    let rows:Vec<Allocation>=sqlx::query_as("SELECT a.id,e.project_id AS project,p.organization_id AS organization,a.service_kind AS kind,a.service_cipher AS cipher,(SELECT size_bytes FROM service_storage_usage s WHERE s.application_id=a.id AND checked_at>now()-interval '5 minutes') AS storage FROM applications a JOIN environments e ON e.id=a.environment_id JOIN projects p ON p.id=e.project_id").fetch_all(&mut *conn).await?;
+    // Keep one row per service and stream its active and pending reservations together.
+    let mut rows = sqlx::query_as::<_, Allocation>(
+        "SELECT a.id,e.project_id AS project,p.organization_id AS organization,
+                a.service_kind AS kind,a.service_cipher AS cipher,s.size_bytes AS storage,
+                ARRAY(SELECT ROW(d.service_cipher,d.status,
+                      (d.source_cipher IS NOT NULL OR d.source_upload_id IS NOT NULL) AND d.pinned_image_id IS NULL)
+                      FROM deployments d WHERE d.application_id=a.id
+                      AND (d.id=a.active_deployment_id OR d.status IN ('queued','running'))) AS snapshots
+         FROM applications a JOIN environments e ON e.id=a.environment_id
+         JOIN projects p ON p.id=e.project_id
+         LEFT JOIN service_storage_usage s ON s.application_id=a.id AND s.checked_at>now()-interval '5 minutes'"
+    ).fetch(&mut *conn);
     let mut totals = Totals::new();
-    for row in rows {
+    while let Some(row) = rows.try_next().await? {
         let mut u = Usage {
             services: 1,
             databases: i64::from(row.kind == "database"),
@@ -87,11 +100,10 @@ async fn usage(state: &AppState, conn: &mut sqlx::PgConnection) -> Result<Totals
         } else {
             (u.memory_mib, u.cpu_centi) = database_limits(state, row.id, row.cipher.as_deref())?;
         }
-        let snapshots:Vec<(Option<Vec<u8>>,String,bool)>=sqlx::query_as("SELECT d.service_cipher,d.status,(d.source_cipher IS NOT NULL OR d.source_upload_id IS NOT NULL) AND d.pinned_image_id IS NULL AS build FROM deployments d WHERE d.application_id=$1 AND (d.id=(SELECT active_deployment_id FROM applications WHERE id=$1) OR d.status IN ('queued','running'))").bind(row.id).fetch_all(&mut *conn).await?;
         let mut active = (0, 0);
         let mut pending = (0, 0);
         let mut pending_exclusive = false;
-        for (cipher, status, build) in snapshots {
+        for (cipher, status, build) in row.snapshots {
             if matches!(status.as_str(), "queued" | "running") {
                 u.deployments += 1;
                 u.builds += i64::from(build);
@@ -120,15 +132,24 @@ async fn usage(state: &AppState, conn: &mut sqlx::PgConnection) -> Result<Totals
         }
         accumulate(&mut totals, row.project, row.organization, &u);
     }
-    let orphaned:Vec<(Option<Uuid>,Option<Uuid>,i64)>=sqlx::query_as("SELECT project_id,organization_id,size_bytes FROM storage_volume_usage WHERE application_id IS NULL AND size_bytes IS NOT NULL AND checked_at>now()-interval '5 minutes'").fetch_all(&mut *conn).await?;
-    for (p, o, bytes) in orphaned {
+    drop(rows);
+    add_orphans(conn, &mut totals).await?;
+    Ok(totals)
+}
+
+async fn add_orphans(conn: &mut sqlx::PgConnection, totals: &mut Totals) -> Result<(), ApiError> {
+    let mut orphaned = sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>, i64)>(
+        "SELECT project_id,organization_id,size_bytes FROM storage_volume_usage
+         WHERE application_id IS NULL AND size_bytes IS NOT NULL AND checked_at>now()-interval '5 minutes'"
+    ).fetch(&mut *conn);
+    while let Some((p, o, bytes)) = orphaned.try_next().await? {
         let u = Usage {
             storage_bytes: bytes,
             storage_samples: 1,
             ..Default::default()
         };
         if let (Some(p), Some(o)) = (p, o) {
-            accumulate(&mut totals, p, o, &u);
+            accumulate(totals, p, o, &u);
         } else {
             totals
                 .entry(("host".into(), Uuid::nil()))
@@ -136,7 +157,7 @@ async fn usage(state: &AppState, conn: &mut sqlx::PgConnection) -> Result<Totals
                 .add(&u);
         }
     }
-    Ok(totals)
+    Ok(())
 }
 pub(super) struct Reservation {
     before: Totals,

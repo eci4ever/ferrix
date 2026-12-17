@@ -275,18 +275,23 @@ impl DockerProbe {
 }
 
 pub(crate) async fn volume_inventory() -> Result<Vec<serde_json::Value>, &'static str> {
-    let value = DockerProbe::new(std::env::var("DOCKER_HOST").ok().as_deref())?
+    let mut value = DockerProbe::new(std::env::var("DOCKER_HOST").ok().as_deref())?
         .collect()
         .await?;
-    if let Some(v) = value.get("Volumes") {
+    if let Some(v) = value.get_mut("Volumes") {
         return if v.is_null() {
             Ok(Vec::new())
         } else {
-            v.as_array().cloned().ok_or("Invalid volume inventory")
+            v.as_array_mut()
+                .map(std::mem::take)
+                .ok_or("Invalid volume inventory")
         };
     }
-    if let Some(v) = value["VolumesDiskUsage"]["Items"].as_array() {
-        return Ok(v.clone());
+    if let Some(v) = value
+        .pointer_mut("/VolumesDiskUsage/Items")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        return Ok(std::mem::take(v));
     }
     if value["VolumesDiskUsage"]["TotalCount"].as_i64() == Some(0) {
         return Ok(Vec::new());
