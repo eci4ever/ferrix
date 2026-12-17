@@ -78,3 +78,40 @@ async fn retained_history_survives_redeploy_and_reopening_and_prunes() {
         std::panic::resume_unwind(e)
     }
 }
+
+#[tokio::test]
+#[ignore = "requires FERRIX_TEST_DATABASE_URL"]
+async fn history_separates_host_and_service_and_retains_newest_tied_samples() {
+    let f = Fixture::new().await;
+    sqlx::query(
+        "INSERT INTO telemetry_samples(service_id,collected_at,data)
+        SELECT service_id, now(), jsonb_build_object('seq',n)
+        FROM generate_series(1,1002) n CROSS JOIN (VALUES(NULL::uuid),($1::uuid)) v(service_id)
+        ORDER BY n",
+    )
+    .bind(f.service)
+    .execute(&f.state.pool)
+    .await
+    .unwrap();
+    for (path, expected) in [
+        ("/api/v1/monitoring/history".to_owned(), Value::Null),
+        (
+            format!("/api/v1/services/{}/history", f.service),
+            json!(f.service),
+        ),
+    ] {
+        let response = f
+            .request("GET", &format!("{path}?{}", range()), Value::Null)
+            .await;
+        assert_eq!(response.status, StatusCode::OK);
+        let body = response.body;
+        assert_eq!(body["truncated"], true);
+        let samples = body["samples"].as_array().unwrap();
+        assert_eq!(samples.len(), 1000);
+        for (i, point) in samples.iter().enumerate() {
+            assert_eq!(point["service_id"], expected);
+            assert_eq!(point["data"]["seq"], i + 3);
+        }
+    }
+    f.finish().await;
+}

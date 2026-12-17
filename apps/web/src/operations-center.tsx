@@ -69,7 +69,18 @@ export default function OperationsCenter({ kind }: { kind: keyof typeof views })
   const [pending,setPending] = useState('')
   const [error,setError] = useState('')
   const path = '/' + kind + '?' + new URLSearchParams({ q:search, page:String(page), hours, filter })
-  const query = useScopedWorkspaceQuery<Result>(['centers',path],path,true,search ? 250 : 0,{ staleTime:0, refetchInterval:usage ? 60000 : 10000 })
+  const query = useScopedWorkspaceQuery<Result>(['centers', path], path, true, search ? 250 : 0, {
+    staleTime: 0,
+    gcTime: 30_000,
+    refetchInterval: ({ state }) => {
+      if (usage) return 60_000
+      // Summary includes work on other pages. Keep live status filters responsive even when empty.
+      const counts = state.data?.summary
+      if (!counts || filter === 'queued' || filter === 'running') return 10_000
+      const active = kind === 'deployment-center' ? (counts[0] ?? 0) + (counts[1] ?? 0) : counts[1]
+      return active ? 10_000 : 30_000
+    },
+  })
   const data = query.isFetchedAfterMount && !query.error ? query.data : undefined
   const total = data?.total
   useEffect(() => {

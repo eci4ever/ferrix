@@ -287,7 +287,7 @@ Deployment Center includes failed and blocked attempts. The Active link identifi
 
 Resource Analytics ranks services by average CPU cores or working memory in MiB. The one-hour, 24-hour and seven-day windows use retained service samples, excluding errors and deployment markers. A dash means the metric is missing. Peaks reflect sampled values. Change subtracts the first half’s average from the second half’s average for each metric. Totals add service averages, so services with different lifetimes may contribute to the same total.
 
-Both reports use the current organization's service permissions. Refresh workspace preserves search and filters. Deployment and backup tables refresh every ten seconds and resource usage every minute while open.
+Both reports use the current organization's service permissions. Refresh workspace preserves search and filters. While visible, Deployment Center and Backup Verification refresh every 30 seconds when idle. They refresh every 10 seconds when the filtered results include queued or running work, or when either of those status filters is selected. Resource Analytics refreshes every minute. Use Refresh workspace for an immediate update.
 
 ## Backup Verification
 

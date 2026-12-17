@@ -1,7 +1,7 @@
 import { retainedChartData } from '@/lib/monitoring-chart-data'
 import type { RetainedHistory } from '@/lib/monitoring-chart-data'
 import {Skeleton} from '@/components/ui/skeleton'
-import {lazy,Suspense,useState} from 'react'
+import {lazy,memo,Suspense,useState} from 'react'
 import {useOperationalQuery,useWorkspaceCache} from './workspace-queries'
 import {serviceHistoryMetadata} from '@/lib/service-telemetry-metadata'
 import {fixedRange} from '@/lib/monitoring-search'
@@ -27,10 +27,10 @@ function RetainedHistoryChart({history,metric}:{history:History;metric:string}) 
  return <div className="flex min-w-0 flex-col gap-3"><Suspense fallback={<Skeleton className="h-56 w-full" />}><MonitoringChart rows={chartRows} series={[{ key: 'a', name: labels[0], color: 'var(--series-primary)' }, { key: 'b', name: labels[1], color: 'var(--series-secondary)', dash: '5 3' }]} label={`Retained ${metric} history. Gaps indicate unavailable samples, restarts or collection gaps.`} domain={[start, Math.max(start + 1000, end)]} maximum={metric === 'percent' ? Math.max(100, ...rows.flatMap(row => [row.a ?? 0, row.b ?? 0])) : undefined} format={format} markers={markers} /></Suspense><p className="text-xs text-muted-foreground">Solid: {labels[0]} · Dashed: {labels[1]}. Vertical markers show deployment, health or restart changes. Gaps are unknown values.</p>
  <details className="text-xs text-muted-foreground"><summary className="w-fit cursor-pointer rounded-sm focus-visible:outline-2">View exact retained readings</summary><div className="mt-3"><DataTable label={`${metric} retained readings`} data={rows} columns={[{ id:'at', label:'Time', value: row => row.at, numeric:true, cell: row => new Date(row.at).toLocaleString() }, { id:'a',label:labels[0],value:row=>row.a,numeric:true,cell:row=>format(row.a) }, { id:'b',label:labels[1],value:row=>row.b,numeric:true,cell:row=>format(row.b) }]} /></div></details></div>
 }
-export function RetainedHistoryDetails({ history, metric }: { history: History; metric: string }) {
+export const RetainedHistoryDetails = memo(function RetainedHistoryDetails({ history, metric }: { history: History; metric: string }) {
  const events = history.samples.filter(point => point.marker || point.error || point.data.log_gap).map(point => ({ ...point, id: String(point.id) }))
  return <><RetainedHistoryChart history={history} metric={metric}/><p className="text-xs text-muted-foreground">{history.scope}. Retention: {history.retention_days} days. {history.gaps_note}{history.truncated?' Narrow the range to inspect earlier samples.':''}</p>{events.length?<DataTable label="History events" data={events} columns={[{id:'at',label:'Collected',value:p=>p.collected_at,cell:p=>new Date(p.collected_at).toLocaleString()},{id:'event',label:'Event',value:p=>p.error?'Collection failed':p.data.log_gap?'Log collection gap':`${p.data.state??'Host'} · ${p.data.health??'Health unavailable'} · restarts ${p.data.restart_count??'unknown'}`},{id:'deployment',label:'Deployment',value:p=>p.deployment_id??'Host'},{id:'image',label:'Image',value:p=>p.image_id??'Unavailable'}]}/>:null}</>
-}
+})
 
 export function TelemetryHistory({serviceId,collapsible=false}:{serviceId?:string;collapsible?:boolean}){
  const [open,setOpen]=useState(false),[from,setFrom]=useState(()=>local(new Date(Date.now()-3600000))),[to,setTo]=useState(()=>local(new Date(Date.now()+60000))),[metric,setMetric]=useState('percent'),[query,setQuery]=useState(''),[error,setError]=useState('')
@@ -38,7 +38,7 @@ export function TelemetryHistory({serviceId,collapsible=false}:{serviceId?:strin
  const [search,setSearch]=useState(''),[before,setBefore]=useState<number|undefined>()
  const base=serviceId?`/services/${serviceId}`:'/monitoring'
  const cache=useWorkspaceCache()
- const historyQuery=useOperationalQuery<History>(['service-retained-history',serviceId??'host',range.from,range.to],`${base}/history?${new URLSearchParams(range)}`,open,{staleTime:0,sanitize:serviceHistoryMetadata})
+ const historyQuery=useOperationalQuery<History>(['service-retained-history',serviceId??'host',range.from,range.to],`${base}/history?${new URLSearchParams(range)}`,open,{staleTime:0,gcTime:30_000,sanitize:serviceHistoryMetadata})
  const params=new URLSearchParams({...range,q:search});if(before!==undefined)params.set('before',String(before))
  const logRead=useRetainedLogs(open&&serviceId?`${base}/logs/history?${params}`:undefined)
  const history=open&&!historyQuery.isFetching&&!historyQuery.error?historyQuery.data:undefined
