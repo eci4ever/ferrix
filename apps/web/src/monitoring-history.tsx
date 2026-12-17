@@ -66,13 +66,20 @@ export function MonitoringHistory({ search, onChange }: { search: MonitoringSear
   // Key describes the chosen range. Relative bounds are computed for every read,
   // including Refresh; putting Date.now() in the key would create endless reads.
   const historyQuery = useOperationalQuery<RetainedHistory>(['monitoring-history', target ?? 'host', range ?? '1h', from ?? '', to ?? ''],
-    () => `${path}?${new URLSearchParams(historyBounds({ range, from, to }))}`, open, { staleTime: 0 })
+    () => `${path}?${new URLSearchParams(historyBounds({ range, from, to }))}`, open, { staleTime: 0, gcTime: 30_000 })
   // A service assignment may change without changing the session scope. Do not
   // reveal a warm history snapshot until its fresh permission-checked read settles.
   const history = historyQuery.isFetching ? undefined : historyQuery.data
   const error = historyQuery.error?.message ?? ''
 
-  const lastSample = history?.samples.filter(sample => !sample.error && !sample.marker && !sample.data.log_gap).at(-1)
+  let lastSample
+  for (let i = (history?.samples.length ?? 0) - 1; history && i >= 0; i--) {
+    const sample = history.samples[i]
+    if (!sample.error && !sample.marker && !sample.data.log_gap) {
+      lastSample = sample
+      break
+    }
+  }
   return <TelemetryCard title="Monitoring history" description="View retained readings for the API host or a service in your active organization." collapsible open={open} onOpenChange={setOpen}>
     <CardContent className="flex min-w-0 flex-col gap-4">
       <Field className="min-w-0">
