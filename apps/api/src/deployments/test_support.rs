@@ -171,6 +171,20 @@ impl Fixture {
         )
         .await
     }
+    /// Add twenty service records per project without starting containers.
+    pub(crate) async fn seed_projects(&self, projects: i32) -> Vec<Uuid> {
+        sqlx::query_scalar(
+            "WITH p AS (
+                INSERT INTO projects(id,name,organization_id)
+                SELECT gen_random_uuid(),'load-'||i,$1 FROM generate_series(1,$2::int) i RETURNING id
+             ), e AS (
+                INSERT INTO environments(id,name,project_id) SELECT gen_random_uuid(),'production',id FROM p RETURNING id
+             )
+             INSERT INTO applications(id,environment_id,name,image,container_port)
+             SELECT gen_random_uuid(),e.id,'app-'||n,'demo',80 FROM e CROSS JOIN generate_series(1,20) n RETURNING id"
+        ).bind(self.org).bind(projects).fetch_all(&self.state.pool).await.unwrap()
+    }
+
     pub(crate) async fn finish(self) {
         let environments: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM environments")
             .fetch_all(&self.state.pool)

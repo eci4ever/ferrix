@@ -194,3 +194,26 @@ async fn uploaded_revisions_build_fail_safely_and_roll_back() {
         std::panic::resume_unwind(e)
     }
 }
+
+pub(in crate::deployments) async fn large_source(f: &Fixture, image: &str) {
+    let mut dockerfile = format!("FROM {image}\n");
+    for n in 0..16 {
+        dockerfile.push_str(&format!(
+            "COPY asset.bin /usr/share/nginx/html/asset-{n}.bin\n"
+        ));
+    }
+    let bytes = super::tests::tar_bytes(&[
+        ("Dockerfile", dockerfile.as_bytes()),
+        ("asset.bin", &vec![42; 24 * 1024 * 1024]),
+    ]);
+    let (status, preview) = upload(f, f.service, bytes).await;
+    assert!(status.is_success(), "{status}");
+    let reply = f
+        .request(
+            "POST",
+            &format!("/api/v1/services/{}/source", f.service),
+            serde_json::json!({"mode":"upload","upload_id":preview["upload_id"]}),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT);
+}

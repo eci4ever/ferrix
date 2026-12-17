@@ -39,7 +39,16 @@ pub(super) async fn starter(
     };
     let prepared =
         prepare(&bytes, &options.context, &options.dockerfile).map_err(|_| internal())?;
-    let result = persist(conn, app, user, &options, &bytes, &prepared.preview).await?;
+    let result = persist(
+        conn,
+        app,
+        user,
+        &options,
+        &bytes,
+        &prepared.preview,
+        hex::encode(Sha256::digest(&bytes)),
+    )
+    .await?;
     let revision: Uuid =
         serde_json::from_value(result["upload_id"].clone()).map_err(|_| internal())?;
     sqlx::query("UPDATE applications SET source_upload_id=$2 WHERE id=$1")
@@ -80,27 +89,34 @@ async fn upload(
     }
     let context = github::path(&options.context, true)?;
     let dockerfile = github::path(&options.dockerfile, false)?;
-    let bytes = body.to_vec();
-    let c = context.clone();
-    let d = dockerfile.clone();
-    let prepared=tokio::task::spawn_blocking(move||prepare(&bytes,&c,&d)).await.map_err(|_|internal())?.map_err(|_|invalid("Invalid source archive. Check Dockerfile/context paths, PHP public/index.php and reserved template files, archive limits, links and special files."))?;
+    // Bytes shares the request buffer. Prepare and hash before taking the row lock.
+    let bytes = body.clone();
+    let (preview, sha, options) = tokio::task::spawn_blocking(move || {
+        let preview = prepare(&bytes, &context, &dockerfile)?.preview;
+        let sha = hex::encode(Sha256::digest(&bytes));
+        Ok::<_, String>((
+            preview,
+            sha,
+            Options {
+                context,
+                dockerfile,
+            },
+        ))
+    })
+    .await
+    .map_err(|_| internal())?
+    .map_err(|_| {
+        invalid(concat!(
+            "Invalid source archive. Check Dockerfile/context paths, PHP public/index.php and ",
+            "reserved template files, archive limits, links and special files."
+        ))
+    })?;
     let mut tx = state.pool.begin().await?;
     sqlx::query("SELECT id FROM applications WHERE id=$1 FOR UPDATE")
         .bind(app)
         .execute(&mut *tx)
         .await?;
-    let result = persist(
-        &mut tx,
-        app,
-        id.user_id,
-        &Options {
-            context,
-            dockerfile,
-        },
-        &body,
-        &prepared.preview,
-    )
-    .await?;
+    let result = persist(&mut tx, app, id.user_id, &options, &body, &preview, sha).await?;
     tx.commit().await?;
     Ok(Json(result))
 }
@@ -111,9 +127,9 @@ async fn persist(
     options: &Options,
     body: &[u8],
     preview: &Preview,
+    sha: String,
 ) -> Result<Value, ApiError> {
     let revision = Uuid::new_v4();
-    let sha = hex::encode(Sha256::digest(body));
     let preview = serde_json::to_value(preview).map_err(|_| internal())?;
     sqlx::query("INSERT INTO application_source_uploads(id,application_id,created_by,archive,sha256,context,dockerfile,preview) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(revision).bind(app).bind(user).bind(body).bind(&sha).bind(&options.context).bind(&options.dockerfile).bind(&preview).execute(&mut *conn).await?;
     // Keep five recent revisions plus the configured revision and all pending build snapshots.
@@ -336,15 +352,33 @@ pub(super) async fn build_image(
     conn: &mut sqlx::PgConnection,
     job: &worker::Job,
 ) -> Result<bollard::models::ImageInspect, String> {
-    let (bytes,sha,context,dockerfile):(Vec<u8>,String,String,String)=sqlx::query_as("SELECT archive,sha256,context,dockerfile FROM application_source_uploads WHERE id=$1 AND application_id=$2").bind(job.source_upload_id).bind(job.application_id).fetch_optional(&mut *conn).await.map_err(|_|"Could not load uploaded source.")?.ok_or("Uploaded source revision is unavailable.")?;
-    if hex::encode(Sha256::digest(&bytes)) != sha {
-        return Err("Source archive checksum mismatch.".into());
-    }
-    let c = context.clone();
-    let d = dockerfile.clone();
-    let prepared = tokio::task::spawn_blocking(move || prepare(&bytes, &c, &d))
-        .await
-        .map_err(|_| "Source preparation interrupted.")??;
+    use sqlx::Row;
+    let row = sqlx::query(
+        "SELECT archive,sha256,context,dockerfile FROM application_source_uploads
+         WHERE id=$1 AND application_id=$2",
+    )
+    .bind(job.source_upload_id)
+    .bind(job.application_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|_| "Could not load uploaded source.")?
+    .ok_or("Uploaded source revision is unavailable.")?;
+    // Keep the SQLx row alive while hashing and unpacking its borrowed bytea.
+    // Decoding into Vec<u8> would duplicate up to 32 MiB per build.
+    let (prepared, sha, context, dockerfile) = tokio::task::spawn_blocking(move || {
+        let invalid_row = |_: sqlx::Error| "Could not load uploaded source.".to_owned();
+        let bytes: &[u8] = row.try_get("archive").map_err(invalid_row)?;
+        let sha: String = row.try_get("sha256").map_err(invalid_row)?;
+        let context: String = row.try_get("context").map_err(invalid_row)?;
+        let dockerfile: String = row.try_get("dockerfile").map_err(invalid_row)?;
+        if hex::encode(Sha256::digest(bytes)) != sha {
+            return Err("Source archive checksum mismatch.".to_owned());
+        }
+        let prepared = prepare(bytes, &context, &dockerfile)?;
+        Ok((prepared, sha, context, dockerfile))
+    })
+    .await
+    .map_err(|_| "Source preparation interrupted.")??;
     worker::phase(
         conn,
         job.id,
@@ -474,3 +508,6 @@ mod tests {
 
 #[cfg(test)]
 mod integration_tests;
+
+#[cfg(test)]
+pub(super) use integration_tests::large_source;

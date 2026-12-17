@@ -115,6 +115,25 @@ async fn classroom_assignments_enforce_live_resource_boundaries() {
         std::panic::resume_unwind(error)
     }
 }
+// Compare the bulk Home query against the canonical per-resource checks,
+// including changes to grants on the same session.
+async fn assert_home_visibility(app: &axum::Router, pool: &sqlx::PgPool, cookie: &str) {
+    let identity = get(app, "/api/v1/auth/session", cookie).await.1;
+    let actor = Uuid::parse_str(identity["user_id"].as_str().unwrap()).unwrap();
+    let org = Uuid::parse_str(identity["organization_id"].as_str().unwrap()).unwrap();
+    let (projects,services):(i64,i64)=sqlx::query_as(
+        "SELECT count(DISTINCT p.id), count(a.id) FILTER (
+            WHERE a.service_kind IN ('application','database') AND ferrix_service_permission($1,$2,a.id) IS NOT NULL
+         ) FROM projects p LEFT JOIN environments e ON e.project_id=p.id
+         LEFT JOIN applications a ON a.environment_id=e.id
+         WHERE p.organization_id=$2 AND ferrix_project_visible($1,$2,p.id)"
+    ).bind(actor).bind(org).fetch_one(pool).await.unwrap();
+    let (status, body, _) = get(app, "/api/v1/home-summary", cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["projects"], projects);
+    assert_eq!(body["services"], services);
+}
+
 async fn scenario(app: &axum::Router, pool: &sqlx::PgPool) {
     let (status, _, platform) = post(
         app,
@@ -310,6 +329,7 @@ async fn scenario(app: &axum::Router, pool: &sqlx::PgPool) {
     .await;
     assert_eq!(database.0, StatusCode::CREATED, "{}", database.1);
     let database = database.1["id"].as_str().unwrap();
+    assert_home_visibility(app, pool, a).await;
     // Legacy organizations keep read-only member visibility, never secrets/mutation.
     assert_eq!(
         get(app, &format!("/api/v1/services/{service_b}"), a)
@@ -334,6 +354,8 @@ async fn scenario(app: &axum::Router, pool: &sqlx::PgPool) {
         .0,
         StatusCode::NO_CONTENT
     );
+    assert_home_visibility(app, pool, a).await;
+    assert_home_visibility(app, pool, &admin).await;
     for (service, user, permission) in [
         (service_a, a_user, "developer"),
         (service_b, b_user, "developer"),
@@ -735,6 +757,7 @@ async fn scenario(app: &axum::Router, pool: &sqlx::PgPool) {
         .0,
         StatusCode::NO_CONTENT
     );
+    assert_home_visibility(app, pool, a).await;
     assert_eq!(
         get(app, &format!("/api/v1/services/{service_b}/environment"), a)
             .await
@@ -763,6 +786,7 @@ async fn scenario(app: &axum::Router, pool: &sqlx::PgPool) {
         &admin,
     )
     .await;
+    assert_home_visibility(app, pool, a).await;
     assert_eq!(
         get(app, &format!("/api/v1/services/{service_a}"), key)
             .await

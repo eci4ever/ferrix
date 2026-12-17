@@ -433,7 +433,10 @@ pub(in crate::deployments) async fn build_prepared(
     let mut output = state.docker.build_image(
         options,
         None,
-        Some(bollard::body_try_stream(ReaderStream::new(file))),
+        Some(bollard::body_try_stream(ReaderStream::with_capacity(
+            file,
+            64 * 1024,
+        ))),
     );
     while let Some(event) = output.next().await {
         let event = match event {
