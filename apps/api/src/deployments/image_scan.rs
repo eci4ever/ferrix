@@ -15,7 +15,6 @@ use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use std::{
     collections::{BTreeMap, HashMap},
-    io::Read,
     time::Duration,
 };
 use tokio::io::AsyncWriteExt;
@@ -56,6 +55,7 @@ impl ImageScanner for DockerImageScanner {
 const SCANNER: &str =
     "aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36";
 const MAX_IMAGE: usize = 2 * 1024 * 1024 * 1024;
+const DISPLAY_LIMIT: usize = 200;
 const MAX_REPORT: usize = 32 * 1024 * 1024;
 fn failure() -> String {
     "Image scan could not finish. Check Docker resources, scanner database connectivity and retry. The previous deployment is preserved.".into()
@@ -93,8 +93,14 @@ pub(super) fn report(
         };
         let actual = &value["Metadata"]["ImageConfig"]["config"];
         let arrays_match = ["Env", "Cmd", "Entrypoint"].iter().all(|name| {
-            actual[name].as_array().cloned().unwrap_or_default()
-                == config[name].as_array().cloned().unwrap_or_default()
+            actual[name]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                == config[name]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
         });
         let strings_match = ["User", "WorkingDir", "StopSignal"]
             .iter()
@@ -133,7 +139,10 @@ pub(super) fn report(
                 .and_then(Value::as_array)
                 .is_some_and(|issues| !issues.is_empty())
     });
-    let mut counts = BTreeMap::<String, usize>::new();
+    let mut counts = BTreeMap::<&str, usize>::new();
+    // Keep at most a page per severity and blocking state. A later blocker
+    // must still outrank earlier, non-blocking rows in truncated reports.
+    let mut retained = [[0usize; 5]; 2];
     let mut findings = Vec::new();
     let mut excepted = 0usize;
     let mut blocking = 0usize;
@@ -147,18 +156,34 @@ pub(super) fn report(
         };
         for issue in issues {
             let severity = issue["Severity"].as_str().ok_or_else(failure)?;
-            if !["UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"].contains(&severity) {
-                return Err(failure());
-            }
+            let rank = match severity {
+                "CRITICAL" => 0,
+                "HIGH" => 1,
+                "MEDIUM" => 2,
+                "LOW" => 3,
+                "UNKNOWN" => 4,
+                _ => return Err(failure()),
+            };
             let fixed = text(issue, "FixedVersion");
             let important = matches!(severity, "HIGH" | "CRITICAL");
-            *counts.entry(severity.to_owned()).or_default() += 1;
+            *counts.entry(severity).or_default() += 1;
             total += 1;
             if total > 10000 {
                 return Err("Scanner finding count exceeds its safety limit.".into());
             }
-            let mut finding = json!({"severity":severity,"package":text(issue,"PkgName"),"id":text(issue,"VulnerabilityID"),"installed":text(issue,"InstalledVersion"),"fixed":fixed});
+            if important {
+                if fixed.is_empty() {
+                    unfixed_high += 1;
+                } else {
+                    fixable += 1;
+                }
+            }
             let mut blocks = !fixed.is_empty() && policy.blocks_fixed(severity);
+            // Only unconditionally non-blocking rows may skip identity checks.
+            if !blocks && retained[0][rank] == DISPLAY_LIMIT {
+                continue;
+            }
+            let mut finding = json!({"severity":severity,"package":text(issue,"PkgName"),"id":text(issue,"VulnerabilityID"),"installed":text(issue,"InstalledVersion"),"fixed":fixed});
             // Never approve a match based on a shortened or sanitized identity.
             if blocks
                 && [
@@ -181,30 +206,23 @@ pub(super) fn report(
             if blocks {
                 blocking += 1;
             }
-            if important {
-                if fixed.is_empty() {
-                    unfixed_high += 1;
-                } else {
-                    fixable += 1;
-                }
+            let kept = &mut retained[usize::from(blocks)][rank];
+            if *kept == DISPLAY_LIMIT {
+                continue;
             }
-            findings.push(finding);
+            *kept += 1;
+            findings.push((!blocks, rank, finding));
         }
     }
-    findings.sort_by_key(|v| match v["severity"].as_str() {
-        Some("CRITICAL") => 0,
-        Some("HIGH") => 1,
-        Some("MEDIUM") => 2,
-        Some("LOW") => 3,
-        _ => 4,
-    });
-    // Keep actionable rows even if hundreds of higher-severity packages lack fixes.
-    if findings.len() > 200 {
-        findings.sort_by_key(|v| v["blocking"] != true);
-        findings.truncate(200);
-    }
+    // Small reports preserve severity ordering even when some rows have exceptions.
+    findings.sort_by_key(|(nonblocking, rank, _)| (total > DISPLAY_LIMIT && *nonblocking, *rank));
+    let findings: Vec<_> = findings
+        .into_iter()
+        .take(DISPLAY_LIMIT)
+        .map(|(_, _, row)| row)
+        .collect();
     let summary = json!({"exception_count":excepted,"override_of":exceptions.source(),"scan_policy":policy,"blocking_count":blocking,"image_id":image,"scanner":"Trivy 0.77.0","inventory_detected":inventory_detected,"config_id":value["Metadata"]["ImageID"],"counts":counts,"total":total,"fixable_high_critical":fixable,"unfixed_high_critical":unfixed_high,"shown":findings.len()});
-    Ok((summary, json!(findings), blocking > 0))
+    Ok((summary, Value::Array(findings), blocking > 0))
 }
 async fn command(state: &AppState, container: &str, args: Vec<&str>) -> Result<(), String> {
     let exec = state
@@ -315,21 +333,26 @@ async fn output(state: &AppState, helper: &str) -> Result<Value, String> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    let mut archive = tar::Archive::new(std::io::Cursor::new(bytes));
+    tokio::task::spawn_blocking(move || parse_archive(&bytes))
+        .await
+        .map_err(|_| failure())?
+}
+
+fn parse_archive(bytes: &[u8]) -> Result<Value, String> {
+    let mut archive = tar::Archive::new(bytes);
     let mut entries = archive.entries().map_err(|_| failure())?;
-    let mut entry = entries.next().ok_or_else(failure)?.map_err(|_| failure())?;
+    let entry = entries.next().ok_or_else(failure)?.map_err(|_| failure())?;
     if !entry.header().entry_type().is_file()
         || entry.path().map_err(|_| failure())?.as_ref() != std::path::Path::new("report.json")
     {
         return Err(failure());
     }
-    let mut json = Vec::new();
-    entry
-        .by_ref()
-        .take(MAX_REPORT as u64)
-        .read_to_end(&mut json)
-        .map_err(|_| failure())?;
-    serde_json::from_slice(&json).map_err(|_| failure())
+    // Parse the validated regular file directly from the bounded Docker response.
+    let offset = usize::try_from(entry.raw_file_position()).map_err(|_| failure())?;
+    let size = usize::try_from(entry.size()).map_err(|_| failure())?;
+    let end = offset.checked_add(size).ok_or_else(failure)?;
+    let json = bytes.get(offset..end).ok_or_else(failure)?;
+    serde_json::from_slice(json).map_err(|_| failure())
 }
 fn work(job: Uuid) -> String {
     format!("ferrix-scan-work-{}", job.simple())
@@ -407,6 +430,13 @@ async fn remove(
     Ok(())
 }
 
+fn scanner_cache(state: &AppState) -> String {
+    format!(
+        "ferrix-scan-cache-{}",
+        &hex::encode(Sha256::digest(state.auth.origin.as_bytes()))[..16]
+    )
+}
+
 async fn execute(
     state: &AppState,
     job: &ScanRequest,
@@ -431,10 +461,7 @@ async fn execute(
             }
         }
     }
-    let cache = format!(
-        "ferrix-scan-cache-{}",
-        &hex::encode(Sha256::digest(state.auth.origin.as_bytes()))[..16]
-    );
+    let cache = scanner_cache(state);
     for (name, role) in [(volume, "work"), (cache.as_str(), "cache")] {
         let mut labels = HashMap::from([
             ("io.ferrix.managed".into(), "true".into()),
@@ -932,3 +959,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod load;
