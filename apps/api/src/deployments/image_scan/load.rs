@@ -38,16 +38,7 @@ fn large_report_keeps_late_blockers() {
 async fn users(f: &Fixture) -> Vec<String> {
     let mut cookies = Vec::new();
     for _ in 0..64 {
-        let id = Uuid::new_v4();
-        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        sqlx::query("WITH u AS (
-            INSERT INTO auth_users(id,name,email,password_hash) VALUES($1,'Load user',$2,'unused') RETURNING id
-        ), m AS (
-            INSERT INTO auth_members(organization_id,user_id,role) SELECT $3,id,'member' FROM u RETURNING user_id
-        ) INSERT INTO auth_sessions(id,token_hash,user_id,active_organization_id,user_agent,ip_address)
-          SELECT gen_random_uuid(),$4,user_id,$3,'load','127.0.0.1' FROM m")
-          .bind(id).bind(format!("{id}@example.invalid")).bind(f.org).bind(hex::encode(Sha256::digest(token.as_bytes()))).execute(&f.state.pool).await.unwrap();
-        cookies.push(format!("{}={token}", f.state.auth.cookie_name));
+        cookies.push(f.session_for(f.org, "member").await.1);
     }
     cookies
 }
@@ -66,7 +57,7 @@ async fn exercise(f: &Fixture) {
 }
 
 async fn setup_workspace(f: &Fixture, large: bool) -> (usize, usize) {
-    let image = "ghcr.io/eci4ever/ferrix-application-nginx@sha256:1c4677932569cb86dc4f80eb88c03eb564cae9b3b318583c7a756a24e8e03b9e";
+    let image = "ghcr.io/eci4ever/ferrix-application-nginx@sha256:8f2b587962186bac2f0d2b50e064cec503e2879d96747b2e44b2ec94093c855e";
     if large {
         assert_eq!(f.seed_projects(100).await.len(), 2000);
         crate::deployments::uploads::large_source(f, image).await;

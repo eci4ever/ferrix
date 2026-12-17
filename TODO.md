@@ -6,5 +6,5 @@ Prioritize reliability and validation before adding major features.
 - [ ] **Security audit**. Review tenant boundaries, permissions, credential storage, dependencies and deployment isolation.
 - [ ] **Disaster recovery**. Rehearse host loss and restore from independent backups. Record recovery time and data loss.
 - [ ] **UX and mobile**. Review navigation, long tables, dialogs, keyboard access and small screens.
-- [ ] **Load testing**. #368 covers 100 projects and 2,000 services. #370 covers 64 concurrent HTTP sessions during deployment. #372 combines both scales with repeated large builds. Next exercise mixed reads and writes across organizations. Record latency, throughput and resource limits.
+- [ ] **Load testing**. #368 covers 100 projects and 2,000 services. #370 covers 64 concurrent HTTP sessions during deployment. #372 combines both scales with repeated large builds. #374 covers mixed reads and writes in four organizations. Next measure saturation and recovery under traffic spikes.
 - [ ] **Stable v1.0.0 release**. Validate upgrades, rollback procedures, documentation and release checks.

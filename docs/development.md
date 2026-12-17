@@ -1047,3 +1047,32 @@ and completed requests alongside latency. The test waits for all 64 replies
 before starting another wave, so slow responses also reduce throughput.
 Compare identical durations on an otherwise idle host. This measures Home
 traffic during deployment and does not model 2,001 running containers.
+
+### Concurrent reads and writes across organizations
+
+Set `FERRIX_TEST_DATABASE_URL` and the Docker socket for your local clone.
+Run the following from the repository root.
+
+```sh
+FERRIX_MIXED_SECONDS=600 cargo test --locked -p ferrix-api --lib projects::mixed_load -- --ignored --nocapture
+```
+
+The HTTP test uses a disposable schema, 4 organizations, 100 seeded projects,
+2,000 service records and 64 independent sessions. Two organizations restrict
+member access. The warmup checks denied cross-organization reads and deletes,
+denied member writes, and viewer revocation and restoration while traffic is
+active. It checks Home, Projects and project runtime status. The timed waves
+use 56 Home or Projects reads and 8 create/delete pairs on empty projects.
+The test checks organization-specific names, visible service counts, write
+responses and final project totals. Service records do not start containers.
+
+Waves start at most four times per second and wait for all responses. Without
+the duration variable the test runs two waves. Latency includes loopback HTTP.
+The write percentile covers both requests in a pair. Compute requests per
+second as `(reads + 2 * write_pairs) * 1000 / ms`. Warmup is excluded from
+latency and throughput. A separate regression test simulates revoking an
+admin role, switching sessions to another organization and revoking a key
+between authentication and the write transaction.
+
+For CPU and memory use the same process and Docker measurements as above
+with the compiled test binary and filter `mixed_organization_traffic`.
