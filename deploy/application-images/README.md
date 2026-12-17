@@ -14,14 +14,14 @@ normal deployment scan; publication does not grant a scan exemption.
 ## Published image
 
 ```text
-ghcr.io/eci4ever/ferrix-application-nginx@sha256:1c4677932569cb86dc4f80eb88c03eb564cae9b3b318583c7a756a24e8e03b9e
+ghcr.io/eci4ever/ferrix-application-nginx@sha256:8f2b587962186bac2f0d2b50e064cec503e2879d96747b2e44b2ec94093c855e
 ```
 
-Package: `ghcr.io/eci4ever/ferrix-application-nginx`, version tag `e3d4f4ed09b9`.
+Package: `ghcr.io/eci4ever/ferrix-application-nginx`, version tag `effd603364fd`.
 Supported platform: **linux/amd64**.
 
-[Publication and scan evidence](https://github.com/eci4ever/ferrix/actions/runs/47836607734).
-The first publication recorded no vulnerabilities. Future vulnerability database
+[Publication and scan evidence](https://github.com/eci4ever/ferrix/actions/runs/50011533055).
+This publication recorded no vulnerabilities. Future vulnerability database
 updates can change the result, so deployment-time scanning remains mandatory.
 
 The Dockerfile pins the official upstream image digest and upgrades Alpine

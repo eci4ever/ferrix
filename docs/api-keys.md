@@ -76,7 +76,7 @@ do not authorize the requested work. The response never returns the credential.
    Add an environment with `POST` to the same URL and `{"name":"staging"}`.
 3. `GET /api/v1/environments/{environment_id}/services` lists services. Create an
    application with `POST` and
-   `{"kind":"application","name":"web","image":"ghcr.io/eci4ever/ferrix-application-nginx@sha256:1c4677932569cb86dc4f80eb88c03eb564cae9b3b318583c7a756a24e8e03b9e","container_port":80,"environment":""}`.
+   `{"kind":"application","name":"web","image":"ghcr.io/eci4ever/ferrix-application-nginx@sha256:8f2b587962186bac2f0d2b50e064cec503e2879d96747b2e44b2ec94093c855e","container_port":80,"environment":""}`.
    For MariaDB use `{"kind":"database","name":"db","engine":"mariadb","database_name":"app","username":"app"}`.
    Database credentials are generated server-side; reading them needs `secrets:read`.
 4. `POST /api/v1/services/{service_id}/deploy` with `{}` returns HTTP 202 and

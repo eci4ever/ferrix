@@ -138,7 +138,7 @@ any other Application. Configure SPA fallback in the image's web server when
 client-side routes need it. There is no separate Static Website upload service.
 
 ```dockerfile
-FROM ghcr.io/eci4ever/ferrix-application-nginx@sha256:1c4677932569cb86dc4f80eb88c03eb564cae9b3b318583c7a756a24e8e03b9e
+FROM ghcr.io/eci4ever/ferrix-application-nginx@sha256:8f2b587962186bac2f0d2b50e064cec503e2879d96747b2e44b2ec94093c855e
 COPY dist/ /usr/share/nginx/html/
 ```
 

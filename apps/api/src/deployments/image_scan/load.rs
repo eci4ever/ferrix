@@ -57,7 +57,7 @@ async fn exercise(f: &Fixture) {
 }
 
 async fn setup_workspace(f: &Fixture, large: bool) -> (usize, usize) {
-    let image = "ghcr.io/eci4ever/ferrix-application-nginx@sha256:1c4677932569cb86dc4f80eb88c03eb564cae9b3b318583c7a756a24e8e03b9e";
+    let image = "ghcr.io/eci4ever/ferrix-application-nginx@sha256:8f2b587962186bac2f0d2b50e064cec503e2879d96747b2e44b2ec94093c855e";
     if large {
         assert_eq!(f.seed_projects(100).await.len(), 2000);
         crate::deployments::uploads::large_source(f, image).await;
