@@ -1018,3 +1018,32 @@ and server, fixture setup and cleanup. Neither includes PostgreSQL or Docker
 CPU and RSS. Sample the helper separately with Docker stats, filtering by
 `io.ferrix.application=<fixture UUID>` and `io.ferrix.scan=helper`.
 Short scans may finish between samples. Report cache warmup separately.
+
+### Large workspace soak test
+
+To combine the deployment test above with a large workspace and upload,
+use a positive duration in seconds. The last deployment finishes before
+the test stops. Without `FERRIX_SOAK_SECONDS`, the original ten-deployment
+test still runs against a single service and the pinned image.
+
+```sh
+FERRIX_DEPLOY_LOAD=1 FERRIX_SOAK_SECONDS=600 cargo test --locked -p ferrix-api --lib sustained_deployments_with_users -- --ignored --nocapture
+```
+
+The large fixture contains 101 projects and 2,001 service records including
+one live application. Its uploaded Dockerfile copies a compressible 24 MiB
+asset into 16 locations on top of the pinned Nginx base. This adds 384 MiB
+of static files to exercise upload, checksum, build, image export, Trivy
+and activation. Repeated builds can use cached layers. Keep disk space
+available for temporary images and build cache. The fixture removes its
+labelled build images during teardown and leaves shared build cache intact.
+
+Use the same environment variables with the direct test executable and
+`/usr/bin/time -l` for CPU time and peak RSS. Sample the test process with
+`ps -p "$PID" -o rss=,%cpu=,time=` and the local database container with
+`docker stats --no-stream "$(docker compose ps -q postgres)"`. Docker CPU
+percentages can exceed 100% when several cores are busy. Record traffic time
+and completed requests alongside latency. The test waits for all 64 replies
+before starting another wave, so slow responses also reduce throughput.
+Compare identical durations on an otherwise idle host. This measures Home
+traffic during deployment and does not model 2,001 running containers.

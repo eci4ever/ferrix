@@ -65,7 +65,29 @@ async fn exercise(f: &Fixture) {
     }
 }
 
+async fn setup_workspace(f: &Fixture, large: bool) -> (usize, usize) {
+    let image = "ghcr.io/eci4ever/ferrix-application-nginx@sha256:1c4677932569cb86dc4f80eb88c03eb564cae9b3b318583c7a756a24e8e03b9e";
+    if large {
+        assert_eq!(f.seed_projects(100).await.len(), 2000);
+        crate::deployments::uploads::large_source(f, image).await;
+        (101, 2001)
+    } else {
+        sqlx::query("UPDATE applications SET image=$1 WHERE id=$2")
+            .bind(image)
+            .bind(f.service)
+            .execute(&f.state.pool)
+            .await
+            .unwrap();
+        (1, 1)
+    }
+}
+
 async fn workload(f: &Fixture, url: &str) {
+    let soak = std::env::var("FERRIX_SOAK_SECONDS").ok().map(|v| {
+        v.parse::<std::num::NonZeroU64>()
+            .expect("positive duration in seconds")
+            .get()
+    });
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -73,16 +95,18 @@ async fn workload(f: &Fixture, url: &str) {
         .build()
         .unwrap();
     let cookies = users(f).await;
-    let image = "ghcr.io/eci4ever/ferrix-application-nginx@sha256:1c4677932569cb86dc4f80eb88c03eb564cae9b3b318583c7a756a24e8e03b9e";
-    sqlx::query("UPDATE applications SET image=$1 WHERE id=$2")
-        .bind(image)
-        .bind(f.service)
-        .execute(&f.state.pool)
-        .await
-        .unwrap();
+    let (projects, services) = setup_workspace(f, soak.is_some()).await;
     let endpoint = format!("/api/v1/applications/{}/deploy", f.service);
     let mut times = vec![];
-    for round in 1..=10 {
+    let began = Instant::now();
+    for round in 1u64.. {
+        if round > 1
+            && soak.map_or(round > 10, |secs| {
+                began.elapsed() >= Duration::from_secs(secs)
+            })
+        {
+            break;
+        }
         let start = Instant::now();
         let response = f.request("POST", &endpoint, json!({})).await;
         assert_eq!(response.status, StatusCode::ACCEPTED);
@@ -99,11 +123,15 @@ async fn workload(f: &Fixture, url: &str) {
                     .unwrap();
                 assert_eq!(reply.status(), StatusCode::OK);
                 let body: Value = reply.json().await.unwrap();
-                assert_eq!(body["services"], 1);
+                assert_eq!(body["services"], services);
+                assert_eq!(body["projects"], projects);
                 assert_eq!(body["deployments_24h"], round);
                 now.elapsed().as_micros()
             });
             times.extend(join_all(requests).await);
+            if times.len() == 64 {
+                eprintln!("first_wave_ms={}", wave.elapsed().as_millis());
+            }
             let (status, scan): (String, String) = sqlx::query_as(
                 "SELECT status,coalesce(scan_status,'') FROM deployments
                  WHERE application_id=$1 ORDER BY created_at DESC LIMIT 1",
@@ -125,6 +153,7 @@ async fn workload(f: &Fixture, url: &str) {
             tokio::time::sleep(Duration::from_millis(500).saturating_sub(wave.elapsed())).await;
         }
     }
+    eprintln!("traffic_ms={}", began.elapsed().as_millis());
     times.sort_unstable();
     eprintln!(
         "users=64 requests={} p50_us={} p95_us={}",
@@ -151,44 +180,11 @@ async fn sustained_deployments_with_users() {
     let result = AssertUnwindSafe(exercise(&f)).catch_unwind().await;
     let _ = stop.send(true);
     let stopped = worker.await;
-    let options = ListContainersOptionsBuilder::default()
-        .all(true)
-        .filters(&HashMap::from([(
-            "label",
-            vec![format!("io.ferrix.application={}", f.service)],
-        )]))
-        .build();
-    let containers = f.state.docker.list_containers(Some(options)).await.unwrap();
-    for c in containers {
-        f.state
-            .docker
-            .remove_container(
-                &c.id.unwrap(),
-                Some(RemoveContainerOptionsBuilder::default().force(true).build()),
-            )
-            .await
-            .unwrap();
-    }
-    let cleanup = match f.state.docker.inspect_volume(&cache).await {
-        Ok(v)
-            if v.labels.get("io.ferrix.scan").map(String::as_str) == Some("cache")
-                && v.labels.get("io.ferrix.managed").map(String::as_str) == Some("true") =>
-        {
-            f.state
-                .docker
-                .remove_volume(
-                    &cache,
-                    None::<bollard::query_parameters::RemoveVolumeOptions>,
-                )
-                .await
-        }
-        Err(bollard::errors::Error::DockerResponseServerError {
-            status_code: 404, ..
-        }) => Ok(()),
-        _ => panic!("could not confirm fixture cache ownership"),
-    };
+    let cleaned = AssertUnwindSafe(cleanup(&f, &cache)).catch_unwind().await;
     f.finish().await;
-    cleanup.unwrap();
+    if let Err(err) = cleaned {
+        std::panic::resume_unwind(err)
+    }
     stopped.unwrap();
     if let Err(err) = result {
         std::panic::resume_unwind(err)
@@ -237,4 +233,68 @@ fn count_all_blockers_after_display_limit() {
             .iter()
             .all(|r| r["blocking"] == true)
     );
+}
+
+async fn cleanup(f: &Fixture, cache: &str) {
+    let options = ListContainersOptionsBuilder::default()
+        .all(true)
+        .filters(&HashMap::from([(
+            "label",
+            vec![format!("io.ferrix.application={}", f.service)],
+        )]))
+        .build();
+    let containers = f.state.docker.list_containers(Some(options)).await.unwrap();
+    for c in containers {
+        f.state
+            .docker
+            .remove_container(
+                &c.id.unwrap(),
+                Some(RemoveContainerOptionsBuilder::default().force(true).build()),
+            )
+            .await
+            .unwrap();
+    }
+    let cleanup = match f.state.docker.inspect_volume(cache).await {
+        Ok(v)
+            if v.labels.get("io.ferrix.scan").map(String::as_str) == Some("cache")
+                && v.labels.get("io.ferrix.managed").map(String::as_str) == Some("true") =>
+        {
+            f.state
+                .docker
+                .remove_volume(
+                    cache,
+                    None::<bollard::query_parameters::RemoveVolumeOptions>,
+                )
+                .await
+        }
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        }) => Ok(()),
+        _ => panic!("could not confirm fixture cache ownership"),
+    };
+
+    let images = f
+        .state
+        .docker
+        .list_images(None::<bollard::query_parameters::ListImagesOptions>)
+        .await
+        .unwrap();
+    for image in images {
+        if image.labels.get("io.ferrix.application") == Some(&f.service.to_string()) {
+            f.state
+                .docker
+                .remove_image(
+                    &image.id,
+                    Some(
+                        bollard::query_parameters::RemoveImageOptionsBuilder::default()
+                            .force(true)
+                            .build(),
+                    ),
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+    }
+    cleanup.unwrap();
 }

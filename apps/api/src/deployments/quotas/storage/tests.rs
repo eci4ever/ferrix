@@ -27,16 +27,7 @@ async fn exercise_capacity(f: &Fixture) {
     let pool = &f.state.pool;
     let large = std::env::var("FERRIX_LOAD_TEST").as_deref() == Ok("1");
     let (projects, rounds) = if large { (100, 5) } else { (8, 1) };
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-            "WITH p AS (
-                INSERT INTO projects(id,name,organization_id)
-                SELECT gen_random_uuid(),'load-'||i,$1 FROM generate_series(1,$2::int) i RETURNING id
-             ), e AS (
-                INSERT INTO environments(id,name,project_id) SELECT gen_random_uuid(),'production',id FROM p RETURNING id
-             )
-             INSERT INTO applications(id,environment_id,name,image,container_port)
-             SELECT gen_random_uuid(),e.id,'app-'||n,'demo',80 FROM e CROSS JOIN generate_series(1,20) n RETURNING id"
-        ).bind(f.org).bind(projects).fetch_all(pool).await.unwrap();
+    let ids = f.seed_projects(projects).await;
     let volumes: Vec<_> = ids.iter().step_by(2).map(|id| volume(*id, 1024)).collect();
     assert_eq!(ids.len(), projects as usize * 20);
     let worker_only = large && std::env::var("FERRIX_WORKER_ONLY").as_deref() == Ok("1");
