@@ -11,11 +11,13 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, time::Duration};
 use uuid::Uuid;
 
+const PROJECT_LIMIT: i64 = 100;
+
 #[derive(sqlx::FromRow)]
 struct RuntimeService {
-    id: Uuid,
+    id: Option<Uuid>,
     project_id: Uuid,
-    environment_id: Uuid,
+    environment_id: Option<Uuid>,
     active_container_id: Option<String>,
     deployed: bool,
     last_failed: bool,
@@ -44,10 +46,24 @@ pub(crate) async fn statuses(
     id: Identity,
     key: Option<axum::Extension<crate::auth::api_keys::KeyAccess>>,
 ) -> Result<Json<Value>, ApiError> {
-    let projects: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM projects WHERE organization_id=$1 AND ($2::UUID IS NULL OR id=$2) AND ferrix_project_visible($3,$1,id) ORDER BY created_at DESC,id DESC LIMIT 100")
-        .bind(id.organization_id).bind(key.and_then(|key| key.project_id)).bind(id.user_id).fetch_all(&state.pool).await?;
-    let services: Vec<RuntimeService> = sqlx::query_as("SELECT a.id,e.project_id,a.environment_id,a.active_container_id,(a.active_deployment_id IS NOT NULL) AS deployed,COALESCE((SELECT status='failed' FROM deployments WHERE application_id=a.id ORDER BY created_at DESC,id DESC LIMIT 1),false) AS last_failed FROM applications a JOIN environments e ON e.id=a.environment_id JOIN projects p ON p.id=e.project_id WHERE p.organization_id=$1 AND p.id=ANY($2) AND a.service_kind IN ('application','database') AND ferrix_service_permission($3,$1,a.id) IS NOT NULL")
-        .bind(id.organization_id).bind(&projects).bind(id.user_id).fetch_all(&state.pool).await?;
+    // One snapshot for both the visible projects and their runtime metadata.
+    let services = sqlx::query_as::<_, RuntimeService>(concat!(
+        include_str!("projects/visible.sql"),
+        "SELECT p.id AS project_id,s.id,a.environment_id,a.active_container_id,
+                a.active_deployment_id IS NOT NULL AS deployed,
+                COALESCE((SELECT status='failed' FROM deployments
+                          WHERE application_id=s.id ORDER BY created_at DESC,id DESC LIMIT 1),false) AS last_failed
+         FROM org_projects p LEFT JOIN org_services s ON s.project_id=p.id
+         LEFT JOIN applications a ON a.id=s.id
+         ORDER BY p.created_at DESC,p.id DESC"
+    ))
+    .bind(id.organization_id)
+    .bind(key.and_then(|key|key.project_id))
+    .bind(id.user_id)
+    .bind(PROJECT_LIMIT)
+    .fetch_all(&state.pool).await?;
+    let mut projects: Vec<_> = services.iter().map(|row| row.project_id).collect();
+    projects.dedup();
     let filters = HashMap::from([(
         "label".to_owned(),
         vec![
@@ -55,7 +71,7 @@ pub(crate) async fn statuses(
             format!("io.ferrix.organization={}", id.organization_id),
         ],
     )]);
-    let inventory = if services.is_empty() {
+    let inventory = if services.iter().all(|s| s.id.is_none()) {
         Some(vec![])
     } else {
         tokio::time::timeout(
@@ -71,6 +87,13 @@ pub(crate) async fn statuses(
         .ok()
         .and_then(Result::ok)
     };
+    // Index once instead of searching the Docker inventory for every service.
+    let inventory = inventory.as_ref().map(|containers| {
+        containers
+            .iter()
+            .filter_map(|container| Some((container.id.as_deref()?, container)))
+            .collect::<HashMap<_, _>>()
+    });
     let mut summaries: HashMap<Uuid, Value> = projects
         .iter()
         .map(|p| {
@@ -81,6 +104,9 @@ pub(crate) async fn statuses(
         })
         .collect();
     for service in services {
+        let (Some(service_id), Some(environment_id)) = (service.id, service.environment_id) else {
+            continue;
+        };
         let summary = summaries
             .get_mut(&service.project_id)
             .expect("scoped project");
@@ -88,16 +114,17 @@ pub(crate) async fn statuses(
             summary["available"] = json!(false);
             continue;
         };
-        let container = containers.iter().find(|c| {
-            c.id.is_some()
-                && c.id == service.active_container_id
-                && c.labels.as_ref().is_some_and(|l| {
-                    l.get("io.ferrix.application") == Some(&service.id.to_string())
+        let container = service
+            .active_container_id
+            .as_ref()
+            .and_then(|id| containers.get(id.as_str()))
+            .filter(|c| {
+                c.labels.as_ref().is_some_and(|l| {
+                    l.get("io.ferrix.application") == Some(&service_id.to_string())
                         && l.get("io.ferrix.project") == Some(&service.project_id.to_string())
-                        && l.get("io.ferrix.environment")
-                            == Some(&service.environment_id.to_string())
+                        && l.get("io.ferrix.environment") == Some(&environment_id.to_string())
                 })
-        });
+            });
         let state = container
             .and_then(|c| c.state.as_ref())
             .map(ToString::to_string);
@@ -177,18 +204,81 @@ pub(crate) async fn list(
     id: Identity,
     key: Option<axum::Extension<crate::auth::api_keys::KeyAccess>>,
 ) -> Result<Json<Vec<Project>>, ApiError> {
-    Ok(Json(sqlx::query_as::<_, Project>("SELECT p.id, p.name, p.description, p.created_at, (SELECT count(*) FROM applications a JOIN environments e ON e.id=a.environment_id WHERE e.project_id=p.id AND a.service_kind IN ('application','database') AND ferrix_service_permission($3,$1,a.id) IS NOT NULL) AS service_count FROM projects p WHERE p.organization_id=$1 AND ($2::UUID IS NULL OR p.id=$2) AND ferrix_project_visible($3,$1,p.id) ORDER BY p.created_at DESC, p.id DESC LIMIT 100")
-        .bind(id.organization_id).bind(key.and_then(|key| key.project_id)).bind(id.user_id).fetch_all(&state.pool).await?))
+    let projects = sqlx::query_as::<_, Project>(concat!(
+        include_str!("projects/visible.sql"),
+        "SELECT p.id,p.name,p.description,p.created_at,count(s.id) AS service_count
+         FROM org_projects visible JOIN projects p ON p.id=visible.id
+         LEFT JOIN org_services s ON s.project_id=visible.id
+         GROUP BY p.id ORDER BY p.created_at DESC,p.id DESC"
+    ))
+    .bind(id.organization_id)
+    .bind(key.and_then(|key| key.project_id))
+    .bind(id.user_id)
+    .bind(PROJECT_LIMIT)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(projects))
+}
+
+// Requests can wait for body extraction or a pool connection after authentication.
+// Hold the live authority through commit so a demotion or session switch cannot
+// leave a stale manager snapshot in charge of a project mutation.
+async fn authorize_write(
+    conn: &mut sqlx::PgConnection,
+    id: &Identity,
+    key: Option<Uuid>,
+    project: Option<Uuid>,
+) -> Result<(), ApiError> {
+    let manager = sqlx::query(
+        "SELECT 1 FROM auth_members m JOIN auth_users u ON u.id=m.user_id
+         WHERE m.user_id=$1 AND m.organization_id=$2 AND m.role IN ('owner','admin')
+           AND NOT auth_user_banned(u.banned,u.ban_expires_at)
+         FOR SHARE OF m,u",
+    )
+    .bind(id.user_id)
+    .bind(id.organization_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if manager.is_none() {
+        return Err(crate::auth::forbidden());
+    }
+    let credential =
+        if let Some(key) = key {
+            sqlx::query(
+                "SELECT 1 FROM auth_api_keys WHERE id=$1 AND user_id=$2 AND organization_id=$3
+             AND revoked_at IS NULL AND expires_at>now() AND (project_id IS NULL OR project_id=$4)
+             AND $5=ANY(scopes) FOR UPDATE",
+            )
+            .bind(key)
+            .bind(id.user_id)
+            .bind(id.organization_id)
+            .bind(project)
+            .bind(if project.is_some() {
+                "delete"
+            } else {
+                "manage"
+            })
+            .fetch_optional(conn)
+            .await?
+        } else {
+            sqlx::query(
+            "SELECT 1 FROM auth_sessions WHERE id=$1 AND user_id=$2 AND active_organization_id=$3
+             AND expires_at>now() AND absolute_expires_at>now() FOR SHARE"
+        ).bind(id.session_id).bind(id.user_id).bind(id.organization_id).fetch_optional(conn).await?
+        };
+    credential.map(|_| ()).ok_or_else(crate::auth::forbidden)
 }
 
 pub(crate) async fn create(
     State(state): State<AppState>,
     id: Identity,
+    key: Option<axum::Extension<crate::auth::api_keys::KeyAccess>>,
     Json(input): Json<CreateProject>,
 ) -> Result<(StatusCode, Json<Project>), ApiError> {
     id.manager()?;
     let input = input.validate()?;
     let mut tx = state.pool.begin().await?;
+    authorize_write(&mut tx, &id, key.map(|k| k.id), None).await?;
     let project = sqlx::query_as::<_, Project>("INSERT INTO projects (id, name, description, organization_id) VALUES ($1, $2, $3, $4) RETURNING id, name, description, created_at, 0::bigint AS service_count")
         .bind(Uuid::new_v4()).bind(input.name).bind(input.description).bind(id.organization_id)
         .fetch_one(&mut *tx).await?;
@@ -210,10 +300,12 @@ pub(crate) async fn remove(
     State(state): State<AppState>,
     id: Identity,
     Path(project): Path<Uuid>,
+    key: Option<axum::Extension<crate::auth::api_keys::KeyAccess>>,
     Json(input): Json<DeleteProject>,
 ) -> Result<StatusCode, ApiError> {
     id.manager()?;
     let mut tx = state.pool.begin().await?;
+    authorize_write(&mut tx, &id, key.map(|k| k.id), Some(project)).await?;
     let name: Option<String> = sqlx::query_scalar(
         "SELECT name FROM projects WHERE id=$1 AND organization_id=$2 FOR UPDATE",
     )
@@ -251,3 +343,6 @@ pub(crate) async fn remove(
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+#[cfg(test)]
+mod mixed_load;

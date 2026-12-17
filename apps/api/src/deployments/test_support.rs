@@ -171,8 +171,24 @@ impl Fixture {
         )
         .await
     }
+    pub(crate) async fn session_for(&self, org: Uuid, role: &str) -> (Uuid, String) {
+        use sha2::{Digest, Sha256};
+        let id = Uuid::new_v4();
+        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        sqlx::query("WITH u AS (
+            INSERT INTO auth_users(id,name,email,password_hash) VALUES($1,'Load user',$2,'unused') RETURNING id
+        ), m AS (
+            INSERT INTO auth_members(organization_id,user_id,role) SELECT $3,id,$5 FROM u RETURNING user_id
+        ) INSERT INTO auth_sessions(id,token_hash,user_id,active_organization_id,user_agent,ip_address)
+          SELECT gen_random_uuid(),$4,user_id,$3,'load','127.0.0.1' FROM m")
+          .bind(id).bind(format!("{id}@example.invalid")).bind(org).bind(hex::encode(Sha256::digest(token.as_bytes()))).bind(role).execute(&self.state.pool).await.unwrap();
+        (id, format!("{}={token}", self.state.auth.cookie_name))
+    }
     /// Add twenty service records per project without starting containers.
     pub(crate) async fn seed_projects(&self, projects: i32) -> Vec<Uuid> {
+        self.seed_projects_in(self.org, projects).await
+    }
+    pub(crate) async fn seed_projects_in(&self, org: Uuid, projects: i32) -> Vec<Uuid> {
         sqlx::query_scalar(
             "WITH p AS (
                 INSERT INTO projects(id,name,organization_id)
@@ -182,7 +198,7 @@ impl Fixture {
              )
              INSERT INTO applications(id,environment_id,name,image,container_port)
              SELECT gen_random_uuid(),e.id,'app-'||n,'demo',80 FROM e CROSS JOIN generate_series(1,20) n RETURNING id"
-        ).bind(self.org).bind(projects).fetch_all(&self.state.pool).await.unwrap()
+        ).bind(org).bind(projects).fetch_all(&self.state.pool).await.unwrap()
     }
 
     pub(crate) async fn finish(self) {
