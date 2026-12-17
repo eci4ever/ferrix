@@ -959,3 +959,28 @@ reference. Keep it aligned with `docs/api-keys.md` and the server key policy.
 ## Frontend query state
 
 Home, Projects, Activity, Users, Organization management, project/service detail, Docker, Monitoring, AI, Profile, Security, Platform Settings, API Keys, container registry metadata, Source and GitHub App selectors use scoped TanStack Query clients. See [frontend state management](frontend-state.md) for cache boundaries, cancellation, mutation invalidation, Refresh workspace and regression tests. Project recovery, capacity, notifications and server time use the same scope. Public login flags use a separate client. Shared variables and notes participate in Refresh without caching their contents.
+
+### Storage worker and Capacity load test
+
+Set `FERRIX_TEST_DATABASE_URL` to your own development database as above.
+The test creates a temporary schema and adds 100 projects, 2,000 services
+and 1,000 synthetic Docker volume records to the base fixture. It runs five
+reconciliation rounds each with and without a storage policy, checks the
+in-process Capacity endpoint, then overlaps eight reads with a worker write.
+
+```sh
+FERRIX_LOAD_TEST=1 cargo test --locked -p ferrix-api --lib storage_and_capacity_at_scale -- --ignored --nocapture
+```
+
+For CPU and peak RSS on macOS, use the test executable path printed by
+Cargo on the Running unittests line. Run it directly to exclude compilation.
+
+```sh
+FERRIX_LOAD_TEST=1 FERRIX_WORKER_ONLY=1 /usr/bin/time -l "$TEST_BINARY" storage_and_capacity_at_scale --ignored --nocapture
+```
+
+Compare medians across runs on the same machine and build profile.
+Worker timings include PostgreSQL round trips. Process CPU and RSS include
+fixture setup and cleanup, exclude the database server and Docker daemon,
+and do not measure live containers or Docker inventory collection.
+Ignore capacity timings in worker-only mode.
