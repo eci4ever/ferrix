@@ -22,7 +22,8 @@ for (const center of ['deployment-center', 'backup-verification']) {
     })
     await page.goto('/' + center)
     await expect(page.getByText('23', { exact: true }).first()).toBeVisible()
-    await page.clock.pauseAt(new Date(now.getTime() + 5000))
+    const loadedAt = await page.evaluate(() => Date.now())
+    await page.clock.pauseAt(new Date(loadedAt + 1000))
     const initial = reads
     await page.clock.fastForward(15_000)
     expect(reads).toBe(initial)
