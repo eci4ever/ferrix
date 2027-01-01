@@ -7,7 +7,7 @@ RUN npm ci
 COPY apps/web/ ./
 RUN npm run build
 
-FROM rust:1.100-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS chef
+FROM rust:1.101-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19 AS chef
 RUN cargo install cargo-chef --version 0.1.78 --locked
 WORKDIR /build
 
